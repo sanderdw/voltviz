@@ -79,6 +79,13 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(page.getByText('Connect to Sendspin')).not.toBeVisible();
   });
 
+  test('Sendspin dialog closes on Escape', async ({ page }) => {
+    await page.getByRole('button', { name: 'Sendspin' }).click();
+    await expect(page.getByRole('dialog', { name: 'Connect to Sendspin' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog', { name: 'Connect to Sendspin' })).not.toBeVisible();
+  });
+
   test('Sendspin Connect button is disabled when URL is empty', async ({ page }) => {
     await page.getByRole('button', { name: 'Sendspin' }).click();
     await expect(page.getByRole('button', { name: 'Connect' })).toBeDisabled();

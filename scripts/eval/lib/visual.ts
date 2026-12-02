@@ -48,7 +48,7 @@ export function beatLock(samples: Sample[], key: 'motion' | 'lum', beats: number
     const d = depth(fold(samples, key, jit, bins));
     if (Number.isFinite(d)) null_.push(d);
   }
-  const med = [...null_].sort((a, b) => a - b)[null_.length >> 1];
+  const med = null_.toSorted((a, b) => a - b)[null_.length >> 1];
   const p = (null_.filter(v => v >= obs).length + 1) / (null_.length + 1);
   const peakBin = profile.indexOf(Math.max(...profile.filter(Number.isFinite)));
   const period = periods.length ? periods.reduce((a, b) => a + b, 0) / periods.length : 0.46;

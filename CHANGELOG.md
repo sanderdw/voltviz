@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.36.1] - 2026-12-02
+
+### Changed
+- Updated dependencies: `@sendspin/sendspin-js` 6.1.0 (keeps buffered audio before `from_timestamp` on `stream/clear` so replacing the next track no longer silences the end of the current track), `lucide-react` 1.86.0, `vite` 8.4.1, `@vitejs/plugin-react` 6.3.1, `vitest` 5.1.2, `playwright` 1.65.2, `knip` 6.50.0, and type definitions; `nginx` 1.31.10 (`CVE-2026-132779`) in the Docker image.
+- Sendspin URL dialog and visualizer picker now use the native `<dialog>` element (`showModal()` with light-dismiss, Escape/back-gesture dismissal, focus containment and restoration).
+
+### Fixed
+- Pressing Enter in the Sendspin URL dialog while composing text with an IME no longer submits prematurely.
+- The CRT skin's flicker animation now respects `prefers-reduced-motion`, and retro skin range sliders now render consistently in Firefox with visible keyboard focus outlines.
+
+### Internal
+- Updated `actions/setup-node` to `v7.2.0` in CI.
+- Targeted ES2023 and replaced spread-then-sort copies with `toSorted()` and deep-clone JSON round-trips with `structuredClone()`.
+
 ## [0.36.0] - 2026-11-23
 
 ### Changed

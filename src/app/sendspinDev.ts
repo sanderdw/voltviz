@@ -138,7 +138,7 @@ export function installSendspinDevApi({ sendspinRef, setSendspin, setMa }: {
     setMaStatus(status: MaStatus) {
       fakeMa?.setStatus(status);
     },
-    calls: () => JSON.parse(JSON.stringify(calls)) as typeof calls,
+    calls: () => structuredClone(calls),
   };
 
   const g = window as unknown as { __voltvizSendspin?: typeof api };

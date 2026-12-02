@@ -444,7 +444,7 @@ export class Analyzer {
   private hit(time: number, onsetStrength: number): void {
     const recent = this.hitStrengths;
     if (recent.length) {
-      const sorted = [...recent].sort((a, b) => a - b);
+      const sorted = recent.toSorted((a, b) => a - b);
       if (onsetStrength < HIT_STRENGTH_REL * sorted[sorted.length >> 1]) return;
     }
     const tr = this.tracker;
@@ -471,7 +471,7 @@ export class Analyzer {
    */
   private accent(time: number, onsetStrength: number): void {
     const recent = this.accentStrengths;
-    const sorted = [...recent].sort((a, b) => a - b);
+    const sorted = recent.toSorted((a, b) => a - b);
     const median = sorted.length ? sorted[sorted.length >> 1] : 0;
     recent.push(onsetStrength);
     if (recent.length > ACCENT_HISTORY) recent.shift();
