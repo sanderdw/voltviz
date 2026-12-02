@@ -145,7 +145,7 @@ const liveSeg = liveResults.find(r => r.segment);
 const livePass = liveResults.filter(r => r.pass).length;
 const liveFirstPass = liveResults.filter(r => (r.rerun ? r.rerun.firstRun?.pass : r.pass)).length;
 const liveOffsets = liveResults.map(r => r.beat?.medianOffsetMs).filter((v: number) => Number.isFinite(v));
-const liveOffsetMedian = liveOffsets.length ? [...liveOffsets].sort((a, b) => a - b)[liveOffsets.length >> 1] : NaN;
+const liveOffsetMedian = liveOffsets.length ? liveOffsets.toSorted((a, b) => a - b)[liveOffsets.length >> 1] : NaN;
 
 function tiles(): string {
   const t = (value: string, label: string, sub: string) => `<div class="tile"><div class="tile-value">${value}</div><div class="tile-label">${label}</div><div class="tile-sub">${sub}</div></div>`;

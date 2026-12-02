@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* Prevent page scroll chaining while a modal <dialog> is open. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 .skin-90s {
   image-rendering: pixelated;
 }
@@ -7,6 +17,11 @@
 
 .skin-90s input[type="range"] {
   height: 20px;
+}
+
+.skin-90s input[type="range"]:focus-visible {
+  outline: 2px solid #000080;
+  outline-offset: 2px;
 }
 
 .skin-90s input[type="range"]::-webkit-slider-thumb {
@@ -26,12 +41,34 @@
   border-color: #808080 white white #808080;
 }
 
+.skin-90s input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: #808080;
+  border: 1px solid;
+  border-color: #808080 white white #808080;
+}
+
+.skin-90s input[type="range"]::-moz-range-thumb {
+  width: 11px;
+  height: 20px;
+  background: #c0c0c0;
+  border: 2px solid;
+  border-color: white #808080 #808080 white;
+  border-radius: 0;
+  cursor: pointer;
+}
+
 
 .skin-winamp input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   height: 14px;
   background: transparent;
+}
+
+.skin-winamp input[type="range"]:focus-visible {
+  outline: 2px solid #00ff00;
+  outline-offset: 3px;
 }
 
 .skin-winamp input[type="range"]::-webkit-slider-runnable-track {
@@ -49,6 +86,23 @@
   background: #3a3a4a;
   border: 2px solid;
   border-color: #6a6a7a #1a1a2a #1a1a2a #6a6a7a;
+  cursor: pointer;
+}
+
+.skin-winamp input[type="range"]::-moz-range-track {
+  height: 6px;
+  background: #0a0a14;
+  border: 2px solid;
+  border-color: #1a1a2a #6a6a7a #6a6a7a #1a1a2a;
+}
+
+.skin-winamp input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  background: #3a3a4a;
+  border: 2px solid;
+  border-color: #6a6a7a #1a1a2a #1a1a2a #6a6a7a;
+  border-radius: 0;
   cursor: pointer;
 }
 
@@ -88,6 +142,11 @@
   background: transparent;
 }
 
+.skin-crt input[type="range"]:focus-visible {
+  outline: 2px solid #00ff00;
+  outline-offset: 3px;
+}
+
 .skin-crt input[type="range"]::-webkit-slider-runnable-track {
   height: 2px;
   background: #00ff00;
@@ -105,6 +164,23 @@
   box-shadow: 0 0 6px rgba(0, 255, 0, 0.6);
 }
 
+.skin-crt input[type="range"]::-moz-range-track {
+  height: 2px;
+  background: #00ff00;
+  border: none;
+  box-shadow: 0 0 4px rgba(0, 255, 0, 0.4);
+}
+
+.skin-crt input[type="range"]::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  background: #00ff00;
+  border: none;
+  border-radius: 0;
+  cursor: pointer;
+  box-shadow: 0 0 6px rgba(0, 255, 0, 0.6);
+}
+
 @keyframes crt-flicker {
   0% { opacity: 1; }
   5% { opacity: 0.97; }
@@ -114,14 +190,20 @@
   100% { opacity: 1; }
 }
 
-.skin-crt > * {
-  animation: crt-flicker 8s infinite;
+@media (prefers-reduced-motion: no-preference) {
+  .skin-crt > * {
+    animation: crt-flicker 8s infinite;
+  }
 }
 
 
 /* Bigger slider thumbs on touch screens */
 @media (pointer: coarse) {
   .skin-90s input[type="range"]::-webkit-slider-thumb {
+    width: 16px;
+  }
+
+  .skin-90s input[type="range"]::-moz-range-thumb {
     width: 16px;
   }
 
@@ -136,9 +218,19 @@
     margin-top: -10px;
   }
 
+  .skin-winamp input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+  }
+
   .skin-crt input[type="range"]::-webkit-slider-thumb {
     width: 20px;
     height: 20px;
     margin-top: -9px;
+  }
+
+  .skin-crt input[type="range"]::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
   }
 }

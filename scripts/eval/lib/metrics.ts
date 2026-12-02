@@ -48,7 +48,7 @@ export function offsetsMs(ref: number[], est: number[], tol = 0.07): number[] {
 
 export function median(xs: number[]): number {
   if (!xs.length) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
+  const s = xs.toSorted((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
