@@ -58,7 +58,7 @@ function posterHtml(): string {
   </style></head><body>
   <header>
     <div><div class="wordmark">VOLT<span>VIZ</span></div><div class="sub">Real-time music visualizer</div></div>
-    <div class="right"><div class="claim"><b>50+</b> visualizers · WebGPU · WebGL · Canvas</div>
+    <div class="right"><div class="claim"><b>50+</b> visualizers · WebGL · Three.js · Canvas</div>
       <div class="url">Browser · Home Assistant · Music Assistant — <span>voltviz</span>.com</div></div>
   </header>
   <div class="grid">${tile(HERO, true)}${others.map(id => tile(id)).join('')}</div>

@@ -8,6 +8,11 @@ const CRTTerminal: VisualizerFactory = ({ container }) => {
 
   let frameCount = 0;
 
+  // Per-size caches: the vignette gradient and the panel title widths only depend on the canvas size / font.
+  let vignette: CanvasGradient | null = null;
+  let vignetteW = 0, vignetteH = 0;
+  const titleWidths = new Map<string, number>();
+
   const dataFeed: string[] = [];
   const generateLogLine = () => {
     const hex = Math.floor(Math.random() * 0xFFFFFFFF).toString(16).toUpperCase().padStart(8, '0');
@@ -76,7 +81,11 @@ const CRTTerminal: VisualizerFactory = ({ container }) => {
         ctx.setLineDash([]);
 
         ctx.font = '14px monospace';
-        const textWidth = ctx.measureText(` [ ${title} ] `).width;
+        let textWidth = titleWidths.get(title);
+        if (textWidth === undefined) {
+          textWidth = ctx.measureText(` [ ${title} ] `).width;
+          titleWidths.set(title, textWidth);
+        }
         ctx.fillStyle = bgColor;
         ctx.fillRect(x + 20, y - 10, textWidth, 20);
 
@@ -259,10 +268,14 @@ const CRTTerminal: VisualizerFactory = ({ container }) => {
       }
 
       // Vignette
-      const grad = ctx.createRadialGradient(w/2, h/2, h*0.4, w/2, h/2, w*0.8);
-      grad.addColorStop(0, 'rgba(0,0,0,0)');
-      grad.addColorStop(1, 'rgba(0,0,0,0.85)');
-      ctx.fillStyle = grad;
+      if (!vignette || vignetteW !== w || vignetteH !== h) {
+        vignette = ctx.createRadialGradient(w/2, h/2, h*0.4, w/2, h/2, w*0.8);
+        vignette.addColorStop(0, 'rgba(0,0,0,0)');
+        vignette.addColorStop(1, 'rgba(0,0,0,0.85)');
+        vignetteW = w;
+        vignetteH = h;
+      }
+      ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, w, h);
 
       // Screen Flicker

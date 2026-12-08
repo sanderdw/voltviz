@@ -28,7 +28,11 @@ const AuroraWaves: VisualizerFactory = ({ container, width: w, height: h, dpr })
   let sEnergy = 0;
 
   // --- Three.js ---
-  const renderer = createRenderer(container, w, h, dpr, { antialias: false, powerPreference: 'high-performance' });
+  // One opaque fullscreen quad overwrites every pixel: no depth/stencil buffer and no clear needed
+  const renderer = createRenderer(container, w, h, dpr, {
+    antialias: false, powerPreference: 'high-performance', depth: false, stencil: false,
+  });
+  renderer.autoClear = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -89,6 +93,9 @@ const AuroraWaves: VisualizerFactory = ({ container, width: w, height: h, dpr })
       return fract((p3.x + p3.y) * p3.z);
     }
 
+    const vec3 PALETTE_COS = vec3(1.0, 0.5403023, -0.4161468);
+    const vec3 PALETTE_SIN = vec3(0.0, 0.8414710, 0.9092974);
+
     vec3 hueRotate(vec3 c, float a) {
       float ca = cos(a);
       float sa = sin(a);
@@ -107,6 +114,9 @@ const AuroraWaves: VisualizerFactory = ({ container, width: w, height: h, dpr })
       vec3 rayDir = normalize(vec3(uv, 1.0));
 
       vec4 finalColor = vec4(0.0);
+      float weightSum = 0.0;
+      float weightCos = 0.0;
+      float weightSin = 0.0;
       float totalDistance = 0.0;
       float timeElapsed = iTime * uTimeScale;
 
@@ -128,19 +138,30 @@ const AuroraWaves: VisualizerFactory = ({ container, width: w, height: h, dpr })
         float stepSize = min(distToWave - 0.080, pixelNoise) + uStepBase;
         totalDistance += stepSize;
 
+        // |patternY| <= 1, so with |patternX| < 0.49 the product stays under the smoothstep's
+        // lower edge and the pattern is exactly 0: skip patternY there
         float patternX = sin(currentPos.x + cos(currentPos.y) * cos(currentPos.z));
-        float patternY = sin(currentPos.z + sin(currentPos.y) * cos(currentPos.x + timeElapsed));
-        float basePattern = smoothstep(0.5, 0.7, patternX * patternY);
+        float basePattern = 0.0;
+        if (abs(patternX) >= 0.49) {
+          float patternY = sin(currentPos.z + sin(currentPos.y) * cos(currentPos.x + timeElapsed));
+          basePattern = smoothstep(0.5, 0.7, patternX * patternY);
+        }
 
-        float blendFactor = 0.15 / (distToWave * distToWave + 0.01);
-        float mixedPattern = mix(basePattern, 1.0, blendFactor);
+        // glow * mix(basePattern, 1.0, 0.15 / q) over a single division
+        float q = distToWave * distToWave + 0.01;
+        float weight = uGlowIntensity * (basePattern * q + (1.0 - basePattern) * 0.15)
+          / ((uGlowSpread + stepSize) * q);
 
-        float glow = uGlowIntensity / (uGlowSpread + stepSize);
-        float distanceFade = smoothstep(36.5, 7.3, totalDistance);
-        vec3 paletteColor = 1.0 + cos(totalDistance * 3.0 + vec3(0.0, 1.0, 2.0));
-
-        finalColor.rgb += glow * mixedPattern * distanceFade * paletteColor;
+        // The palette 1 + cos(3t + k) is summed as weight, weight * cos(3t) and weight * sin(3t)
+        // and recombined after the loop (angle addition): two transcendentals per step, not three.
+        // No distance fade: every step is at most stepBase + noise = 0.15 long, so after 38 steps
+        // totalDistance < 5.7, short of the fade's 7.3 start (the fade was a constant 1.0).
+        float pa = totalDistance * 3.0;
+        weightSum += weight;
+        weightCos += weight * cos(pa);
+        weightSin += weight * sin(pa);
       }
+      finalColor.rgb = weightSum + weightCos * PALETTE_COS - weightSin * PALETTE_SIN;
 
       if (uHue != 0.0) {
         finalColor.rgb = hueRotate(finalColor.rgb, uHue);

@@ -111,6 +111,13 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
   canvas.className = 'block';
   wrapper.appendChild(canvas);
   const ctx = canvas.getContext('2d', { alpha: false })!;
+  // The canvas keeps its pixels between frames, so after one full draw only what changed is
+  // repainted (see frame()). Anything that wipes or invalidates the pixels forces a full draw.
+  let fullRedraw = true;
+  // Incremental repaint is only pixel-identical when every rect lands on whole device pixels
+  // (all layout coordinates are integers); fractional DPRs anti-alias edges against what is below.
+  let integerDpr = true;
+  canvas.addEventListener('contextrestored', () => { fullRedraw = true; });
 
   let latestSettings = initialSettings;
   // Logical (pre-DPR) dims used for drawing
@@ -135,6 +142,7 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
   const ensurePalette = (hue: number) => {
     if (hue === lastHue) return;
     lastHue = hue;
+    fullRedraw = true;
     palette = makePalette(hue);
     patCtx.fillStyle = palette.emptyDark;
     patCtx.fillRect(0, 0, 4, 4);
@@ -151,6 +159,8 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
   const STATUS_H = 38;
 
   let cells: Cell[] = [];
+  // State each cell was last painted with (null: not painted since the last full draw)
+  let drawn: (CellState | null)[] = [];
   let cols = 0;
   let rows = 0;
   let blockW = 0;
@@ -161,6 +171,9 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
   let gridW = 0;
   let gridH = 0;
   let totalClusters = 0;
+  // Grid stays inside its own area (clear of the header and status bar, which are repainted
+  // every frame); tiny viewports overflow it and always get a full draw.
+  let gridFits = true;
 
   const layout = () => {
     const w = lw || canvas.width;
@@ -197,10 +210,14 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
       }
     }
 
+    drawn = new Array(total).fill(null);
+    fullRedraw = true;
+
     // Center the grid
     const usedW = cols * blockW + (cols - 1) * gap;
     gridX = Math.round((w - usedW) / 2);
     const usedH = rows * blockH + (rows - 1) * gap;
+    gridFits = usedW <= gridW && usedH <= gridH;
     gridY = Math.round(PAD + HEADER_H + LEGEND_H + 8 + (gridH - usedH) / 2);
   };
 
@@ -239,8 +256,13 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
   let blink = 0;
   let lastLayoutScale = latestSettings.scale;
 
+  // Labels only sit on 'bad'/'unmovable' cells, which never change state, so they are only drawn
+  // in a full draw; their font is set once per full draw instead of per label.
+  let labelFontSet = false;
+
   const drawBlock = (i: number) => {
     const c = cells[i];
+    drawn[i] = c.state;
     const col = i % cols;
     const row = (i / cols) | 0;
     const x = gridX + col * (blockW + gap);
@@ -272,9 +294,12 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
 
     if (label && blockH >= 12) {
       ctx.fillStyle = palette.bg;
-      ctx.font = `bold ${Math.floor(blockH * 0.7)}px ui-monospace, "Courier New", monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
+      if (!labelFontSet) {
+        labelFontSet = true;
+        ctx.font = `bold ${Math.floor(blockH * 0.7)}px ui-monospace, "Courier New", monospace`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+      }
       ctx.fillText(label, x + blockW / 2, y + blockH / 2 + 1);
     }
   };
@@ -293,8 +318,10 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      integerDpr = Number.isInteger(dpr);
       lw = w;
       lh = h;
+      fullRedraw = true;
       layout();
     },
     frame({ audio, settings, dt: frameDt }) {
@@ -311,10 +338,14 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
 
       const w = lw;
       const h = lh;
+      const full = fullRedraw || !integerDpr || !gridFits;
+      fullRedraw = false;
 
       // BG
-      ctx.fillStyle = palette.bg;
-      ctx.fillRect(0, 0, w, h);
+      if (full) {
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(0, 0, w, h);
+      }
 
       // --- Audio bands ---
       const freqData = audio.spectrum({ fftSize: 1024, smoothing: 0.8 });
@@ -358,7 +389,7 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
       blink = (blink + dt * speed * 4) % 1;
 
       // --- Outer double border ---
-      drawDoubleBorder(PAD, PAD, w - 2 * PAD, h - 2 * PAD);
+      if (full) drawDoubleBorder(PAD, PAD, w - 2 * PAD, h - 2 * PAD);
 
       // --- Header ---
       const headerY = PAD + 4;
@@ -382,61 +413,76 @@ const MsDefrag: VisualizerFactory = ({ container, settings: initialSettings }) =
       ctx.fillText('Drive C:', PAD + 16, headerY + HEADER_H / 2);
 
       // Header divider line
-      ctx.strokeStyle = palette.border;
-      ctx.lineWidth = 1;
       const hdrLineY = PAD + HEADER_H + 4;
-      ctx.beginPath();
-      ctx.moveTo(PAD + 4, hdrLineY + 0.5);
-      ctx.lineTo(w - PAD - 4, hdrLineY + 0.5);
-      ctx.stroke();
+      if (full) {
+        ctx.strokeStyle = palette.border;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(PAD + 4, hdrLineY + 0.5);
+        ctx.lineTo(w - PAD - 4, hdrLineY + 0.5);
+        ctx.stroke();
 
-      // --- Legend ---
-      const legendY = hdrLineY + 6;
-      ctx.font = '12px ui-monospace, "Courier New", monospace';
-      ctx.textBaseline = 'middle';
-      ctx.textAlign = 'left';
-      const legendItems: { color: string; label: string; letter?: string }[] = [
-        { color: emptyPattern ? '' : palette.emptyDark, label: 'Empty' },
-        { color: palette.used, label: 'Used' },
-        { color: palette.reading, label: 'Reading' },
-        { color: palette.writing, label: 'Writing' },
-        { color: palette.optimizing, label: 'Moving' },
-        { color: palette.bad, label: 'Bad', letter: 'B' },
-        { color: palette.unmovable, label: 'Unmovable', letter: 'X' },
-      ];
-      let lx = PAD + 16;
-      const ly = legendY + LEGEND_H / 2;
-      for (const item of legendItems) {
-        const sw = 14, sh = 12;
-        if (item.label === 'Empty' && emptyPattern) {
-          ctx.fillStyle = emptyPattern;
-        } else {
-          ctx.fillStyle = item.color || palette.emptyDark;
-        }
-        ctx.fillRect(lx, ly - sh / 2, sw, sh);
-        if (item.letter) {
-          ctx.fillStyle = palette.bg;
-          ctx.font = 'bold 10px ui-monospace, "Courier New", monospace';
-          ctx.textAlign = 'center';
-          ctx.fillText(item.letter, lx + sw / 2, ly + 1);
-          ctx.font = '12px ui-monospace, "Courier New", monospace';
-        }
-        ctx.fillStyle = palette.text;
+        // --- Legend ---
+        const legendY = hdrLineY + 6;
+        ctx.font = '12px ui-monospace, "Courier New", monospace';
+        ctx.textBaseline = 'middle';
         ctx.textAlign = 'left';
-        ctx.fillText(item.label, lx + sw + 6, ly);
-        lx += sw + 6 + ctx.measureText(item.label).width + 18;
+        const legendItems: { color: string; label: string; letter?: string }[] = [
+          { color: emptyPattern ? '' : palette.emptyDark, label: 'Empty' },
+          { color: palette.used, label: 'Used' },
+          { color: palette.reading, label: 'Reading' },
+          { color: palette.writing, label: 'Writing' },
+          { color: palette.optimizing, label: 'Moving' },
+          { color: palette.bad, label: 'Bad', letter: 'B' },
+          { color: palette.unmovable, label: 'Unmovable', letter: 'X' },
+        ];
+        let lx = PAD + 16;
+        const ly = legendY + LEGEND_H / 2;
+        for (const item of legendItems) {
+          const sw = 14, sh = 12;
+          if (item.label === 'Empty' && emptyPattern) {
+            ctx.fillStyle = emptyPattern;
+          } else {
+            ctx.fillStyle = item.color || palette.emptyDark;
+          }
+          ctx.fillRect(lx, ly - sh / 2, sw, sh);
+          if (item.letter) {
+            ctx.fillStyle = palette.bg;
+            ctx.font = 'bold 10px ui-monospace, "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText(item.letter, lx + sw / 2, ly + 1);
+            ctx.font = '12px ui-monospace, "Courier New", monospace';
+          }
+          ctx.fillStyle = palette.text;
+          ctx.textAlign = 'left';
+          ctx.fillText(item.label, lx + sw + 6, ly);
+          lx += sw + 6 + ctx.measureText(item.label).width + 18;
+        }
       }
 
       // --- Cells ---
-      for (let i = 0; i < cells.length; i++) drawBlock(i);
+      if (full) {
+        labelFontSet = false;
+        for (let i = 0; i < cells.length; i++) drawBlock(i);
+      } else {
+        // Cells are opaque, pixel-aligned and disjoint: repainting just the changed ones gives
+        // the same pixels as repainting all of them.
+        for (let i = 0; i < cells.length; i++) if (cells[i].state !== drawn[i]) drawBlock(i);
+      }
 
       // --- Status bar ---
       const statusLineY = h - PAD - STATUS_H - 4;
-      ctx.strokeStyle = palette.border;
-      ctx.beginPath();
-      ctx.moveTo(PAD + 4, statusLineY + 0.5);
-      ctx.lineTo(w - PAD - 4, statusLineY + 0.5);
-      ctx.stroke();
+      if (full) {
+        ctx.strokeStyle = palette.border;
+        ctx.beginPath();
+        ctx.moveTo(PAD + 4, statusLineY + 0.5);
+        ctx.lineTo(w - PAD - 4, statusLineY + 0.5);
+        ctx.stroke();
+      } else {
+        // Wipe last frame's status text; the band stays clear of the divider and inner border.
+        ctx.fillStyle = palette.bg;
+        ctx.fillRect(PAD + 8, statusLineY + 4, w - 2 * (PAD + 8), STATUS_H - 4);
+      }
 
       const sy = statusLineY + 8 + STATUS_H / 2;
       const writingActive = sBass > 0.18;

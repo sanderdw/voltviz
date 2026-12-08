@@ -9,10 +9,10 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
-  { id: 'pulsar', name: 'Pulsar (WebGPU)', module: 'Pulsar' },
-  { id: 'oscilloscope', name: 'Oscilloscope (WebGPU)', module: 'Oscilloscope' },
-  { id: 'daybreak', name: 'Daybreak (WebGPU)', module: 'Daybreak' },
-  { id: 'blobtracker', name: 'Blob Tracker (WebGPU)', module: 'BlobTracker' },
+  { id: 'pulsar', name: 'Pulsar', module: 'Pulsar' },
+  { id: 'oscilloscope', name: 'Oscilloscope', module: 'Oscilloscope' },
+  { id: 'daybreak', name: 'Daybreak', module: 'Daybreak' },
+  { id: 'blobtracker', name: 'Blob Tracker', module: 'BlobTracker' },
   { id: 'kaleidoscope', name: 'Kaleidoscope', module: 'Kaleidoscope' },
   { id: 'lasershow', name: 'Laser Show', module: 'LaserShow' },
   { id: 'halftonepulse', name: 'Halftone Pulse', module: 'HalftonePulse' },

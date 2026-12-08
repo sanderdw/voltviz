@@ -41,7 +41,7 @@ npm run build
 | `npm run report` | Rebuild the evidence report for the current version, `docs/reports/audio-engine-report-<version>.html`. Earlier reports stay next to it |
 | `npm run capture:previews [ids...]` | Regenerate the picker preview thumbnails |
 | `npm run make:og-image` | Regenerate the Open Graph image and maskable icon |
-| `npm run promo -- [track\|record\|edit\|stills]` | Rebuild the promo video, the README poster and the banner. See `scripts/promo/` |
+| `npm run promo -- [track\|cover\|record\|edit\|stills\|all]` | Rebuild the promo video, the README poster and the banner. See `scripts/promo/` |
 
 ## Project structure
 
@@ -57,7 +57,7 @@ src/
 ├── visualizers/
 │   ├── impl/               # The visualizers, as framework-free renderer modules
 │   ├── runtime/            # VisualizerHost (single rAF loop, resize, errors), contract, QA probe
-│   ├── lib/                # Canvas 2D / three.js / WebGPU / audio helpers
+│   ├── lib/                # Canvas 2D / three.js / WebGL2 / audio helpers
 │   └── registry.ts         # Single source of truth: ids, names, picker order
 ├── app/                    # React shell: header, picker, settings, Sendspin bar/dialog, stage, URL state
 ├── skins.ts                # Every skin-specific style (the components only name the part)

@@ -31,28 +31,52 @@ const fragmentShader = `
     return fract(p.x * p.y);
   }
 
+  float boxDist(vec2 id, vec2 f, float y, vec2 offset) {
+    vec2 nF = f - offset;
+    float height = hash(id + offset) * 4.0 + 1.0;
+
+    vec3 q = vec3(nF.x, y - height * 0.5, nF.y);
+    vec3 boxSize = vec3(0.35, height * 0.5, 0.35);
+
+    vec3 distVec = abs(q) - boxSize;
+    return length(max(distVec, 0.0)) + min(max(distVec.x, max(distVec.y, distVec.z)), 0.0);
+  }
+
+  // Min over the boxes of the 3x3 neighbourhood (and the ground), skipping boxes that cannot win.
+  // A neighbour's footprint (half-width 0.35) is 0.65 -/+ |f| away horizontally on p's near/far
+  // side, and every box top is at most 5 high, so a box is at least sqrt(gaps^2 + (y - 5)^2)
+  // away. Only boxes whose bound is below the current d are evaluated; the minimum is unchanged.
   float map(vec3 p) {
     vec2 id = floor(p.xz);
     vec2 f = fract(p.xz) - 0.5;
+    float sx = f.x < 0.0 ? -1.0 : 1.0;
+    float sz = f.y < 0.0 ? -1.0 : 1.0;
 
-    float d = p.y;
+    float above = max(p.y - 5.0, 0.0);
+    float a2 = above * above;
+    // Horizontal gaps to the near-side footprints (slightly under, to be safe)
+    vec2 g = 0.6499 - abs(f);
+    vec2 g2 = g * g;
 
-    for(int j = -1; j <= 1; j++) {
-      for(int i = -1; i <= 1; i++) {
-        vec2 offset = vec2(float(i), float(j));
-        vec2 nId = id + offset;
-        vec2 nF = f - offset;
+    float d = min(p.y, boxDist(id, f, p.y, vec2(0.0, 0.0)));
+    float d2 = d * d;
+    if (d2 > g2.x + a2) d = min(d, boxDist(id, f, p.y, vec2(sx, 0.0)));
+    if (d2 > g2.y + a2) d = min(d, boxDist(id, f, p.y, vec2(0.0, sz)));
+    if (d2 > g2.x + g2.y + a2) d = min(d, boxDist(id, f, p.y, vec2(sx, sz)));
 
-        float height = hash(nId) * 4.0 + 1.0;
-
-        vec3 q = vec3(nF.x, p.y - height * 0.5, nF.y);
-        vec3 boxSize = vec3(0.35, height * 0.5, 0.35);
-
-        vec3 distVec = abs(q) - boxSize;
-        float boxDist = length(max(distVec, 0.0)) + min(max(distVec.x, max(distVec.y, distVec.z)), 0.0);
-
-        d = min(d, boxDist);
-      }
+    // Horizontal gaps to the far-side footprints
+    vec2 h = 0.6499 + abs(f);
+    vec2 h2 = h * h;
+    if (d * d > h2.x + a2) {
+      d2 = d * d;
+      d = min(d, boxDist(id, f, p.y, vec2(-sx, 0.0)));
+      if (d2 > h2.x + g2.y + a2) d = min(d, boxDist(id, f, p.y, vec2(-sx, sz)));
+      if (d2 > h2.x + h2.y + a2) d = min(d, boxDist(id, f, p.y, vec2(-sx, -sz)));
+    }
+    if (d * d > h2.y + a2) {
+      d2 = d * d;
+      d = min(d, boxDist(id, f, p.y, vec2(0.0, -sz)));
+      if (d2 > h2.y + g2.x + a2) d = min(d, boxDist(id, f, p.y, vec2(sx, -sz)));
     }
 
     return d;
@@ -181,8 +205,10 @@ const CyberCity: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
 
   let DPR = Math.min(dpr, 1.0) * 0.8;
 
-  const renderer = createRenderer(container, w, h, DPR, { antialias: false });
+  // One opaque fullscreen quad overwrites every pixel: no depth/stencil buffer and no clear needed
+  const renderer = createRenderer(container, w, h, DPR, { antialias: false, depth: false, stencil: false });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.autoClear = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);

@@ -1,16 +1,16 @@
 /**
- * Blob Tracker — VoltViz's first WebGPU visualizer (raw WebGPU + WGSL, no library).
+ * Blob Tracker — raw WebGL2 + GLSL, no library.
  *
  * The "blob tracking" look: bold words on tilted 3D planes with depth of field, glowing blobs
  * and outlines, filmed off an LED wall; over it a tracker HUD that boxes every bright region
  * with a hatched (inverting) square, its "x: y:" coordinates and a line linking the boxes.
  *
- * The tracking is real: a compute shader measures the luminance of the rendered frame on a
- * coarse grid, the grid is read back asynchronously (a frame or two late, like a real tracker)
- * and labelled into connected components on the CPU, which become the tracked boxes.
+ * The tracking is real: a shader pass measures the luminance of the rendered frame on a coarse
+ * grid, the grid is read back asynchronously (a frame or two late, like a real tracker) and
+ * labelled into connected components on the CPU, which become the tracked boxes.
  *
  * Passes per frame: scene (text planes, blobs, outline) → feedback (ghost trails) → detect
- * (compute) → bloom (two levels) → final (tone map, inverting hatch, chromatic aberration,
+ * (luminance grid) → bloom (two levels) → final (tone map, inverting hatch, chromatic aberration,
  * LED mask, grain). The HUD is a Canvas 2D uploaded as a texture each frame: red = white
  * lines and labels, green = the hatch that inverts the picture underneath.
  *
@@ -18,321 +18,316 @@
  */
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
-import { BUF, compileShader, MAP_READ, noWebGPUReason, TEX, webgpuFallback as fallback } from '../lib/webgpu';
-import type { VisualizerFactory, VisualizerInstance } from '../runtime/types';
+import {
+  createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target, uploadCanvas,
+} from '../lib/webgl2';
+import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
-// WGSL
+// GLSL (WebGL2). vUv is y-down, like the WGSL original (see lib/webgl2.ts).
 
-const PRELUDE = /* wgsl */ `
-struct Plane { c: vec4f, u: vec4f, v: vec4f, rect: vec4f };
-struct Blob { p: vec4f, c: vec4f, s: vec4f };
-struct Ring { p: vec4f, c: vec4f, s: vec4f };
-struct U {
-  res: vec4f,   // w, h, 1/w, 1/h (render px)
-  time: vec4f,  // time, pulse, kick, snare
-  cam: vec4f,   // focal, focus distance, dof, exposure
-  bg: vec4f,    // rgb, -
-  tint: vec4f,  // rgb, led mask amount
-  fx: vec4f,    // trail decay, warp zoom, chromatic aberration, glitch
-  fx2: vec4f,   // warp x, warp y, led cell (px), flash
-  planes: array<Plane, 2>,
-  blobs: array<Blob, 8>,
-  ring: Ring,
-  duoLo: vec4f, // palette grade: shadow rgb, grade amount
-  duoHi: vec4f, // palette grade: highlight rgb, desaturation (build-ups)
-  fx3: vec4f,   // drop, mirror fold, invert flash, hat shimmer
-  fx4: vec4f,   // colour wash rgb (premultiplied), tracking tear
-  fx5: vec4f,   // bloom gain, halo scale, -, -
-  eq: vec4f,    // equalizer: amount, baseline y, max height, half width
-  eqCol: vec4f, // equalizer colour, peak-cap brightness
-  spec: array<vec4f, 8>,  // 32 bar heights 0..1
-  peaks: array<vec4f, 8>, // 32 peak caps 0..1
-};
-struct VSOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+const UBLOCK = /* glsl */ `
+struct Plane { vec4 c; vec4 u; vec4 v; vec4 rect; };
+struct Blob { vec4 p; vec4 c; vec4 s; };
+struct Ring { vec4 p; vec4 c; vec4 s; };
+layout(std140) uniform U {
+  vec4 res;   // w, h, 1/w, 1/h (render px)
+  vec4 time;  // time, pulse, kick, snare
+  vec4 cam;   // focal, focus distance, dof, exposure
+  vec4 bg;    // rgb, -
+  vec4 tint;  // rgb, led mask amount
+  vec4 fx;    // trail decay, warp zoom, chromatic aberration, glitch
+  vec4 fx2;   // warp x, warp y, led cell (px), flash
+  Plane planes[2];
+  Blob blobs[8];
+  Ring ring;
+  vec4 duoLo; // palette grade: shadow rgb, grade amount
+  vec4 duoHi; // palette grade: highlight rgb, desaturation (build-ups)
+  vec4 fx3;   // drop, mirror fold, invert flash, hat shimmer
+  vec4 fx4;   // colour wash rgb (premultiplied), tracking tear
+  vec4 fx5;   // bloom gain, halo scale, -, -
+  vec4 eq;    // equalizer: amount, baseline y, max height, half width
+  vec4 eqCol; // equalizer colour, peak-cap brightness
+  vec4 spec[8];  // 32 bar heights 0..1
+  vec4 peaks[8]; // 32 peak caps 0..1
+} u;
+`;
 
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VSOut {
-  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  var o: VSOut;
-  o.pos = vec4f(p[i], 0.0, 1.0);
-  o.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
-  return o;
-}
-
-fn hash21(p: vec2f) -> f32 {
-  return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453);
+const HASH = /* glsl */ `
+float hash21(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 `;
 
-const SCENE_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var atlas: texture_2d<f32>;
+const SCENE_GLSL = FS_IO + UBLOCK + /* glsl */ `
+uniform sampler2D atlas;
 
-struct Hit { uv: vec2f, t: f32 };
+struct Hit { vec2 uv; float t; };
 
-fn hitPlane(pl: Plane, d: vec3f) -> Hit {
-  let n = cross(pl.u.xyz, pl.v.xyz);
-  let dn = dot(d, n);
-  let t = dot(pl.c.xyz, n) / select(dn, 1e-4, abs(dn) < 1e-4);
-  let p = d * t - pl.c.xyz;
-  let l = vec2f(dot(p, pl.u.xyz) / pl.u.w, dot(p, pl.v.xyz) / pl.v.w);
-  var h: Hit;
+Hit hitPlane(Plane pl, vec3 d) {
+  vec3 n = cross(pl.u.xyz, pl.v.xyz);
+  float dn = dot(d, n);
+  float t = dot(pl.c.xyz, n) / (abs(dn) < 1e-4 ? 1e-4 : dn);
+  vec3 p = d * t - pl.c.xyz;
+  vec2 l = vec2(dot(p, pl.u.xyz) / pl.u.w, dot(p, pl.v.xyz) / pl.v.w);
+  Hit h;
   h.t = t;
-  h.uv = pl.rect.xy + (vec2f(l.x, -l.y) * 0.5 + 0.5) * pl.rect.zw;
+  h.uv = pl.rect.xy + (vec2(l.x, -l.y) * 0.5 + 0.5) * pl.rect.zw;
   return h;
 }
 
 // Text on a plane with depth of field: a mip level for the blur size plus a small disc of taps.
-fn shadePlane(pl: Plane, h: Hit, footprint: f32) -> f32 {
+float shadePlane(Plane pl, Hit h, float footprint) {
   if (pl.c.w <= 0.0 || h.t < 0.05) { return 0.0; }
-  let ts = vec2f(textureDimensions(atlas, 0));
-  let coc = u.cam.z * abs(h.t - u.cam.y) / max(h.t, 0.1);
-  let blurUv = coc * (h.t / u.cam.x) / pl.u.w * 0.5 * pl.rect.z;
-  let lod = clamp(log2(max(footprint * ts.x, blurUv * ts.x * 0.35) + 1e-4) - 0.5, 0.0, 6.5);
-  let lo = pl.rect.xy + 0.5 / ts;
-  let hi = pl.rect.xy + pl.rect.zw - 0.5 / ts;
-  var a = 0.0;
-  for (var k = 0; k < 8; k++) {
-    let ang = f32(k) * 2.39996;
-    let r = sqrt((f32(k) + 0.5) / 8.0);
-    let o = vec2f(cos(ang), sin(ang) * ts.x / ts.y) * r * blurUv;
-    a += textureSampleLevel(atlas, samp, clamp(h.uv + o, lo, hi), lod).r;
+  vec2 ts = vec2(textureSize(atlas, 0));
+  float coc = u.cam.z * abs(h.t - u.cam.y) / max(h.t, 0.1);
+  float blurUv = coc * (h.t / u.cam.x) / pl.u.w * 0.5 * pl.rect.z;
+  float lod = clamp(log2(max(footprint * ts.x, blurUv * ts.x * 0.35) + 1e-4) - 0.5, 0.0, 6.5);
+  vec2 lo = pl.rect.xy + 0.5 / ts;
+  vec2 hi = pl.rect.xy + pl.rect.zw - 0.5 / ts;
+  float a = 0.0;
+  for (int k = 0; k < 8; k++) {
+    float ang = float(k) * 2.39996;
+    float r = sqrt((float(k) + 0.5) / 8.0);
+    vec2 o = vec2(cos(ang), sin(ang) * ts.x / ts.y) * r * blurUv;
+    a += textureLod(atlas, clamp(h.uv + o, lo, hi), lod).r;
   }
   return a / 8.0 * pl.c.w;
 }
 
-fn sdRoundBox(p: vec2f, b: vec2f, r: f32) -> f32 {
-  let q = abs(p) - b + vec2f(r);
-  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+float sdRoundBox(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + vec2(r);
+  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
 // Blobs (rounded squares / circles with a hot core and a halo) and the outline shape.
-fn shapes(sp: vec2f) -> vec3f {
-  var col = vec3f(0.0);
-  for (var k = 0; k < 8; k++) {
-    let b = u.blobs[k];
+vec3 shapes(vec2 sp) {
+  vec3 col = vec3(0.0);
+  for (int k = 0; k < 8; k++) {
+    Blob b = u.blobs[k];
     if (b.c.w <= 0.0) { continue; }
-    let cs = cos(b.s.z);
-    let sn = sin(b.s.z);
-    var q = sp - b.p.xy;
-    q = vec2f(cs * q.x + sn * q.y, -sn * q.x + cs * q.y) / b.p.zw;
-    let rr = b.s.x;
-    let dd = length(max(abs(q) - vec2f(1.0 - rr), vec2f(0.0))) - rr;
-    let hard = b.s.y;
-    let core = 1.0 - smoothstep(-mix(0.9, 0.04, hard), 0.03, dd);
-    let halo = exp(-max(dd, 0.0) * mix(3.0, 8.0, hard) / u.fx5.y);
-    let c = mix(b.c.rgb, vec3f(1.0), core * 0.65);
+    float cs = cos(b.s.z);
+    float sn = sin(b.s.z);
+    vec2 q = sp - b.p.xy;
+    q = vec2(cs * q.x + sn * q.y, -sn * q.x + cs * q.y) / b.p.zw;
+    float rr = b.s.x;
+    float dd = length(max(abs(q) - vec2(1.0 - rr), vec2(0.0))) - rr;
+    float hard = b.s.y;
+    float core = 1.0 - smoothstep(-mix(0.9, 0.04, hard), 0.03, dd);
+    float halo = exp(-max(dd, 0.0) * mix(3.0, 8.0, hard) / u.fx5.y);
+    vec3 c = mix(b.c.rgb, vec3(1.0), core * 0.65);
     col += c * (core * 2.4 + halo * 0.32) * b.c.w;
   }
-  let rg = u.ring;
+  Ring rg = u.ring;
   if (rg.c.w > 0.0) {
-    let rd = sdRoundBox(sp - rg.p.xy, rg.p.zw, rg.s.x);
-    let line = exp(-pow(abs(rd) / rg.s.y, 2.0));
-    let glow = exp(-abs(rd) / (rg.s.y * 9.0));
+    float rd = sdRoundBox(sp - rg.p.xy, rg.p.zw, rg.s.x);
+    float lq = abs(rd) / rg.s.y;
+    float line = exp(-(lq * lq));
+    float glow = exp(-abs(rd) / (rg.s.y * 9.0));
     col += rg.c.rgb * (line * 1.6 + glow * 0.22) * rg.c.w;
   }
   return col;
 }
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let res = u.res.xy;
-  let sp = (i.pos.xy - 0.5 * res) / res.y * vec2f(2.0, -2.0);
-  let d = normalize(vec3f(sp, -u.cam.x));
+void main() {
+  vec2 res = u.res.xy;
+  // offscreen pass: gl_FragCoord is y-down here, like WebGPU's position
+  vec2 sp = (gl_FragCoord.xy - 0.5 * res) / res.y * vec2(2.0, -2.0);
+  vec3 d = normalize(vec3(sp, -u.cam.x));
 
-  let h0 = hitPlane(u.planes[0], d);
-  let h1 = hitPlane(u.planes[1], d);
-  let f0 = length(fwidth(h0.uv));
-  let f1 = length(fwidth(h1.uv));
+  Hit h0 = hitPlane(u.planes[0], d);
+  Hit h1 = hitPlane(u.planes[1], d);
+  float f0 = length(fwidth(h0.uv));
+  float f1 = length(fwidth(h1.uv));
 
   // Background: the scene colour, a soft falloff to the corners.
-  var col = u.bg.rgb * (1.15 - 0.45 * length(sp * vec2f(0.6, 0.9)));
+  vec3 col = u.bg.rgb * (1.15 - 0.45 * length(sp * vec2(0.6, 0.9)));
 
   // Far plane first (dimmer, usually out of focus), then the main one.
-  col += vec3f(1.0) * shadePlane(u.planes[1], h1, f1) * 1.6;
-  col += vec3f(1.0) * shadePlane(u.planes[0], h0, f0) * 1.7;
+  col += vec3(1.0) * shadePlane(u.planes[1], h1, f1) * 1.6;
+  col += vec3(1.0) * shadePlane(u.planes[0], h0, f0) * 1.7;
 
   // Shapes; in drops they fold onto their mirror image (the type is left alone, so it reads).
-  var sh = shapes(sp);
-  if (u.fx3.y > 0.0) { sh = max(sh, shapes(vec2f(-sp.x, sp.y)) * u.fx3.y); }
+  vec3 sh = shapes(sp);
+  if (u.fx3.y > 0.0) { sh = max(sh, shapes(vec2(-sp.x, sp.y)) * u.fx3.y); }
   col += sh;
 
   // LED equalizer: 32 segmented bars with a dim reflection and slowly falling peak caps.
   if (u.eq.x > 0.0) {
-    let hw = u.eq.w;
-    let fx = (sp.x + hw) / (2.0 * hw) * 32.0;
+    float hw = u.eq.w;
+    float fx = (sp.x + hw) / (2.0 * hw) * 32.0;
     if (fx >= 0.0 && fx < 32.0) {
-      let bi = u32(fx);
-      let fr = fract(fx);
-      let hgt = u.spec[bi / 4u][bi % 4u] * u.eq.z;
-      let pk = u.peaks[bi / 4u][bi % 4u] * u.eq.z;
-      let y = sp.y - u.eq.y;
-      let segH = u.eq.z / 24.0;
-      let seg = fract(y / segH);
-      let colMask = smoothstep(0.08, 0.16, fr) * (1.0 - smoothstep(0.84, 0.92, fr));
-      let segMask = smoothstep(0.1, 0.22, seg) * (1.0 - smoothstep(0.78, 0.9, seg));
-      let lit = select(0.0, 1.0, y >= 0.0 && y <= hgt);
-      let refl = select(0.0, 0.2 * exp(y / (segH * 3.0)), y < 0.0 && -y <= hgt * 0.5);
-      let cap = select(0.0, 1.0, pk > segH && abs(y - pk - segH * 0.5) < segH * 0.35);
-      let top = clamp(y / max(u.eq.z, 1e-3), 0.0, 1.0);
-      let c = mix(u.eqCol.rgb, vec3f(1.0), top * 0.7);
+      int bi = int(fx);
+      float fr = fract(fx);
+      float hgt = u.spec[bi / 4][bi % 4] * u.eq.z;
+      float pk = u.peaks[bi / 4][bi % 4] * u.eq.z;
+      float y = sp.y - u.eq.y;
+      float segH = u.eq.z / 24.0;
+      float seg = fract(y / segH);
+      float colMask = smoothstep(0.08, 0.16, fr) * (1.0 - smoothstep(0.84, 0.92, fr));
+      float segMask = smoothstep(0.1, 0.22, seg) * (1.0 - smoothstep(0.78, 0.9, seg));
+      float lit = (y >= 0.0 && y <= hgt) ? 1.0 : 0.0;
+      float refl = (y < 0.0 && -y <= hgt * 0.5) ? 0.2 * exp(y / (segH * 3.0)) : 0.0;
+      float cap = (pk > segH && abs(y - pk - segH * 0.5) < segH * 0.35) ? 1.0 : 0.0;
+      float top = clamp(y / max(u.eq.z, 1e-3), 0.0, 1.0);
+      vec3 c = mix(u.eqCol.rgb, vec3(1.0), top * 0.7);
       col += c * colMask * (segMask * (lit + refl) * 1.6 + cap * u.eqCol.w) * u.eq.x;
     }
   }
 
-  return vec4f(col, 1.0);
+  fragColor = vec4(col, 1.0);
 }
 `;
 
-const FEEDBACK_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var cur: texture_2d<f32>;
-@group(0) @binding(3) var prev: texture_2d<f32>;
+const FEEDBACK_GLSL = FS_IO + UBLOCK + /* glsl */ `
+uniform sampler2D cur;
+uniform sampler2D prev;
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let s = textureSampleLevel(cur, samp, i.uv, 0.0).rgb;
-  let w = (i.uv - 0.5) * u.fx.y + 0.5 + u.fx2.xy;
-  let p = min(textureSampleLevel(prev, samp, w, 0.0).rgb, vec3f(0.9)) * u.fx.x;
-  return vec4f(max(s, p), 1.0);
+void main() {
+  vec3 s = textureLod(cur, vUv, 0.0).rgb;
+  vec2 w = (vUv - 0.5) * u.fx.y + 0.5 + u.fx2.xy;
+  vec3 p = min(textureLod(prev, w, 0.0).rgb, vec3(0.9)) * u.fx.x;
+  fragColor = vec4(max(s, p), 1.0);
 }
 `;
 
-const BLOOM_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var samp: sampler;
-@group(0) @binding(1) var src: texture_2d<f32>;
-@group(0) @binding(2) var hud: texture_2d<f32>;
+const BLOOM_COMMON = FS_IO + /* glsl */ `
+uniform sampler2D src;
 
-fn tap(uv: vec2f) -> vec3f { return textureSampleLevel(src, samp, uv, 0.0).rgb; }
+vec3 tap(vec2 uv) { return textureLod(src, uv, 0.0).rgb; }
 
-fn box4(uv: vec2f) -> vec3f {
-  let px = 1.0 / vec2f(textureDimensions(src, 0));
-  return (tap(uv + px * vec2f(-1.0, -1.0)) + tap(uv + px * vec2f(1.0, -1.0))
-        + tap(uv + px * vec2f(-1.0, 1.0)) + tap(uv + px * vec2f(1.0, 1.0))) * 0.25;
+vec3 box4(vec2 uv) {
+  vec2 px = 1.0 / vec2(textureSize(src, 0));
+  return (tap(uv + px * vec2(-1.0, -1.0)) + tap(uv + px * vec2(1.0, -1.0))
+        + tap(uv + px * vec2(-1.0, 1.0)) + tap(uv + px * vec2(1.0, 1.0))) * 0.25;
 }
 
-// First level: frame + HUD lines, with a soft knee so only the bright parts bloom.
-@fragment fn fsDown1(i: VSOut) -> @location(0) vec4f {
-  let c = box4(i.uv) + vec3f(textureSampleLevel(hud, samp, i.uv, 0.0).r * 0.45);
-  let l = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-  return vec4f(c * smoothstep(0.25, 1.6, l), 1.0);
-}
-
-@fragment fn fsDown(i: VSOut) -> @location(0) vec4f { return vec4f(box4(i.uv), 1.0); }
-
-fn blur(uv: vec2f, dir: vec2f) -> vec4f {
-  let px = dir / vec2f(textureDimensions(src, 0)) * 1.25;
-  var c = tap(uv) * 0.2270;
+vec4 blur(vec2 uv, vec2 dir) {
+  vec2 px = dir / vec2(textureSize(src, 0)) * 1.25;
+  vec3 c = tap(uv) * 0.2270;
   c += (tap(uv + px * 1.3846) + tap(uv - px * 1.3846)) * 0.3162;
   c += (tap(uv + px * 3.2308) + tap(uv - px * 3.2308)) * 0.0703;
-  return vec4f(c, 1.0);
+  return vec4(c, 1.0);
 }
-@fragment fn fsBlurH(i: VSOut) -> @location(0) vec4f { return blur(i.uv, vec2f(1.0, 0.0)); }
-@fragment fn fsBlurV(i: VSOut) -> @location(0) vec4f { return blur(i.uv, vec2f(0.0, 1.0)); }
 `;
 
-const FINAL_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var frameT: texture_2d<f32>;
-@group(0) @binding(3) var hudT: texture_2d<f32>;
-@group(0) @binding(4) var bloom1: texture_2d<f32>;
-@group(0) @binding(5) var bloom2: texture_2d<f32>;
+// First level: frame + HUD lines, with a soft knee so only the bright parts bloom.
+const DOWN1_GLSL = BLOOM_COMMON + /* glsl */ `
+uniform sampler2D hud;
+void main() {
+  vec3 c = box4(vUv) + vec3(textureLod(hud, vUv, 0.0).r * 0.45);
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  fragColor = vec4(c * smoothstep(0.25, 1.6, l), 1.0);
+}
+`;
+const DOWN_GLSL = `${BLOOM_COMMON}void main() { fragColor = vec4(box4(vUv), 1.0); }\n`;
+const BLUR_H_GLSL = `${BLOOM_COMMON}void main() { fragColor = blur(vUv, vec2(1.0, 0.0)); }\n`;
+const BLUR_V_GLSL = `${BLOOM_COMMON}void main() { fragColor = blur(vUv, vec2(0.0, 1.0)); }\n`;
 
-fn hdr(uv: vec2f) -> vec3f {
-  return textureSampleLevel(frameT, samp, uv, 0.0).rgb
-       + (textureSampleLevel(bloom1, samp, uv, 0.0).rgb * 0.4
-       + textureSampleLevel(bloom2, samp, uv, 0.0).rgb * 0.75) * u.fx5.x;
+const FINAL_GLSL = FS_IO + UBLOCK + HASH + /* glsl */ `
+uniform sampler2D frameT;
+uniform sampler2D hudT;
+uniform sampler2D bloom1;
+uniform sampler2D bloom2;
+
+vec3 hdr(vec2 uv) {
+  return textureLod(frameT, uv, 0.0).rgb
+       + (textureLod(bloom1, uv, 0.0).rgb * 0.4
+       + textureLod(bloom2, uv, 0.0).rgb * 0.75) * u.fx5.x;
 }
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let t = u.time.x;
-  var uv = i.uv;
+void main() {
+  // pass to the canvas: gl_FragCoord is y-up, flip it to WebGPU's y-down pixel position
+  vec2 pos = vec2(gl_FragCoord.x, u.res.y - gl_FragCoord.y);
+  float t = u.time.x;
+  vec2 uv = vUv;
 
   // Glitch: on a hard snare, slices jump sideways and smear into blocks for a few frames.
-  let g = u.fx.w;
-  let r = hash21(vec2f(floor(uv.y * 30.0), floor(t * 24.0)));
+  float g = u.fx.w;
+  float r = hash21(vec2(floor(uv.y * 30.0), floor(t * 24.0)));
   if (r > 1.0 - 0.4 * g) {
     uv.x += (r - 0.5) * 0.1 * g;
     uv.y = mix(uv.y, (floor(uv.y * 18.0) + 0.5) / 18.0, g * 0.8);
   }
 
   // Tracking tear: a band rolling up the screen during build-ups.
-  let band = fract(uv.y + t * 0.23);
-  let inBand = smoothstep(0.0, 0.015, band) * (1.0 - smoothstep(0.04, 0.07, band)) * u.fx4.w;
-  uv.x += inBand * (hash21(vec2f(floor(uv.y * 240.0), floor(t * 30.0))) - 0.5) * 0.05;
+  float band = fract(uv.y + t * 0.23);
+  float inBand = smoothstep(0.0, 0.015, band) * (1.0 - smoothstep(0.04, 0.07, band)) * u.fx4.w;
+  uv.x += inBand * (hash21(vec2(floor(uv.y * 240.0), floor(t * 30.0))) - 0.5) * 0.05;
 
-  let dir = uv - 0.5;
-  let ca = u.fx.z * (0.35 + dot(dir, dir) * 3.0);
-  var col = vec3f(hdr(uv + dir * ca).r, hdr(uv).g, hdr(uv - dir * ca).b);
+  vec2 dir = uv - 0.5;
+  float ca = u.fx.z * (0.35 + dot(dir, dir) * 3.0);
+  vec3 col = vec3(hdr(uv + dir * ca).r, hdr(uv).g, hdr(uv - dir * ca).b);
 
   // Grade before the tone curve so highlights still burn out to white.
   col = 1.0 - exp(-col * u.tint.rgb * u.cam.w);
 
   // Palette grade (a duotone cast, like a filmed LED wall) and desaturation in build-ups.
-  let luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = mix(col, mix(u.duoLo.rgb, u.duoHi.rgb, smoothstep(0.0, 1.0, luma)), u.duoLo.w);
-  col = mix(col, vec3f(luma), u.duoHi.w);
-  col += vec3f(inBand * 0.12);
+  col = mix(col, vec3(luma), u.duoHi.w);
+  col += vec3(inBand * 0.12);
 
   // Downbeats: a short inverted frame or a wash of the palette colour.
-  col = mix(col, vec3f(1.0) - col, u.fx3.z);
+  col = mix(col, vec3(1.0) - col, u.fx3.z);
   col += u.fx4.rgb;
 
   // HUD: green = hatch that inverts what is under it, red = lines and labels (palette-tinted white).
-  let hud = textureSampleLevel(hudT, samp, uv, 0.0);
-  col = mix(col, vec3f(1.0) - col, clamp(hud.g, 0.0, 1.0) * 0.8);
-  col += hud.r * 0.95 * mix(vec3f(1.0), u.duoHi.rgb, 0.3);
-  col += vec3f(u.fx2.w * 0.3);
+  vec4 hud = textureLod(hudT, uv, 0.0);
+  col = mix(col, vec3(1.0) - col, clamp(hud.g, 0.0, 1.0) * 0.8);
+  col += hud.r * 0.95 * mix(vec3(1.0), u.duoHi.rgb, 0.3);
+  col += vec3(u.fx2.w * 0.3);
 
   // LED wall: RGB sub-pixel columns and dark gaps between cells.
-  let cell = u.fx2.z;
-  let local = i.pos.xy - floor(i.pos.xy / cell) * cell;
-  let ph = local.x / cell;
-  let sub = vec3f(
+  float cell = u.fx2.z;
+  vec2 lc = pos - floor(pos / cell) * cell;
+  float ph = lc.x / cell;
+  vec3 sub = vec3(
     0.5 + 0.5 * cos(6.2831853 * (ph - 0.1667)),
     0.5 + 0.5 * cos(6.2831853 * (ph - 0.5)),
     0.5 + 0.5 * cos(6.2831853 * (ph - 0.8333)));
-  let e = min(local, vec2f(cell) - local) / cell;
-  let gap = smoothstep(0.0, 0.2, min(e.x, e.y));
-  let mask = mix(vec3f(0.42), vec3f(1.0), sub) * mix(0.3, 1.0, gap) * 1.55;
+  vec2 e = min(lc, vec2(cell) - lc) / cell;
+  float gap = smoothstep(0.0, 0.2, min(e.x, e.y));
+  vec3 mask = mix(vec3(0.42), vec3(1.0), sub) * mix(0.3, 1.0, gap) * 1.55;
   // hi-hats make single LED cells flicker
-  let shimmer = 1.0 + u.fx3.w * (hash21(floor(i.pos.xy / cell) + vec2f(floor(t * 30.0) * 13.0, 0.0)) - 0.5);
+  float shimmer = 1.0 + u.fx3.w * (hash21(floor(pos / cell) + vec2(floor(t * 30.0) * 13.0, 0.0)) - 0.5);
   col = mix(col, col * mask * shimmer, u.tint.w);
 
   // Camera: vignette, a slow rolling refresh band, grain.
-  let vig = smoothstep(1.25, 0.25, length(dir * vec2f(1.6, 1.9)));
+  float vig = smoothstep(1.25, 0.25, length(dir * vec2(1.6, 1.9)));
   col *= mix(0.45, 1.0, vig);
   col *= 1.0 - 0.06 * (0.5 + 0.5 * sin(uv.y * 5.0 - t * 1.3));
-  col += vec3f((hash21(i.pos.xy + vec2f(fract(t * 7.13) * 911.0, 0.0)) - 0.5) * 0.04);
-  return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+  col += vec3((hash21(pos + vec2(fract(t * 7.13) * 911.0, 0.0)) - 0.5) * 0.04);
+  fragColor = vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
 }
 `;
 
-// Mipmap generation for the text atlas: each level is a linear (2×2 box) downsample of the last.
-const MIP_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var samp: sampler;
-@group(0) @binding(1) var src: texture_2d<f32>;
-@fragment fn fs(i: VSOut) -> @location(0) vec4f { return textureSampleLevel(src, samp, i.uv, 0.0); }
-`;
+// The text atlas mipmaps: the WebGPU original rendered each level as a linear (2×2 box)
+// downsample of the last; on these power-of-two levels that is exactly gl.generateMipmap.
 
-const DETECT_WGSL = /* wgsl */ `
-@group(0) @binding(0) var src: texture_2d<f32>;
-@group(0) @binding(1) var<storage, read_write> outBuf: array<u32>;
-@group(0) @binding(2) var<uniform> grid: vec4u; // cols, rows, cell px, -
+// Luminance grid for the tracker: one fragment per grid cell (the target is exactly gridW × gridH,
+// drawn y-down like every offscreen pass, so readPixels returns row 0 = top, as the original
+// compute shader's buffer did). Each cell averages 16 taps; the value is stored as a u32
+// (luminance * 1000) split into the four little-endian bytes of an RGBA8 texel, so the bytes read
+// back are bit-identical to the original's u32 buffer.
+const DETECT_GLSL = FS_IO + /* glsl */ `
+uniform sampler2D src;
+uniform uint cellPx;
 
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= grid.x || id.y >= grid.y) { return; }
-  let dims = textureDimensions(src, 0);
-  let c = grid.z;
-  var s = 0.0;
-  for (var j = 0u; j < 4u; j++) {
-    for (var i = 0u; i < 4u; i++) {
-      let p = vec2u(id.x * c + (i * c) / 4u + c / 8u, id.y * c + (j * c) / 4u + c / 8u);
-      s += dot(textureLoad(src, min(p, dims - 1u), 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
+void main() {
+  uvec2 id = uvec2(gl_FragCoord.xy);
+  uvec2 dims = uvec2(textureSize(src, 0));
+  uint c = cellPx;
+  float s = 0.0;
+  for (uint j = 0u; j < 4u; j++) {
+    for (uint i = 0u; i < 4u; i++) {
+      uvec2 p = uvec2(id.x * c + (i * c) / 4u + c / 8u, id.y * c + (j * c) / 4u + c / 8u);
+      s += dot(texelFetch(src, ivec2(min(p, dims - 1u)), 0).rgb, vec3(0.2126, 0.7152, 0.0722));
     }
   }
-  outBuf[id.y * grid.x + id.x] = u32(clamp(s / 16.0, 0.0, 60.0) * 1000.0);
+  uint v = uint(clamp(s / 16.0, 0.0, 60.0) * 1000.0);
+  // +0.1: exact whether the unorm conversion rounds (as GPUs do) or truncates
+  fragColor = (vec4(uvec4(v, v >> 8u, v >> 16u, v >> 24u) & 255u) + 0.1) / 255.0;
 }
 `;
 
@@ -659,82 +654,37 @@ const MAX_RENDER_PIXELS = 2560 * 1440;
 const ATLAS_W = 2048, ATLAS_H = 1024, ROW_H = 256, ATLAS_MIPS = 7;
 
 const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta }) => {
-  const gpu = navigator.gpu;
-  if (!gpu) return fallback(container, noWebGPUReason());
-  const adapter = await gpu.requestAdapter().catch(() => null);
-  if (!adapter) return fallback(container, 'No WebGPU adapter: enable hardware acceleration.');
-  const device = await adapter.requestDevice();
+  // --- programs --------------------------------------------------------------------------------
+  // All samplers are linear and clamped to the edge (the atlas also blends between mip levels).
+  const app = await startGL(container, 'blobtracker', {
+    scene: { fs: SCENE_GLSL, textures: ['atlas'] },
+    feedback: { fs: FEEDBACK_GLSL, textures: ['cur', 'prev'] },
+    down1: { fs: DOWN1_GLSL, textures: ['src', 'hud'] },
+    down: { fs: DOWN_GLSL, textures: ['src'] },
+    blurH: { fs: BLUR_H_GLSL, textures: ['src'] },
+    blurV: { fs: BLUR_V_GLSL, textures: ['src'] },
+    final: { fs: FINAL_GLSL, screen: true, textures: ['frameT', 'hudT', 'bloom1', 'bloom2'] },
+    detect: { fs: DETECT_GLSL, textures: ['src'] },
+  }, UNIFORM_FLOATS);
+  if (!app.ok) return app.notice;
+  const { gl, canvas, prog, ubo, passes } = app;
+  const uniformData = ubo.data;
+  const cellPxLoc = prog.detect.loc('cellPx');
 
-  const canvas = document.createElement('canvas');
-  canvas.className = 'w-full h-full block';
-  container.appendChild(canvas);
-  const context = canvas.getContext('webgpu') as GPUCanvasContext;
-  const format = gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: 'opaque' });
-
-  let disposed = false;
-  let lost: VisualizerInstance | null = null;
-  void device.lost.then(info => {
-    if (disposed) return;
-    canvas.remove();
-    lost = fallback(container, `WebGPU device lost (${info.reason || 'unknown'}).`);
-    lost.resize?.(container.clientWidth, container.clientHeight, Math.min(2, window.devicePixelRatio || 1));
-  });
-
-  // --- shaders and pipelines -----------------------------------------------------------------
-  device.pushErrorScope('validation');
-  const compile = (code: string, label: string) => compileShader(device, code, label);
-  const [sceneMod, feedbackMod, bloomMod, finalMod, detectMod, mipMod] = await Promise.all([
-    compile(SCENE_WGSL, 'blobtracker-scene'), compile(FEEDBACK_WGSL, 'blobtracker-feedback'),
-    compile(BLOOM_WGSL, 'blobtracker-bloom'), compile(FINAL_WGSL, 'blobtracker-final'),
-    compile(DETECT_WGSL, 'blobtracker-detect'), compile(MIP_WGSL, 'blobtracker-mip'),
-  ]);
-  const HDR: GPUTextureFormat = 'rgba16float';
-  const pipe = (module: GPUShaderModule, entryPoint: string, fmt: GPUTextureFormat) =>
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'vs' },
-      fragment: { module, entryPoint, targets: [{ format: fmt }] },
-      primitive: { topology: 'triangle-list' },
-    });
-  const [scenePipe, feedbackPipe, down1Pipe, downPipe, blurHPipe, blurVPipe, finalPipe, mipPipe, detectPipe] = await Promise.all([
-    pipe(sceneMod, 'fs', HDR), pipe(feedbackMod, 'fs', HDR),
-    pipe(bloomMod, 'fsDown1', HDR), pipe(bloomMod, 'fsDown', HDR),
-    pipe(bloomMod, 'fsBlurH', HDR), pipe(bloomMod, 'fsBlurV', HDR),
-    pipe(finalMod, 'fs', format), pipe(mipMod, 'fs', 'rgba8unorm'),
-    device.createComputePipelineAsync({ layout: 'auto', compute: { module: detectMod, entryPoint: 'main' } }),
-  ]);
-  const setupError = await device.popErrorScope();
-  if (setupError) throw new Error(`Blob Tracker: ${setupError.message}`);
-
-  const sampler = device.createSampler({
-    magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear',
-    addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge',
-  });
-  const uniformData = new Float32Array(UNIFORM_FLOATS);
-  const uniformBuf = device.createBuffer({ size: UNIFORM_FLOATS * 4, usage: BUF.UNIFORM | BUF.COPY_DST });
-  const gridBuf = device.createBuffer({ size: 16, usage: BUF.UNIFORM | BUF.COPY_DST });
-  const lumaBytes = GRID_MAX_W * GRID_MAX_H * 4;
-  const lumaBuf = device.createBuffer({ size: lumaBytes, usage: BUF.STORAGE | BUF.COPY_SRC });
-  const readbacks = [0, 1].map(() => ({
-    buf: device.createBuffer({ size: lumaBytes, usage: BUF.MAP_READ | BUF.COPY_DST }),
-    busy: false,
-  }));
+  // Luminance grid readback: two pixel-pack buffers, each filled by an async readPixels and read
+  // once its fence has signalled (polled at the start of a frame, never waited on).
+  const lumaData = new Uint32Array(GRID_MAX_W * GRID_MAX_H);
+  const readbacks = [0, 1].map(() => (
+    { buf: gl.createBuffer()!, busy: false, sync: null as WebGLSync | null, gw: 0, gh: 0, cell: 0, gen: 0, seq: 0 }
+  ));
 
   // --- text atlas: words drawn with Canvas 2D one row at a time, mipmaps built on the GPU ----
   // The row canvas is CPU-backed (willReadFrequently) so reading it back never stalls on the GPU;
-  // uploads are queued and flushed (with one mip rebuild) at the start of the next frame.
-  const atlasTex = device.createTexture({
-    size: [ATLAS_W, ATLAS_H], format: 'rgba8unorm', mipLevelCount: ATLAS_MIPS,
-    usage: TEX.TEXTURE_BINDING | TEX.COPY_DST | TEX.RENDER_ATTACHMENT,
-  });
-  const mipLevels = Array.from({ length: ATLAS_MIPS - 1 }, (_, i) => ({
-    target: atlasTex.createView({ baseMipLevel: i + 1, mipLevelCount: 1 }),
-    group: device.createBindGroup({
-      layout: mipPipe.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: sampler }, { binding: 1, resource: atlasTex.createView({ baseMipLevel: i, mipLevelCount: 1 }) }],
-    }),
-  }));
+  // uploads go out right away and the mips are rebuilt (once) at the start of the next frame.
+  const atlasTex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+  gl.texStorage2D(gl.TEXTURE_2D, ATLAS_MIPS, gl.RGBA8, ATLAS_W, ATLAS_H);
+  setSampling(gl, 'trilinear');
   const rowCanvas = document.createElement('canvas');
   rowCanvas.width = ATLAS_W;
   rowCanvas.height = ROW_H;
@@ -764,18 +714,16 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
     ctx.fillText(text, pad, ROW_H / 2 + size * (digits ? 0.36 : 0.3));
     rowWidth[row] = Math.min(ATLAS_W, Math.ceil(tw + pad * 2));
     const px = ctx.getImageData(0, 0, ATLAS_W, ROW_H);
-    device.queue.writeTexture({ texture: atlasTex, origin: { x: 0, y: row * ROW_H } }, px.data, { bytesPerRow: ATLAS_W * 4 }, [ATLAS_W, ROW_H]);
+    gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row * ROW_H, ATLAS_W, ROW_H, gl.RGBA, gl.UNSIGNED_BYTE, px.data);
     atlasDirty = true;
   }
 
-  function buildMips(encoder: GPUCommandEncoder) {
-    for (const lv of mipLevels) {
-      const rp = encoder.beginRenderPass({ colorAttachments: [{ view: lv.target, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
-      rp.setPipeline(mipPipe);
-      rp.setBindGroup(0, lv.group);
-      rp.draw(3);
-      rp.end();
-    }
+  // Each level a 2×2 box downsample of the last (the power-of-two levels make the original's
+  // linear-sampling mip pass exactly this).
+  function buildMips() {
+    gl.bindTexture(gl.TEXTURE_2D, atlasTex);
+    gl.generateMipmap(gl.TEXTURE_2D);
   }
   const rowAspect = (row: number) => rowWidth[row] / ROW_H;
 
@@ -799,17 +747,14 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
   // --- size-dependent resources ----------------------------------------------------------------
   let W = 1, H = 1, cssW = 1, cssH = 1, pxPerCss = 1, hudScale = 1;
   let gridW = 1, gridH = 1, cellPx = 8;
-  let targets: GPUTexture[] = [];
-  let sceneTex!: GPUTexture, accum!: GPUTexture[], hudTex!: GPUTexture, b1a!: GPUTexture, b1b!: GPUTexture, b2a!: GPUTexture, b2b!: GPUTexture;
+  let targets: Target[] = [];
+  let sceneTex!: Target, accum!: Target[], detT!: Target, b1a!: Target, b1b!: Target, b2a!: Target, b2b!: Target;
+  let hudTex: WebGLTexture | null = null;
+  // the textures of each pass, in sampler order ([i]: when accum[i] is the newest frame)
   let bg: {
-    scene: GPUBindGroup; feedback: GPUBindGroup[]; down1: GPUBindGroup[]; blurH1: GPUBindGroup; blurV1: GPUBindGroup;
-    down2: GPUBindGroup; blurH2: GPUBindGroup; blurV2: GPUBindGroup; final: GPUBindGroup[]; detect: GPUBindGroup[];
+    scene: WebGLTexture[]; feedback: WebGLTexture[][]; down1: WebGLTexture[][]; blurH1: WebGLTexture[]; blurV1: WebGLTexture[];
+    down2: WebGLTexture[]; blurH2: WebGLTexture[]; blurV2: WebGLTexture[]; final: WebGLTexture[][]; detect: WebGLTexture[][];
   };
-
-  const sceneBG = device.createBindGroup({
-    layout: scenePipe.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: uniformBuf } }, { binding: 1, resource: sampler }, { binding: 2, resource: atlasTex.createView() }],
-  });
 
   function build(w: number, h: number, dpr: number) {
     cssW = Math.max(1, w); cssH = Math.max(1, h);
@@ -827,43 +772,44 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
     cellPx = Math.max(Math.round(10 * s), Math.ceil(W / GRID_MAX_W), Math.ceil(H / GRID_MAX_H));
     gridW = Math.ceil(W / cellPx);
     gridH = Math.ceil(H / cellPx);
-    device.queue.writeBuffer(gridBuf, 0, new Uint32Array([gridW, gridH, cellPx, 0]));
+    passes.use(prog.detect);
+    gl.uniform1ui(cellPxLoc, cellPx);
 
-    for (const t of targets) t.destroy();
-    const tex = (tw: number, th: number, fmt: GPUTextureFormat = HDR, extra = 0) => {
-      const t = device.createTexture({
-        size: [Math.max(1, tw), Math.max(1, th)], format: fmt,
-        usage: TEX.RENDER_ATTACHMENT | TEX.TEXTURE_BINDING | extra,
-      });
+    for (const t of targets) deleteTarget(gl, t);
+    targets = [];
+    const tex = (tw: number, th: number) => {
+      const t = createTarget(gl, tw, th, 'rgba16f');
       targets.push(t);
       return t;
     };
-    targets = [];
     sceneTex = tex(W, H);
     accum = [tex(W, H), tex(W, H)];
-    hudTex = tex(hudCanvas.width, hudCanvas.height, 'rgba8unorm', TEX.COPY_DST);
     b1a = tex(Math.ceil(W / 4), Math.ceil(H / 4));
     b1b = tex(Math.ceil(W / 4), Math.ceil(H / 4));
     b2a = tex(Math.ceil(W / 16), Math.ceil(H / 16));
     b2b = tex(Math.ceil(W / 16), Math.ceil(H / 16));
+    // the luminance grid, one texel per cell (only read back, never sampled)
+    detT = createTarget(gl, gridW, gridH, 'rgba8', 'nearest');
+    targets.push(detT);
 
-    const group = (p: GPURenderPipeline | GPUComputePipeline, res: GPUBindingResource[]) => device.createBindGroup({
-      layout: p.getBindGroupLayout(0),
-      entries: res.map((resource, binding) => ({ binding, resource })),
-    });
-    const v = (t: GPUTexture) => t.createView();
-    const U = { buffer: uniformBuf };
+    if (hudTex) gl.deleteTexture(hudTex);
+    hudTex = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, hudTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, hudCanvas.width, hudCanvas.height);
+    setSampling(gl, 'linear');
+
+    const a = accum.map(t => t.tex);
     bg = {
-      scene: sceneBG,
-      feedback: [0, 1].map(i => group(feedbackPipe, [U, sampler, v(sceneTex), v(accum[1 - i])])),
-      down1: [0, 1].map(i => group(down1Pipe, [sampler, v(accum[i]), v(hudTex)])),
-      blurH1: group(blurHPipe, [sampler, v(b1a)]),
-      blurV1: group(blurVPipe, [sampler, v(b1b)]),
-      down2: group(downPipe, [sampler, v(b1a)]),
-      blurH2: group(blurHPipe, [sampler, v(b2a)]),
-      blurV2: group(blurVPipe, [sampler, v(b2b)]),
-      final: [0, 1].map(i => group(finalPipe, [U, sampler, v(accum[i]), v(hudTex), v(b1a), v(b2a)])),
-      detect: [0, 1].map(i => group(detectPipe, [v(accum[i]), { buffer: lumaBuf }, { buffer: gridBuf }])),
+      scene: [atlasTex],
+      feedback: [0, 1].map(i => [sceneTex.tex, a[1 - i]]),
+      down1: [0, 1].map(i => [a[i], hudTex!]),
+      blurH1: [b1a.tex],
+      blurV1: [b1b.tex],
+      down2: [b1a.tex],
+      blurH2: [b2a.tex],
+      blurV2: [b2b.tex],
+      final: [0, 1].map(i => [a[i], hudTex!, b1a.tex, b2a.tex]),
+      detect: [0, 1].map(i => [a[i]]),
     };
     tracks.length = 0;
     detGen++;
@@ -874,7 +820,7 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
   const members = new Int32Array(GRID_MAX_W * GRID_MAX_H);
   const tracks: Track[] = [];
   let nextTrackId = 1;
-  let detGen = 0;
+  let detGen = 0, detSeq = 0;
 
   function ingest(data: Uint32Array, gw: number, gh: number, cell: number) {
     const k = cell / pxPerCss; // css px per grid cell
@@ -907,26 +853,44 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
     }
   }
 
-  function requestDetection(encoder: GPUCommandEncoder, cur: number): (() => void) | null {
-    const rb = readbacks.find(r => !r.busy);
-    if (!rb) return null;
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(detectPipe);
-    pass.setBindGroup(0, bg.detect[cur]);
-    pass.dispatchWorkgroups(Math.ceil(gridW / 8), Math.ceil(gridH / 8));
-    pass.end();
-    const bytes = gridW * gridH * 4;
-    encoder.copyBufferToBuffer(lumaBuf, 0, rb.buf, 0, bytes);
+  /** Measures the grid of accum[cur] into a free readback buffer (skipped while both are busy). */
+  function requestDetection(cur: number) {
+    let rb = readbacks[0];
+    if (rb.busy) rb = readbacks[1];
+    if (rb.busy) return;
+    passes.draw(detT, prog.detect, bg.detect[cur]);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, detT.fbo);
+    // async: the pixels go into the pack buffer on the GPU; the fence says when they are there
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rb.buf);
+    // fresh storage each time (orphaning): Chrome keeps a shadow copy of a READ buffer per fence
+    // and warns on every frame when it is overwritten without being re-specified
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, gridW * gridH * 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, gridW, gridH, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    rb.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     rb.busy = true;
-    const gw = gridW, gh = gridH, cell = cellPx, gen = detGen;
-    return () => {
-      rb.buf.mapAsync(MAP_READ, 0, bytes).then(() => {
-        if (disposed) return;
-        if (gen === detGen) ingest(new Uint32Array(rb.buf.getMappedRange(0, bytes)), gw, gh, cell);
-        rb.buf.unmap();
-        rb.busy = false;
-      }, () => { rb.busy = false; });
-    };
+    rb.gw = gridW; rb.gh = gridH; rb.cell = cellPx; rb.gen = detGen; rb.seq = ++detSeq;
+  }
+
+  /** Ingests the readbacks that have arrived (the GPU is never waited on). */
+  function pollDetection() {
+    // oldest first, like the in-order mapAsync callbacks of the original
+    const first = readbacks[0].seq <= readbacks[1].seq ? 0 : 1;
+    for (let j = 0; j < 2; j++) {
+      const rb = readbacks[j ^ first];
+      if (!rb.busy || !rb.sync) continue;
+      const st = gl.clientWaitSync(rb.sync, 0, 0);
+      if (st === gl.TIMEOUT_EXPIRED) continue;
+      gl.deleteSync(rb.sync);
+      rb.sync = null;
+      rb.busy = false;
+      if (st === gl.WAIT_FAILED || rb.gen !== detGen) continue;
+      const n = rb.gw * rb.gh;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, rb.buf);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, lumaData, 0, n);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      ingest(lumaData, rb.gw, rb.gh, rb.cell);
+    }
   }
 
   // --- animation state -------------------------------------------------------------------------
@@ -1076,7 +1040,7 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
       f.set(bars, 196);
       f.set(peaks, 228);
     }
-    device.queue.writeBuffer(uniformBuf, 0, f);
+    ubo.upload();
   }
 
   /** Screen position (css px) of a 3D point, or null behind the camera. */
@@ -1191,7 +1155,7 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
       c.fillText(label, lx, ly);
     }
     c.globalAlpha = 1;
-    device.queue.copyExternalImageToTexture({ source: hudCanvas }, { texture: hudTex, premultipliedAlpha: true }, [hudCanvas.width, hudCanvas.height]);
+    uploadCanvas(gl, hudTex!, hudCanvas);
   }
 
   function onDownbeat(st: number) {
@@ -1283,11 +1247,8 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
     }
   }
 
-  return {
-    resize(w, h, dpr) {
-      if (lost) { lost.resize?.(w, h, dpr); return; }
-      build(w, h, dpr);
-    },
+  return app.instance({
+    resize: build,
 
     metadata(m) {
       metaWords = wordsFrom(m);
@@ -1295,8 +1256,9 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
     },
 
     frame({ audio, settings, dt, time }) {
-      if (disposed) return;
-      if (lost) return;
+      // the detections that came back since the last frame (the original ingested them in
+      // mapAsync callbacks between frames)
+      pollDetection();
       const sens = settings.sensitivity;
       readAudio(audio, sens, dt);
       const hatHit = audio.onsets.hat.hit;
@@ -1318,47 +1280,32 @@ const BlobTracker: VisualizerFactory = async ({ container, metadata: initialMeta
       writeUniforms(sc, pal, time, settings.hueShift, dt);
       drawHud(sc, dt, hatHit);
 
-      const encoder = device.createCommandEncoder();
-      const pass = (target: GPUTexture | GPUTextureView, p: GPURenderPipeline, g: GPUBindGroup) => {
-        const rp = encoder.beginRenderPass({
-          colorAttachments: [{ view: 'createView' in target ? target.createView() : target, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
-        });
-        rp.setPipeline(p);
-        rp.setBindGroup(0, g);
-        rp.draw(3);
-        rp.end();
-      };
+      const P = passes, G = prog;
       const next = 1 - cur;
-      if (atlasDirty) { buildMips(encoder); atlasDirty = false; }
-      pass(sceneTex, scenePipe, bg.scene);
-      pass(accum[next], feedbackPipe, bg.feedback[next]);
-      const afterSubmit = requestDetection(encoder, next);
-      pass(b1a, down1Pipe, bg.down1[next]);
-      pass(b1b, blurHPipe, bg.blurH1);
-      pass(b1a, blurVPipe, bg.blurV1);
-      pass(b2a, downPipe, bg.down2);
-      pass(b2b, blurHPipe, bg.blurH2);
-      pass(b2a, blurVPipe, bg.blurV2);
-      pass(context.getCurrentTexture().createView(), finalPipe, bg.final[next]);
-      device.queue.submit([encoder.finish()]);
-      afterSubmit?.();
+      if (atlasDirty) { buildMips(); atlasDirty = false; }
+      P.draw(sceneTex, G.scene, bg.scene);
+      P.draw(accum[next], G.feedback, bg.feedback[next]);
+      requestDetection(next);
+      P.draw(b1a, G.down1, bg.down1[next]);
+      P.draw(b1b, G.blurH, bg.blurH1);
+      P.draw(b1a, G.blurV, bg.blurV1);
+      P.draw(b2a, G.down, bg.down2);
+      P.draw(b2b, G.blurH, bg.blurH2);
+      P.draw(b2a, G.blurV, bg.blurV2);
+      P.draw(null, G.final, bg.final[next]);
       cur = next;
     },
 
     dispose() {
-      disposed = true;
-      lost?.dispose();
-      for (const t of targets) t.destroy();
-      atlasTex.destroy();
-      uniformBuf.destroy();
-      gridBuf.destroy();
-      lumaBuf.destroy();
-      for (const r of readbacks) r.buf.destroy();
-      context.unconfigure();
-      device.destroy();
-      canvas.remove();
+      for (const t of targets) deleteTarget(gl, t);
+      gl.deleteTexture(atlasTex);
+      if (hudTex) gl.deleteTexture(hudTex);
+      for (const r of readbacks) {
+        if (r.sync) gl.deleteSync(r.sync);
+        gl.deleteBuffer(r.buf);
+      }
     },
-  };
+  });
 };
 
 export default BlobTracker;

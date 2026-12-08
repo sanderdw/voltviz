@@ -12,15 +12,23 @@ function hash(n: number) {
   return Math.abs((Math.sin(n) * 43758.5453123) % 1);
 }
 
+const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+/** hash() of the lattice keys in [-HASH_SPAN, HASH_SPAN), computed once: the noise only needs integers. */
+const HASH_SPAN = 1 << 14;
+const hashTable = new Float64Array(2 * HASH_SPAN);
+for (let i = 0; i < hashTable.length; i++) hashTable[i] = hash(i - HASH_SPAN);
+const latticeHash = (n: number) => (n >= -HASH_SPAN && n < HASH_SPAN ? hashTable[n + HASH_SPAN] : hash(n));
+
 function noise3(x: number, y: number, z: number) {
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
   const fx = x - ix, fy = y - iy, fz = z - iz;
   const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz);
-  const h = (a: number, b: number, c: number) => hash(a + b * 57 + c * 113);
-  const l = (a: number, b: number, t: number) => a + (b - a) * t;
-  return l(
-    l(l(h(ix, iy, iz), h(ix + 1, iy, iz), ux), l(h(ix, iy + 1, iz), h(ix + 1, iy + 1, iz), ux), uy),
-    l(l(h(ix, iy, iz + 1), h(ix + 1, iy, iz + 1), ux), l(h(ix, iy + 1, iz + 1), h(ix + 1, iy + 1, iz + 1), ux), uy),
+  // corner hashes of (ix + a) + (iy + b) * 57 + (iz + c) * 113: integers, so the offsets add exactly
+  const n = ix + iy * 57 + iz * 113;
+  return lerp(
+    lerp(lerp(latticeHash(n), latticeHash(n + 1), ux), lerp(latticeHash(n + 57), latticeHash(n + 58), ux), uy),
+    lerp(lerp(latticeHash(n + 113), latticeHash(n + 114), ux), lerp(latticeHash(n + 170), latticeHash(n + 171), ux), uy),
     uz
   );
 }
@@ -119,7 +127,8 @@ function scaleToDetail(scale: number): number {
   return Math.round(12 + (Math.max(0.5, Math.min(3.0, scale)) - 0.5) * 8);
 }
 
-type CloudEntry = { mesh: THREE.Mesh; nx: number; ny: number; nz: number };
+/** A cloud hex: its cell centre and its vertices in the merged cloud geometry. */
+type CloudEntry = { nx: number; ny: number; nz: number; start: number; count: number };
 
 const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, settings }) => {
   // --- Three.js Setup ---
@@ -210,6 +219,12 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
     );
   };
 
+  // Cloud material, shared by all cloud hexes
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff', metalness: 0.9, roughness: 0.8,
+    emissive: '#5f9aff', emissiveIntensity: 0.2
+  });
+
   // Terrain material (height coloring, shared across globe rebuilds)
   const terrainMat = new THREE.MeshPhongMaterial();
   terrainMat.onBeforeCompile = (shader) => {
@@ -266,7 +281,6 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
     const cells = buildCells(detail);
     const seaGeos: THREE.BufferGeometry[] = [];
     const terrainGeos: THREE.BufferGeometry[] = [];
-    const cloudMats: THREE.Material[] = [];
     const cloudGeos: THREE.BufferGeometry[] = [];
     const clouds: CloudEntry[] = [];
     const tmp = new THREE.Vector3(1, 1, 1);
@@ -296,20 +310,46 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
         terrainGeos.push(makeGeo(RADIUS, ht));
       }
 
-      // Clouds: individual meshes for per-hex visibility toggling
-      const cmat = new THREE.MeshStandardMaterial({
-        color: '#ffffff', metalness: 0.9, roughness: 0.8,
-        emissive: '#5f9aff', emissiveIntensity: 0.2
-      });
-      cloudMats.push(cmat);
+      // Clouds: one hex per cell, shown per frame through the merged mesh's index
       const cgeo = makeGeo(CLOUD_RADIUS, CLOUD_H);
       cloudGeos.push(cgeo);
-      const cmesh = new THREE.Mesh(cgeo, cmat);
-      cmesh.visible = false;
-      cmesh.castShadow = true;
-      group.add(cmesh);
-      clouds.push({ mesh: cmesh, nx: center.x, ny: center.y, nz: center.z });
+      const count = cgeo.attributes.position.count;
+      const prev = clouds[clouds.length - 1];
+      clouds.push({ nx: center.x, ny: center.y, nz: center.z, start: prev ? prev.start + prev.count : 0, count });
     }
+
+    // Clouds: a single merged mesh (one draw instead of one per hex, also in the shadow pass) whose
+    // index lists the vertices of the visible hexes
+    const cloudMerged = mergeGeometries(cloudGeos);
+    cloudGeos.forEach(g => g.dispose());
+    const cloudIndex = new THREE.BufferAttribute(new Uint32Array(cloudMerged.attributes.position.count), 1);
+    cloudMerged.setIndex(cloudIndex);
+    cloudMerged.setDrawRange(0, 0);
+    const cloudMesh = new THREE.Mesh(cloudMerged, cloudMat);
+    cloudMesh.castShadow = true;
+    cloudMesh.frustumCulled = false;
+    group.add(cloudMesh);
+    const shown = new Uint8Array(clouds.length);
+    /** Shows the hexes for which `visible` is true; uploads the index only when that changed. */
+    const showClouds = (visible: (c: CloudEntry) => boolean) => {
+      let changed = false;
+      for (let i = 0; i < clouds.length; i++) {
+        const v = visible(clouds[i]) ? 1 : 0;
+        if (v !== shown[i]) { shown[i] = v; changed = true; }
+      }
+      if (!changed) return;
+      const idx = cloudIndex.array as Uint32Array;
+      let n = 0;
+      for (let i = 0; i < clouds.length; i++) {
+        if (!shown[i]) continue;
+        const { start, count } = clouds[i];
+        for (let k = 0; k < count; k++) idx[n++] = start + k;
+      }
+      cloudMerged.setDrawRange(0, n);
+      cloudIndex.clearUpdateRanges();
+      cloudIndex.addUpdateRange(0, n);
+      cloudIndex.needsUpdate = true;
+    };
 
     // Sea: single merged mesh with animated shader
     const seaMerged = mergeGeometries(seaGeos);
@@ -331,13 +371,12 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
 
     return {
       detail,
-      clouds,
+      showClouds,
       dispose() {
         group.clear();
         seaMerged.dispose();
         terrainMerged?.dispose();
-        cloudGeos.forEach(g => g.dispose());
-        cloudMats.forEach(m => m.dispose());
+        cloudMerged.dispose();
       },
     };
   };
@@ -398,9 +437,9 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       const cloudSpeed = (0.04 + midHighEnergy * 0.2) * s.speed;
       const cosD = Math.cos(t * cloudSpeed), sinD = Math.sin(t * (0.03 + midHighEnergy * 0.12));
       const thresholdShift = midHighEnergy * 0.25;
-      globe.clouds.forEach(({ mesh, nx, ny, nz }) => {
+      globe.showClouds(({ nx, ny, nz }) => {
         const rx = nx * cosD - nz * sinD, rz = nx * sinD + nz * cosD;
-        mesh.visible = fbm(rx * 2.4, ny * 2.4, rz * 2.4, 4) > CLOUD_THRESHOLD - thresholdShift;
+        return fbm(rx * 2.4, ny * 2.4, rz * 2.4, 4) > CLOUD_THRESHOLD - thresholdShift;
       });
 
       composer.render();
@@ -409,6 +448,7 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       globe.dispose();
       seaMat.dispose();
       terrainMat.dispose();
+      cloudMat.dispose();
       starGeo.dispose();
       starMat.dispose();
       for (const pass of composer.passes) pass.dispose();

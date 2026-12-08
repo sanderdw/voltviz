@@ -18,7 +18,7 @@
  * Chrome. Runs one page at a time (memory). `--cdp` connects to an already running Chrome
  * (started with --remote-debugging-port and --autoplay-policy=no-user-gesture-required)
  * instead of launching one, e.g. a Windows Chrome with a real GPU from WSL, where headless
- * WebGPU only gets the SwiftShader software adapter; the test audio is muted there.
+ * WebGL only gets the SwiftShader software renderer; the test audio is muted there.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium, type Browser } from 'playwright';
@@ -166,7 +166,7 @@ if (!has('reanalyze') && arg('cdp', '')) {
   browser = await chromium.launch({
     channel: 'chrome',
     headless: !has('headed'),
-    args: ['--autoplay-policy=no-user-gesture-required', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=default', '--enable-unsafe-webgpu'],
+    args: ['--autoplay-policy=no-user-gesture-required', '--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=default'],
   });
 }
 const results = [];

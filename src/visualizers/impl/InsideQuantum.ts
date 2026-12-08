@@ -89,21 +89,29 @@ const fragmentShader = `
 
     float t = hash(gl_FragCoord.xy + mod(u_time, 100.0) * 10.0) * 0.05;
 
-    vec3 finalGlow = vec3(0.0);
+    // Each step adds mix(mix(c1, c2, a), c3, b) * g. That is linear in the three colours, so the loop
+    // only sums scalar weights (total g, g*b, g*(1-b)*a) and the colours are applied once afterwards.
+    // The 0.0035 glow factor is applied once at the end too.
+    float wSum = 0.0, w3 = 0.0, w2 = 0.0;
 
     for (int i = 0; i < 90; i++) {
       vec3 p = ro + rd * t;
       float d = map(p);
 
-      vec3 stepColor = mix(u_color1, u_color2, smoothstep(0.0, 1.0, orbitTrap.x));
-      stepColor = mix(stepColor, u_color3, smoothstep(0.0, 1.0, orbitTrap.y));
+      float a = smoothstep(0.0, 1.0, orbitTrap.x);
+      float b = smoothstep(0.0, 1.0, orbitTrap.y);
 
-      float glowIntensity = 0.0035 / (abs(d) + 0.005);
-      finalGlow += stepColor * glowIntensity;
+      float g = 1.0 / (abs(d) + 0.005);
+      float gb = g * b;
+      wSum += g;
+      w3 += gb;
+      w2 += (g - gb) * a;
 
       t += abs(d) * 0.45 + 0.015;
       if (t > 10.0) break;
     }
+
+    vec3 finalGlow = 0.0035 * (u_color1 * (wSum - w3 - w2) + u_color2 * w2 + u_color3 * w3);
 
     float vignette = 1.0 - dot(uv, uv) * 0.4;
     finalGlow *= vignette;
@@ -152,7 +160,10 @@ function hslToRgb(h: number, s: number, l: number): [number, number, number] {
 
 const InsideQuantum: VisualizerFactory = ({ container, width: w, height: h, dpr }) => {
   // Renderer
-  const renderer = createRenderer(container, w, h, Math.min(dpr, 1.0), { antialias: false, powerPreference: 'high-performance' });
+  // One opaque fullscreen quad (alpha 1, no depth use) overwrites every pixel, so no depth/stencil
+  // buffers and no clear before it are needed.
+  const renderer = createRenderer(container, w, h, Math.min(dpr, 1.0), { antialias: false, powerPreference: 'high-performance', depth: false, stencil: false });
+  renderer.autoClear = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
