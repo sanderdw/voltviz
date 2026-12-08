@@ -1,5 +1,5 @@
 /**
- * Daybreak: soft light geometry in a two-tone film look (raw WebGPU + WGSL, no library).
+ * Daybreak: soft light geometry in a two-tone film look (raw WebGL2 + GLSL, no library).
  *
  * Every scene is drawn as one channel of light: sun bursts, spiky stars, twisting ribbons, cones
  * from a beacon, a turning fan, a nebula, a dawn horizon. Shapes sit at different depths, so
@@ -15,234 +15,229 @@
  */
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
-import { BUF, compileShader, noWebGPUReason, TEX, webgpuFallback as fallback } from '../lib/webgpu';
-import type { VisualizerFactory, VisualizerInstance } from '../runtime/types';
+import {
+  createTarget, deleteTarget, FS_IO, startGL, type Target,
+} from '../lib/webgl2';
+import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
-// WGSL
+// GLSL (WebGL2). vUv is y-down, like the WGSL original (see lib/webgl2.ts).
 
-const PRELUDE = /* wgsl */ `
-struct U {
-  res: vec4f,   // render w, h, aspect, world units per render px
-  fres: vec4f,  // field w, h, world units per field px, -
-  a: vec4f,     // time, phase, kick, snare
-  b: vec4f,     // hat, bass, mid, treble
-  cam: vec4f,   // world point at the frame centre (x, y), zoom, roll
-  sc: vec4f,    // scene id, seed, defocus, flare
-  fx: vec4f,    // exposure, chromatic aberration, feedback blend, light-trail ghost
-  fx2: vec4f,   // feedback zoom, black (inserts), grain, gate weave
-  fx3: vec4f,   // overlays in screen space (inserts), overlay glow (world), stars, twinkle
-  fx4: vec4f,   // bloom gain, fog, energy, drop
-  ramp: array<vec4f, 6>, // gradient map stops: rgb, position
-  ovCol: vec4f, // overlay colour, primitive count
-  sp: array<vec4f, 16>,  // scene parameters
-  spec: array<vec4f, 8>, // 32 spectrum bars 0..1
-  ov: array<vec4f, 24>,  // 12 overlay primitives: (type, x, y, size), (p1, p2, p3, alpha)
-};
-struct VSOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+const UBLOCK = /* glsl */ `
+layout(std140) uniform U {
+  vec4 res;   // render w, h, aspect, world units per render px
+  vec4 fres;  // field w, h, world units per field px, -
+  vec4 a;     // time, phase, kick, snare
+  vec4 b;     // hat, bass, mid, treble
+  vec4 cam;   // world point at the frame centre (x, y), zoom, roll
+  vec4 sc;    // scene id, seed, defocus, flare
+  vec4 fx;    // exposure, chromatic aberration, feedback blend, light-trail ghost
+  vec4 fx2;   // feedback zoom, black (inserts), grain, gate weave
+  vec4 fx3;   // overlays in screen space (inserts), overlay glow (world), stars, twinkle
+  vec4 fx4;   // bloom gain, fog, energy, drop
+  vec4 ramp[6]; // gradient map stops: rgb, position
+  vec4 ovCol; // overlay colour, primitive count
+  vec4 sp[16];  // scene parameters
+  vec4 spec[8]; // 32 spectrum bars 0..1
+  vec4 ov[24];  // 12 overlay primitives: (type, x, y, size), (p1, p2, p3, alpha)
+} u;
+`;
 
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VSOut {
-  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  var o: VSOut;
-  o.pos = vec4f(p[i], 0.0, 1.0);
-  o.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
-  return o;
-}
+const COMMON = /* glsl */ `
+const float TAU = 6.2831853;
 
-const TAU = 6.2831853;
-
-fn rot2(a: f32) -> mat2x2f { let c = cos(a); let s = sin(a); return mat2x2f(c, s, -s, c); }
-fn h11(x: f32) -> f32 { return fract(sin(x * 91.3458) * 47453.5453); }
-fn hash21(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+mat2 rot2(float a) { float c = cos(a); float s = sin(a); return mat2(c, s, -s, c); }
+float h11(float x) { return fract(sin(x * 91.3458) * 47453.5453); }
+float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float sq(float x) { return x * x; }
 // coverage of a shape with signed distance d and edge softness w (blur)
-fn cover(d: f32, w: f32) -> f32 { return smoothstep(w, -w, d); }
-fn sdSeg(p: vec2f, a: vec2f, b: vec2f) -> f32 {
-  let pa = p - a; let ba = b - a;
+float cover(float d, float w) { return smoothstep(w, -w, d); }
+float sdSeg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a; vec2 ba = b - a;
   return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
 }
-fn sdBox(p: vec2f, b: vec2f) -> f32 {
-  let d = abs(p) - b;
-  return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
+float sdBox(vec2 p, vec2 b) {
+  vec2 d = abs(p) - b;
+  return length(max(d, vec2(0.0))) + min(max(d.x, d.y), 0.0);
 }
 `;
 
 // World coordinates: y up, the frame is 2 units high; the camera pans, zooms and rolls.
-const CAMERA = /* wgsl */ `
-fn screenPos(uv: vec2f) -> vec2f { return vec2f((uv.x - 0.5) * 2.0 * u.res.z, (0.5 - uv.y) * 2.0); }
-fn world(uv: vec2f) -> vec2f { return rot2(u.cam.w) * screenPos(uv) / u.cam.z + u.cam.xy; }
+const CAMERA = /* glsl */ `
+vec2 screenPos(vec2 uv) { return vec2((uv.x - 0.5) * 2.0 * u.res.z, (0.5 - uv.y) * 2.0); }
+vec2 world(vec2 uv) { return rot2(u.cam.w) * screenPos(uv) / u.cam.z + u.cam.xy; }
 `;
 
-const FIELD_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-` + CAMERA + /* wgsl */ `
-fn vnoise(p: vec2f) -> f32 {
-  let i = floor(p); let f = fract(p); let w = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash21(i), hash21(i + vec2f(1.0, 0.0)), w.x),
-             mix(hash21(i + vec2f(0.0, 1.0)), hash21(i + vec2f(1.0, 1.0)), w.x), w.y);
+// WGSL round() rounds halves to even: roundEven() is the exact GLSL equivalent.
+const FIELD_GLSL = FS_IO + UBLOCK + COMMON + CAMERA + /* glsl */ `
+float vnoise(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); vec2 w = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), w.x),
+             mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), w.x), w.y);
 }
-fn fbm(p: vec2f) -> f32 {
-  var v = 0.0; var a = 0.5; var q = p;
-  for (var i = 0; i < 4; i++) { v += a * vnoise(q); q = rot2(0.6) * q * 2.03 + vec2f(1.7, 9.2); a *= 0.5; }
+float fbm(vec2 p) {
+  float v = 0.0; float a = 0.5; vec2 q = p;
+  for (int i = 0; i < 4; i++) { v += a * vnoise(q); q = rot2(0.6) * q * 2.03 + vec2(1.7, 9.2); a *= 0.5; }
   return v;
 }
-fn spec(i: i32) -> f32 { let k = clamp(i, 0, 31); return u.spec[k / 4][k % 4]; }
+float specBar(int i) { int k = clamp(i, 0, 31); return u.spec[k / 4][k % 4]; }
 
 // Haze behind everything: dark navy with lighter, slowly drifting patches.
-fn fog(p: vec2f) -> f32 {
-  let t = u.a.x * 0.025;
-  let n = fbm(p * 0.85 + vec2f(t, -t * 0.7) + u.sc.y * 10.0);
+float fog(vec2 p) {
+  float t = u.a.x * 0.025;
+  float n = fbm(p * 0.85 + vec2(t, -t * 0.7) + u.sc.y * 10.0);
   return u.fx4.y * (0.25 + 2.2 * n * n * n);
 }
 
 // soft glows (out-of-focus lights): sp[first..last) = (x, y, radius, intensity)
-fn glows(p: vec2f, first: i32, last: i32) -> f32 {
-  var L = 0.0;
-  for (var k = first; k < last; k++) {
-    let b = u.sp[k];
+float glows(vec2 p, int first, int last) {
+  float L = 0.0;
+  for (int k = first; k < last; k++) {
+    vec4 b = u.sp[k];
     if (b.w <= 0.0) { continue; }
-    let d = length(p - b.xy) / b.z;
+    float d = length(p - b.xy) / b.z;
     L += b.w * exp(-d * d * 2.2);
   }
   return L;
 }
 
 // A wedge of light from the origin along angle ang (half-angle hw), fading out towards len.
-fn wedge(q: vec2f, ang: f32, hw: f32, len: f32, w: f32) -> f32 {
-  let r = length(q);
-  var da = atan2(q.y, q.x) - ang;
-  da -= TAU * round(da / TAU);
+float wedge(vec2 q, float ang, float hw, float len, float w) {
+  float r = length(q);
+  float da = atan(q.y, q.x) - ang;
+  da -= TAU * roundEven(da / TAU);
   if (abs(da) > 1.4) { return 0.0; }
-  let d = r * sin(abs(da)) - sin(hw) * r;
+  float d = r * sin(abs(da)) - sin(hw) * r;
   return cover(d, w + r * 0.015) * (1.0 - smoothstep(len * 0.4, len, r)) / (1.0 + r * 0.9);
 }
 
 // 0 burst: rays from a sun (lengths follow the spectrum), a folded ribbon, a moon.
-fn hairpin(q: vec2f, R: f32, tail: f32) -> f32 {
+float hairpin(vec2 q, float R, float tail) {
   if (q.x > 0.0) { return max(abs(abs(q.y) - R), q.x - tail); }
   return abs(length(q) - R);
 }
-fn sceneBurst(p: vec2f, px: f32) -> f32 {
-  let c = u.sp[0].xy;
-  let q = p - c;
-  let r = length(q);
-  let a = atan2(q.y, q.x);
-  let n = i32(u.sp[1].x);
-  let blur = u.sc.z;
-  var L = 0.0;
-  for (var i = 0; i < n; i++) {
-    let fi = f32(i) + u.sc.y * 31.0;
-    let h1 = h11(fi * 1.37 + 0.1);
-    let h2 = h11(fi * 2.71 + 0.3);
-    let h3 = h11(fi * 3.93 + 0.7);
-    let ang = u.sp[1].y + (f32(i) + (h1 - 0.5) * 0.7) * TAU / f32(n);
-    var da = a - ang;
-    da -= TAU * round(da / TAU);
+float sceneBurst(vec2 p, float px) {
+  vec2 c = u.sp[0].xy;
+  vec2 q = p - c;
+  float r = length(q);
+  float a = atan(q.y, q.x);
+  int n = int(u.sp[1].x);
+  float blur = u.sc.z;
+  float L = 0.0;
+  for (int i = 0; i < n; i++) {
+    float fi = float(i) + u.sc.y * 31.0;
+    float h1 = h11(fi * 1.37 + 0.1);
+    float h2 = h11(fi * 2.71 + 0.3);
+    float h3 = h11(fi * 3.93 + 0.7);
+    float ang = u.sp[1].y + (float(i) + (h1 - 0.5) * 0.7) * TAU / float(n);
+    float da = a - ang;
+    da -= TAU * roundEven(da / TAU);
     if (abs(da) > 1.0) { continue; }
-    let thin = select(0.0, 1.0, h2 > 0.8); // a few hair-thin threads of light
-    let hw = mix(u.sp[1].w * (0.45 + 0.9 * h3), 0.0035, thin);
-    let len = u.sp[1].z * (0.5 + 0.8 * h1) * (0.55 + 0.8 * spec(i * 32 / n)) * (1.0 + 0.6 * thin);
-    let d = r * sin(abs(da)) - hw * r - 0.003;
-    let w = px + blur + r * 0.02;
-    let along = 1.0 - smoothstep(len * 0.3, len, r);
-    let fib = 0.7 + 0.3 * vnoise(vec2f(da * 70.0 + fi * 5.0, r * 5.0 - u.a.y * 2.0));
+    float thin = h2 > 0.8 ? 1.0 : 0.0; // a few hair-thin threads of light
+    float hw = mix(u.sp[1].w * (0.45 + 0.9 * h3), 0.0035, thin);
+    float len = u.sp[1].z * (0.5 + 0.8 * h1) * (0.55 + 0.8 * specBar(i * 32 / n)) * (1.0 + 0.6 * thin);
+    float d = r * sin(abs(da)) - hw * r - 0.003;
+    float w = px + blur + r * 0.02;
+    float along = 1.0 - smoothstep(len * 0.3, len, r);
+    float fib = 0.7 + 0.3 * vnoise(vec2(da * 70.0 + fi * 5.0, r * 5.0 - u.a.y * 2.0));
     L += cover(d, w) * along * fib * mix(0.8 + 0.6 * h3, 2.0, thin) * 1.5 / (1.0 + r * 1.3);
   }
-  let core = u.sp[0].z;
+  float core = u.sp[0].z;
   L += u.sc.w * (6.0 * exp(-r * r / (core * core)) + 0.5 / (1.0 + r * r * 40.0));
-  let hp = u.sp[2];
-  let hq = u.sp[3];
+  vec4 hp = u.sp[2];
+  vec4 hq = u.sp[3];
   if (hq.x > 0.0) {
-    let qh = rot2(-hq.z) * (p - hp.xy);
-    let d = hairpin(qh, hp.z, hq.y) - hp.w;
+    vec2 qh = rot2(-hq.z) * (p - hp.xy);
+    float d = hairpin(qh, hp.z, hq.y) - hp.w;
     L += hq.x * cover(d, px + blur + hq.w) * (0.75 + 0.45 * vnoise(qh * 7.0));
   }
-  let m = u.sp[4];
+  vec4 m = u.sp[4];
   if (m.w > 0.0) {
-    let qm = p - m.xy;
-    let dm = length(qm) - m.z;
-    let lit = smoothstep(-m.z, m.z * 0.6, dot(qm, normalize(c - m.xy)));
+    vec2 qm = p - m.xy;
+    float dm = length(qm) - m.z;
+    float lit = smoothstep(-m.z, m.z * 0.6, dot(qm, normalize(c - m.xy)));
     L += m.w * (cover(dm, px * 1.5 + blur * 0.3) * (0.2 + 1.3 * lit) + 0.12 * exp(-max(dm, 0.0) * 30.0));
   }
   return L;
 }
 
 // 1 stars: concave stars with uneven spikes at different depths, glows, out-of-focus slabs.
-fn starSd(q: vec2f, size: f32, ra: f32, n: i32, seed: f32) -> f32 {
-  var d = length(q) - size * 0.27;
-  for (var j = 0; j < n; j++) {
-    let h = h11(seed * 17.0 + f32(j) * 3.1);
-    let ang = ra + (f32(j) + (h - 0.5) * 0.4) * TAU / f32(n);
-    let dir = vec2f(cos(ang), sin(ang));
-    let len = size * (0.75 + 0.9 * h) * select(1.0, 1.8, j == 0);
-    let t = dot(q, dir);
+float starSd(vec2 q, float size, float ra, int n, float seed) {
+  float d = length(q) - size * 0.27;
+  for (int j = 0; j < n; j++) {
+    float h = h11(seed * 17.0 + float(j) * 3.1);
+    float ang = ra + (float(j) + (h - 0.5) * 0.4) * TAU / float(n);
+    vec2 dir = vec2(cos(ang), sin(ang));
+    float len = size * (0.75 + 0.9 * h) * (j == 0 ? 1.8 : 1.0);
+    float t = dot(q, dir);
     if (t > 0.0) {
       // beyond the tip: the distance to the tip, so blurred spikes fade out instead of ending flat
-      let perp = abs(q.x * dir.y - q.y * dir.x);
-      d = min(d, select(perp - size * 0.28 * pow(1.0 - t / len, 2.0), length(q - dir * len), t >= len));
+      float perp = abs(q.x * dir.y - q.y * dir.x);
+      d = min(d, t >= len ? length(q - dir * len) : perp - size * 0.28 * sq(1.0 - t / len));
     }
   }
   return d;
 }
-fn sceneStars(p: vec2f, px: f32) -> f32 {
-  var L = glows(p, 10, 14);
-  for (var k = 14; k < 16; k++) {
-    let s = u.sp[k];
+float sceneStars(vec2 p, float px) {
+  float L = glows(p, 10, 14);
+  for (int k = 14; k < 16; k++) {
+    vec4 s = u.sp[k];
     if (s.w <= 0.0) { continue; }
-    let qq = rot2(-s.z) * (p - s.xy);
-    L += s.w * cover(sdBox(qq, vec2f(1.6, 0.13)), 0.09 + u.sc.z);
+    vec2 qq = rot2(-s.z) * (p - s.xy);
+    L += s.w * cover(sdBox(qq, vec2(1.6, 0.13)), 0.09 + u.sc.z);
   }
-  for (var k = 0; k < 5; k++) {
-    let A = u.sp[k * 2];
-    let B = u.sp[k * 2 + 1];
+  for (int k = 0; k < 5; k++) {
+    vec4 A = u.sp[k * 2];
+    vec4 B = u.sp[k * 2 + 1];
     if (B.w <= 0.0) { continue; }
-    let q = p - A.xy;
-    let d = starSd(q, A.z, A.w, i32(B.x), B.y);
+    vec2 q = p - A.xy;
+    float d = starSd(q, A.z, A.w, int(B.x), B.y);
     L += B.w * cover(d, px + B.z + u.sc.z) * (0.8 + 0.8 * exp(-length(q) / (A.z * 0.35)));
   }
   return L;
 }
 
 // 2 ribbons: twisting bands (thin where they turn edge-on) sweeping through the frame.
-fn sceneRibbons(p: vec2f, px: f32) -> f32 {
-  var L = glows(p, 12, 16);
-  for (var i = 0; i < 4; i++) {
-    let A = u.sp[i * 3];
-    let B = u.sp[i * 3 + 1];
-    let C = u.sp[i * 3 + 2];
+float sceneRibbons(vec2 p, float px) {
+  float L = glows(p, 12, 16);
+  for (int i = 0; i < 4; i++) {
+    vec4 A = u.sp[i * 3];
+    vec4 B = u.sp[i * 3 + 1];
+    vec4 C = u.sp[i * 3 + 2];
     if (C.z <= 0.0) { continue; }
-    let q = rot2(-C.w) * p;
-    let arg = A.z * q.x + A.w;
-    let yc = A.x + A.y * sin(arg);
-    let slope = A.y * A.z * cos(arg);
-    let dy = (q.y - yc) / sqrt(1.0 + slope * slope);
-    let tw = cos(B.y * q.x + B.z);
-    let th = B.x * (0.1 + 0.9 * abs(tw));
-    let d = max(abs(dy) - th, max(C.x - q.x, q.x - C.y));
-    let shade = 0.5 + 0.5 * abs(tw) + 0.3 * smoothstep(-th, th, dy * sign(tw));
+    vec2 q = rot2(-C.w) * p;
+    float arg = A.z * q.x + A.w;
+    float yc = A.x + A.y * sin(arg);
+    float slope = A.y * A.z * cos(arg);
+    float dy = (q.y - yc) / sqrt(1.0 + slope * slope);
+    float tw = cos(B.y * q.x + B.z);
+    float th = B.x * (0.1 + 0.9 * abs(tw));
+    float d = max(abs(dy) - th, max(C.x - q.x, q.x - C.y));
+    float shade = 0.5 + 0.5 * abs(tw) + 0.3 * smoothstep(-th, th, dy * sign(tw));
     L += C.z * cover(d, px + B.w + u.sc.z) * shade;
   }
   return L;
 }
 
 // 3 beacon: cones of light from one bright point, a broad beam from off-frame, lens ghosts.
-fn sceneBeacon(p: vec2f, px: f32) -> f32 {
-  let ap = u.sp[0];
-  let q = p - ap.xy;
-  let r = length(q);
-  var L = 0.0;
-  for (var k = 1; k < 5; k++) {
-    let c = u.sp[k];
+float sceneBeacon(vec2 p, float px) {
+  vec4 ap = u.sp[0];
+  vec2 q = p - ap.xy;
+  float r = length(q);
+  float L = 0.0;
+  for (int k = 1; k < 5; k++) {
+    vec4 c = u.sp[k];
     if (c.w > 0.0) { L += c.w * wedge(q, c.x, c.y, c.z, px + u.sc.z); }
   }
-  let bm = u.sp[5];
-  let bm2 = u.sp[6];
+  vec4 bm = u.sp[5];
+  vec4 bm2 = u.sp[6];
   if (bm2.y > 0.0) { L += bm2.y * wedge(p - bm.xy, bm.z, bm.w, bm2.x, px + bm2.z + u.sc.z); }
-  let toC = u.cam.xy - ap.xy;
-  for (var g = 0; g < 4; g++) {
-    let hg = h11(f32(g) + u.sc.y * 3.0);
-    let tg = 1.3 + f32(g) * 0.45 + hg * 0.3;
-    let gr = 0.03 + 0.12 * hg;
-    let d = length(p - (ap.xy + toC * tg)) - gr;
+  vec2 toC = u.cam.xy - ap.xy;
+  for (int g = 0; g < 4; g++) {
+    float hg = h11(float(g) + u.sc.y * 3.0);
+    float tg = 1.3 + float(g) * 0.45 + hg * 0.3;
+    float gr = 0.03 + 0.12 * hg;
+    float d = length(p - (ap.xy + toC * tg)) - gr;
     L += 0.07 * ap.z * cover(d, 0.01 + 0.25 * gr);
   }
   L += ap.z * (5.0 * exp(-r * r / (ap.w * ap.w)) + 0.4 / (1.0 + r * r * 50.0));
@@ -250,28 +245,28 @@ fn sceneBeacon(p: vec2f, px: f32) -> f32 {
 }
 
 // 4 fan: blades turning around a hub (twisted with the radius), floating discs.
-fn sceneFan(p: vec2f, px: f32) -> f32 {
-  let c = u.sp[0];
-  let q = p - c.xy;
-  let r = length(q);
-  let n = i32(u.sp[1].x);
-  var L = 0.0;
-  let a = atan2(q.y, q.x) - c.w * r;
-  for (var i = 0; i < n; i++) {
-    let h = h11(f32(i) * 5.3 + u.sc.y * 17.0);
-    var da = a - (c.z + f32(i) * TAU / f32(n));
-    da -= TAU * round(da / TAU);
+float sceneFan(vec2 p, float px) {
+  vec4 c = u.sp[0];
+  vec2 q = p - c.xy;
+  float r = length(q);
+  int n = int(u.sp[1].x);
+  float L = 0.0;
+  float a = atan(q.y, q.x) - c.w * r;
+  for (int i = 0; i < n; i++) {
+    float h = h11(float(i) * 5.3 + u.sc.y * 17.0);
+    float da = a - (c.z + float(i) * TAU / float(n));
+    da -= TAU * roundEven(da / TAU);
     if (abs(da) > 1.4) { continue; }
-    let l = u.sp[1].z * (0.6 + 0.6 * h);
-    let d = r * sin(abs(da)) - sin(u.sp[1].y * (0.6 + 0.6 * h)) * r * (1.0 - 0.35 * r / l);
+    float l = u.sp[1].z * (0.6 + 0.6 * h);
+    float d = r * sin(abs(da)) - sin(u.sp[1].y * (0.6 + 0.6 * h)) * r * (1.0 - 0.35 * r / l);
     L += u.sp[1].w * cover(max(d, max(r - l, 0.035 - r)), px + u.sc.z + 0.004 + r * 0.012) * (1.35 - 0.7 * r / l);
   }
-  for (var k = 2; k < 6; k += 2) {
-    let E = u.sp[k];
-    let F = u.sp[k + 1];
+  for (int k = 2; k < 6; k += 2) {
+    vec4 E = u.sp[k];
+    vec4 F = u.sp[k + 1];
     if (F.y <= 0.0) { continue; }
-    let qe = rot2(-F.x) * (p - E.xy);
-    let d = (length(qe / E.zw) - 1.0) * min(E.z, E.w);
+    vec2 qe = rot2(-F.x) * (p - E.xy);
+    float d = (length(qe / E.zw) - 1.0) * min(E.z, E.w);
     L += F.y * cover(d, px + F.z + u.sc.z) * (0.65 + 0.5 * qe.y / E.w);
   }
   L += u.sc.w * (4.0 * exp(-r * r / 0.0016) + 0.3 / (1.0 + r * r * 60.0));
@@ -279,231 +274,252 @@ fn sceneFan(p: vec2f, px: f32) -> f32 {
 }
 
 // 5 nebula: slow clouds (calm passages), glows that bloom on soft kicks.
-fn sceneNebula(p: vec2f, px: f32) -> f32 {
-  let t = u.a.y * 0.12 + u.a.x * 0.015;
-  let w = vec2f(fbm(p * 0.8 + vec2f(t, 1.3)), fbm(p * 0.8 + vec2f(4.1, -t)));
-  let n = fbm(p * 1.3 + w * 1.7 + u.sc.y * 7.0);
-  var L = 0.08 + u.sp[1].x * pow(n, 2.6);
-  for (var k = 2; k < 5; k++) {
-    let g = u.sp[k];
-    let d = length(p - g.xy) / g.z;
+float sceneNebula(vec2 p, float px) {
+  float t = u.a.y * 0.12 + u.a.x * 0.015;
+  vec2 w = vec2(fbm(p * 0.8 + vec2(t, 1.3)), fbm(p * 0.8 + vec2(4.1, -t)));
+  float n = fbm(p * 1.3 + w * 1.7 + u.sc.y * 7.0);
+  float L = 0.08 + u.sp[1].x * pow(n, 2.6);
+  for (int k = 2; k < 5; k++) {
+    vec4 g = u.sp[k];
+    float d = length(p - g.xy) / g.z;
     L += g.w * exp(-d * d * 2.0) * (0.4 + n);
   }
   return L;
 }
 
 // 6 horizon: a white plain under a low sun with a cross-shaped flare, a house on the horizon.
-fn sceneHorizon(p: vec2f, px: f32) -> f32 {
-  let H = u.sp[0];
-  let S = u.sp[1];
-  let hy = H.x;
-  let sun = H.yz;
-  let dy = p.y - hy;
-  let sky = 0.1 + 0.9 * exp(-max(dy, 0.0) * 3.0) * (0.6 + 0.4 * exp(-abs(p.x - sun.x) * 1.5));
-  let z = 0.35 / max(-dy, 0.004);
-  let stripe = 0.5 + 0.5 * sin(z * 2.2 - S.y);
-  let track = abs(abs((p.x - sun.x * 0.6) * z) - 0.9);
-  var ground = (0.55 + 0.9 * exp(dy * 2.5)) * (0.75 + 0.25 * stripe * smoothstep(40.0, 4.0, z));
+float sceneHorizon(vec2 p, float px) {
+  vec4 H = u.sp[0];
+  vec4 S = u.sp[1];
+  float hy = H.x;
+  vec2 sun = H.yz;
+  float dy = p.y - hy;
+  float sky = 0.1 + 0.9 * exp(-max(dy, 0.0) * 3.0) * (0.6 + 0.4 * exp(-abs(p.x - sun.x) * 1.5));
+  float z = 0.35 / max(-dy, 0.004);
+  float stripe = 0.5 + 0.5 * sin(z * 2.2 - S.y);
+  float track = abs(abs((p.x - sun.x * 0.6) * z) - 0.9);
+  float ground = (0.55 + 0.9 * exp(dy * 2.5)) * (0.75 + 0.25 * stripe * smoothstep(40.0, 4.0, z));
   ground *= 1.0 - 0.4 * cover(track - 0.05, 0.03 + px * z) * smoothstep(60.0, 8.0, z);
-  var L = mix(sky, ground, cover(dy, px + u.sc.z * 0.5));
-  let ds = length(p - sun);
+  float L = mix(sky, ground, cover(dy, px + u.sc.z * 0.5));
+  float ds = length(p - sun);
   L += S.x * (5.0 * exp(-ds * ds / (H.w * H.w)) + 0.6 / (1.0 + ds * ds * 25.0));
   L += S.x * (0.9 * exp(-abs(p.y - sun.y) * 90.0) * exp(-abs(p.x - sun.x) * 1.0)
             + 0.7 * exp(-abs(p.x - sun.x) * 110.0) * exp(-abs(p.y - sun.y) * 2.2));
   // the house: a dark silhouette with one lit window
-  let hq = (p - vec2f(S.z, hy)) / S.w;
-  let body = sdBox(hq - vec2f(0.0, 0.5), vec2f(0.6, 0.5));
-  let roof = max((hq.y - 1.6 + 0.8 * abs(hq.x)) * 0.78, 1.0 - hq.y);
+  vec2 hq = (p - vec2(S.z, hy)) / S.w;
+  float body = sdBox(hq - vec2(0.0, 0.5), vec2(0.6, 0.5));
+  float roof = max((hq.y - 1.6 + 0.8 * abs(hq.x)) * 0.78, 1.0 - hq.y);
   L = mix(L, 0.04, 0.95 * cover(min(body, roof) * S.w, px));
-  L += 2.5 * cover(sdBox(hq - vec2f(0.18, 0.45), vec2f(0.13, 0.13)) * S.w, px);
+  L += 2.5 * cover(sdBox(hq - vec2(0.18, 0.45), vec2(0.13, 0.13)) * S.w, px);
   return L;
 }
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let p = world(i.uv);
-  let px = u.fres.z / u.cam.z;
-  var L = fog(p);
-  switch i32(u.sc.x) {
-    case 0: { L += sceneBurst(p, px); }
-    case 1: { L += sceneStars(p, px); }
-    case 2: { L += sceneRibbons(p, px); }
-    case 3: { L += sceneBeacon(p, px); }
-    case 4: { L += sceneFan(p, px); }
-    case 5: { L += sceneNebula(p, px); }
-    case 6: { L = sceneHorizon(p, px) + L * 0.3; }
-    default: {}
+void main() {
+  vec2 p = world(vUv);
+  float px = u.fres.z / u.cam.z;
+  float L = fog(p);
+  switch (int(u.sc.x)) {
+    case 0: L += sceneBurst(p, px); break;
+    case 1: L += sceneStars(p, px); break;
+    case 2: L += sceneRibbons(p, px); break;
+    case 3: L += sceneBeacon(p, px); break;
+    case 4: L += sceneFan(p, px); break;
+    case 5: L += sceneNebula(p, px); break;
+    case 6: L = sceneHorizon(p, px) + L * 0.3; break;
+    default: break;
   }
-  return vec4f(L, 0.0, 0.0, 1.0);
+  fragColor = vec4(L, 0.0, 0.0, 1.0);
 }
 `;
 
 // Motion blur (a blend with the last frame) and, in drops, light trails that stream outwards.
-const FEEDBACK_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var cur: texture_2d<f32>;
-@group(0) @binding(3) var prev: texture_2d<f32>;
+const FEEDBACK_GLSL = FS_IO + UBLOCK + /* glsl */ `
+uniform sampler2D cur;
+uniform sampler2D prev;
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let s = textureSampleLevel(cur, samp, i.uv, 0.0).r;
-  let pr = textureSampleLevel(prev, samp, (i.uv - 0.5) * u.fx2.x + 0.5, 0.0).r;
-  return vec4f(max(mix(s, pr, u.fx.z), min(pr, 3.0) * u.fx.w), 0.0, 0.0, 1.0);
+void main() {
+  float s = textureLod(cur, vUv, 0.0).r;
+  float pr = textureLod(prev, (vUv - 0.5) * u.fx2.x + 0.5, 0.0).r;
+  fragColor = vec4(max(mix(s, pr, u.fx.z), min(pr, 3.0) * u.fx.w), 0.0, 0.0, 1.0);
 }
 `;
 
-const BLOOM_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var samp: sampler;
-@group(0) @binding(1) var src: texture_2d<f32>;
-
-fn tap(uv: vec2f) -> f32 { return textureSampleLevel(src, samp, uv, 0.0).r; }
-fn box4(uv: vec2f) -> f32 {
-  let px = 1.0 / vec2f(textureDimensions(src, 0));
-  return (tap(uv + px * vec2f(-1.0, -1.0)) + tap(uv + px * vec2f(1.0, -1.0))
-        + tap(uv + px * vec2f(-1.0, 1.0)) + tap(uv + px * vec2f(1.0, 1.0))) * 0.25;
+// One source per pass (an entry point each in WGSL).
+const BLOOM_COMMON = FS_IO + /* glsl */ `
+uniform sampler2D src;
+float tap(vec2 uv) { return textureLod(src, uv, 0.0).r; }
+float box4(vec2 uv) {
+  vec2 px = 1.0 / vec2(textureSize(src, 0));
+  return (tap(uv + px * vec2(-1.0, -1.0)) + tap(uv + px * vec2(1.0, -1.0))
+        + tap(uv + px * vec2(-1.0, 1.0)) + tap(uv + px * vec2(1.0, 1.0))) * 0.25;
 }
-// soft knee: only the bright light blooms
-@fragment fn fsDown1(i: VSOut) -> @location(0) vec4f { let c = box4(i.uv); return vec4f(c * smoothstep(0.45, 2.0, c), 0.0, 0.0, 1.0); }
-@fragment fn fsDown(i: VSOut) -> @location(0) vec4f { return vec4f(box4(i.uv), 0.0, 0.0, 1.0); }
-fn blur(uv: vec2f, dir: vec2f) -> vec4f {
-  let px = dir / vec2f(textureDimensions(src, 0)) * 1.3;
-  var c = tap(uv) * 0.2270;
+float blur(vec2 uv, vec2 dir) {
+  vec2 px = dir / vec2(textureSize(src, 0)) * 1.3;
+  float c = tap(uv) * 0.2270;
   c += (tap(uv + px * 1.3846) + tap(uv - px * 1.3846)) * 0.3162;
   c += (tap(uv + px * 3.2308) + tap(uv - px * 3.2308)) * 0.0703;
-  return vec4f(c, 0.0, 0.0, 1.0);
+  return c;
 }
-@fragment fn fsBlurH(i: VSOut) -> @location(0) vec4f { return blur(i.uv, vec2f(1.0, 0.0)); }
-@fragment fn fsBlurV(i: VSOut) -> @location(0) vec4f { return blur(i.uv, vec2f(0.0, 1.0)); }
 `;
+const bloomPass = (expr: string) => `${BLOOM_COMMON}void main() { fragColor = vec4(${expr}, 0.0, 0.0, 1.0); }\n`;
+// soft knee: only the bright light blooms
+const DOWN1_GLSL = `${BLOOM_COMMON}void main() { float c = box4(vUv); fragColor = vec4(c * smoothstep(0.45, 2.0, c), 0.0, 0.0, 1.0); }\n`;
+const DOWN_GLSL = bloomPass('box4(vUv)');
+const BLUR_H_GLSL = bloomPass('blur(vUv, vec2(1.0, 0.0))');
+const BLUR_V_GLSL = bloomPass('blur(vUv, vec2(0.0, 1.0))');
 
-const FINAL_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var fieldT: texture_2d<f32>;
-@group(0) @binding(3) var bloom1: texture_2d<f32>;
-@group(0) @binding(4) var bloom2: texture_2d<f32>;
-` + CAMERA + /* wgsl */ `
-fn light(uv: vec2f) -> f32 {
-  return textureSampleLevel(fieldT, samp, uv, 0.0).r
-       + (textureSampleLevel(bloom1, samp, uv, 0.0).r * 0.5
-       + textureSampleLevel(bloom2, samp, uv, 0.0).r * 0.85) * u.fx4.x;
+const FINAL_GLSL = FS_IO + UBLOCK + COMMON + CAMERA + /* glsl */ `
+uniform sampler2D fieldT;
+uniform sampler2D bloom1;
+uniform sampler2D bloom2;
+
+float light(vec2 uv) {
+  return textureLod(fieldT, uv, 0.0).r
+       + (textureLod(bloom1, uv, 0.0).r * 0.5
+       + textureLod(bloom2, uv, 0.0).r * 0.85) * u.fx4.x;
 }
-fn tone(L: f32) -> f32 { return 1.0 - exp(-max(L, 0.0) * u.fx.x); }
+float tone(float L) { return 1.0 - exp(-max(L, 0.0) * u.fx.x); }
 // the gradient map: light 0..1 through the palette stops
-fn ramp(v: f32) -> vec3f {
-  var c = u.ramp[0].rgb;
-  for (var k = 1; k < 6; k++) { c = mix(c, u.ramp[k].rgb, smoothstep(u.ramp[k - 1].w, u.ramp[k].w, v)); }
+vec3 ramp(float v) {
+  vec3 c = u.ramp[0].rgb;
+  for (int k = 1; k < 6; k++) { c = mix(c, u.ramp[k].rgb, smoothstep(u.ramp[k - 1].w, u.ramp[k].w, v)); }
   return c;
 }
 
 // Thin line work. Returns (core coverage, glow).
-fn overlays(p: vec2f, px: f32) -> vec2f {
-  var core = 0.0;
-  var glow = 0.0;
-  let n = i32(u.ovCol.w);
-  for (var k = 0; k < n; k++) {
-    let A = u.ov[k * 2];
-    let B = u.ov[k * 2 + 1];
-    let q = p - A.yz;
-    let s = A.w;
-    var d = 1e3;
-    var wmul = 1.0;
-    var lit = 1.0;
-    switch i32(A.x) {
+vec2 overlays(vec2 p, float px) {
+  float core = 0.0;
+  float glow = 0.0;
+  int n = int(u.ovCol.w);
+  for (int k = 0; k < n; k++) {
+    vec4 A = u.ov[k * 2];
+    vec4 B = u.ov[k * 2 + 1];
+    float s = A.w;
+    // Skip a primitive far from this pixel: its core is 0 there and its glow below 1e-13
+    // (exp(-30)), so the image is unchanged. A circle around the primitive bounds its distance
+    // from below (the plus uses an L-inf distance: up to sqrt(2) smaller; the sparkle's is no
+    // distance: never skipped).
+    int ty = int(A.x);
+    if (ty != 5) {
+      vec2 bc = A.yz;
+      float br = s;
+      if (ty == 4) { float hl = (B.x - 1.0) * s * 0.875; bc.x += hl; br = hl + s * 0.7072; }
+      else if (ty == 6) { bc = (A.yz + B.xy) * 0.5; br = length(B.xy - A.yz) * 0.5; }
+      else if (ty == 7) { float hl = (B.x - 1.0) * s * 1.7; bc.x += hl; br = hl + s; }
+      // an arc is never closer than its full circle
+      float dmin = ty == 1 ? abs(length(p - bc) - s) : (length(p - bc) - br) * (ty == 2 ? 0.7071 : 1.0);
+      float hwMax = px * 0.7 * ((ty == 1 || ty == 6 || ty == 7) ? B.z : 1.0);
+      if (dmin - hwMax > max(30.0 * u.fx3.y, 0.5 * px)) { continue; }
+    }
+    vec2 q = p - A.yz;
+    float d = 1e3;
+    float wmul = 1.0;
+    float lit = 1.0;
+    switch (int(A.x)) {
       case 1: { // arc: radius s, start angle p1, length p2, width p3
-        var t = atan2(q.y, q.x) - B.x;
+        float t = atan(q.y, q.x) - B.x;
         t -= TAU * floor(t / TAU);
         if (B.y >= TAU || t <= B.y) { d = abs(length(q) - s); }
         else {
-          let e0 = s * vec2f(cos(B.x), sin(B.x));
-          let e1 = s * vec2f(cos(B.x + B.y), sin(B.x + B.y));
+          vec2 e0 = s * vec2(cos(B.x), sin(B.x));
+          vec2 e1 = s * vec2(cos(B.x + B.y), sin(B.x + B.y));
           d = min(length(q - e0), length(q - e1));
         }
         wmul = B.z;
+        break;
       }
       case 2: { // plus: size s, rotation p1
-        let a = abs(rot2(-B.x) * q);
+        vec2 a = abs(rot2(-B.x) * q);
         d = min(max(a.x - s, a.y), max(a.y - s, a.x));
+        break;
       }
       case 3: { // arrow pointing along p1
-        let a = rot2(-B.x) * q;
-        d = min(sdSeg(a, vec2f(-s, 0.0), vec2f(s, 0.0)),
-            min(sdSeg(a, vec2f(s, 0.0), vec2f(s * 0.4, s * 0.45)), sdSeg(a, vec2f(s, 0.0), vec2f(s * 0.4, -s * 0.45))));
+        vec2 a = rot2(-B.x) * q;
+        d = min(sdSeg(a, vec2(-s, 0.0), vec2(s, 0.0)),
+            min(sdSeg(a, vec2(s, 0.0), vec2(s * 0.4, s * 0.45)), sdSeg(a, vec2(s, 0.0), vec2(s * 0.4, -s * 0.45))));
+        break;
       }
       case 4: { // row of p1 squares, square p2 filled
-        let spc = s * 1.75;
-        let kk = clamp(round(q.x / spc), 0.0, B.x - 1.0);
-        let bx = sdBox(q - vec2f(kk * spc, 0.0), vec2f(s * 0.5));
-        d = select(abs(bx), bx, kk == B.y);
+        float spc = s * 1.75;
+        float kk = clamp(roundEven(q.x / spc), 0.0, B.x - 1.0);
+        float bx = sdBox(q - vec2(kk * spc, 0.0), vec2(s * 0.5));
+        d = kk == B.y ? bx : abs(bx);
+        break;
       }
       case 5: { // four-point sparkle
-        let a = abs(rot2(-B.x) * q) / s;
+        vec2 a = abs(rot2(-B.x) * q) / s;
         d = (pow(a.x, 0.6667) + pow(a.y, 0.6667) - 1.0) * s * 0.45;
+        break;
       }
       case 6: { // segment to (p1, p2), width p3
         d = sdSeg(p, A.yz, B.xy);
         wmul = B.z;
+        break;
       }
       case 7: { // row of p1 rings, the first p2 lit
-        let spc = s * 3.4;
-        let kk = clamp(round(q.x / spc), 0.0, B.x - 1.0);
-        d = abs(length(q - vec2f(kk * spc, 0.0)) - s);
-        lit = select(0.1, 1.0, kk < B.y);
+        float spc = s * 3.4;
+        float kk = clamp(roundEven(q.x / spc), 0.0, B.x - 1.0);
+        d = abs(length(q - vec2(kk * spc, 0.0)) - s);
+        lit = kk < B.y ? 1.0 : 0.1;
         wmul = B.z;
+        break;
       }
-      default: {}
+      default: break;
     }
-    let a = B.w * lit;
-    let hw = px * 0.7 * wmul;
+    float a = B.w * lit;
+    float hw = px * 0.7 * wmul;
     core += a * clamp((hw - d) / px + 0.5, 0.0, 1.0);
     glow += a * exp(-max(d - hw, 0.0) / u.fx3.y) * 0.55;
   }
-  return vec2f(min(core, 1.0), glow);
+  return vec2(min(core, 1.0), glow);
 }
 
 // A sparse starfield (crisp, at full resolution), twinkling, faster on hi-hats.
-fn stars(p: vec2f, px: f32) -> f32 {
-  let g = 0.05;
-  let cell = floor(p / g);
-  let h = hash21(cell + 3.1);
+float stars(vec2 p, float px) {
+  float g = 0.05;
+  vec2 cell = floor(p / g);
+  float h = hash21(cell + 3.1);
   if (h < 0.84) { return 0.0; }
-  let o = (vec2f(hash21(cell + 7.7), hash21(cell + 1.9)) * 0.7 + 0.15) * g;
-  let d = length(p - cell * g - o);
-  let tw = 0.6 + 0.4 * sin(u.a.x * (1.3 + 4.0 * h) + h * 50.0) + u.fx3.w * (hash21(cell + floor(u.a.x * 20.0)) - 0.3);
+  vec2 o = (vec2(hash21(cell + 7.7), hash21(cell + 1.9)) * 0.7 + 0.15) * g;
+  float d = length(p - cell * g - o);
+  float tw = 0.6 + 0.4 * sin(u.a.x * (1.3 + 4.0 * h) + h * 50.0) + u.fx3.w * (hash21(cell + floor(u.a.x * 20.0)) - 0.3);
   return smoothstep(px * 1.6, 0.0, d) * max(tw, 0.0) * (0.35 + 3.5 * (h - 0.84));
 }
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let t = u.a.x;
-  let uv = i.uv + vec2f(0.0, u.fx2.w);
-  let dir = uv - 0.5;
-  let ca = u.fx.y * (0.25 + dot(dir, dir) * 2.0);
-  let lr = tone(light(uv + dir * ca));
-  let lg = tone(light(uv));
-  let lb = tone(light(uv - dir * ca));
-  var col = vec3f(ramp(lr).r, ramp(lg).g, ramp(lb).b);
+void main() {
+  float t = u.a.x;
+  vec2 uv = vUv + vec2(0.0, u.fx2.w);
+  vec2 dir = uv - 0.5;
+  float ca = u.fx.y * (0.25 + dot(dir, dir) * 2.0);
+  float lr = tone(light(uv + dir * ca));
+  float lg = tone(light(uv));
+  float lb = tone(light(uv - dir * ca));
+  vec3 col = vec3(ramp(lr).r, ramp(lg).g, ramp(lb).b);
 
-  let p = world(uv);
-  let px = u.res.w / u.cam.z;
-  col += u.ovCol.rgb * stars(p, px) * u.fx3.z * (1.0 - smoothstep(0.2, 0.5, lg));
+  vec2 p = world(uv);
+  float px = u.res.w / u.cam.z;
+  // (skipped where the stars are faded out completely: same image, less work)
+  if (lg < 0.5 && u.fx3.z > 0.0) { col += u.ovCol.rgb * stars(p, px) * u.fx3.z * (1.0 - smoothstep(0.2, 0.5, lg)); }
   col *= 1.0 - u.fx2.y; // inserts: a black frame
-  var ov: vec2f;
+  vec2 ov;
   if (u.fx3.x > 0.5) { ov = overlays(screenPos(uv), u.res.w); } else { ov = overlays(p, px); }
   col += u.ovCol.rgb * (ov.x + ov.y);
 
   // The film gate: rounded corners, a soft dark edge, vignette.
-  let asp = u.res.z;
-  let fq = abs(dir) * 2.0 * vec2f(asp, 1.0);
-  let rr = 0.12;
-  let fd = length(max(fq - vec2f(asp, 1.0) + rr + 0.012, vec2f(0.0))) - rr;
+  float asp = u.res.z;
+  vec2 fq = abs(dir) * 2.0 * vec2(asp, 1.0);
+  float rr = 0.12;
+  float fd = length(max(fq - vec2(asp, 1.0) + rr + 0.012, vec2(0.0))) - rr;
   col *= smoothstep(0.0, -0.035, fd);
-  col *= mix(0.4, 1.0, smoothstep(1.75, 0.35, length(dir * vec2f(1.45, 1.85))));
+  col *= mix(0.4, 1.0, smoothstep(1.75, 0.35, length(dir * vec2(1.45, 1.85))));
 
-  // grain (24 fps, strongest in the mid-tones) and a little dither against banding
-  let gs = i.pos.xy + vec2f(floor(t * 24.0) * 37.0, 0.0);
-  let l = dot(col, vec3f(0.3, 0.55, 0.15));
+  // grain (24 fps, strongest in the mid-tones) and a little dither against banding;
+  // pixel coordinates top-down, like WebGPU's @builtin(position) (this pass draws to the canvas)
+  vec2 gs = vec2(gl_FragCoord.x, u.res.y - gl_FragCoord.y) + vec2(floor(t * 24.0) * 37.0, 0.0);
+  float l = dot(col, vec3(0.3, 0.55, 0.15));
   col += (hash21(gs) - 0.5) * u.fx2.z * (0.35 + 0.65 * (1.0 - abs(l * 2.0 - 1.0)));
   col += (hash21(gs + 17.0) - 0.5) / 255.0;
-  return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+  fragColor = vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
 }
 `;
 
@@ -826,64 +842,24 @@ const MAX_RENDER_PIXELS = 2560 * 1440;
 const FIELD_SCALE = 0.7, MAX_FIELD_PIXELS = 1600 * 900;
 
 const Daybreak: VisualizerFactory = async ({ container }) => {
-  const gpu = navigator.gpu;
-  if (!gpu) return fallback(container, noWebGPUReason());
-  const adapter = await gpu.requestAdapter().catch(() => null);
-  if (!adapter) return fallback(container, 'No WebGPU adapter: enable hardware acceleration.');
-  const device = await adapter.requestDevice();
-
-  const canvas = document.createElement('canvas');
-  canvas.className = 'w-full h-full block';
-  container.appendChild(canvas);
-  const context = canvas.getContext('webgpu') as GPUCanvasContext;
-  const format = gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: 'opaque' });
-
-  let disposed = false;
-  let lost: VisualizerInstance | null = null;
-  void device.lost.then(info => {
-    if (disposed) return;
-    canvas.remove();
-    lost = fallback(container, `WebGPU device lost (${info.reason || 'unknown'}).`);
-    lost.resize?.(container.clientWidth, container.clientHeight, Math.min(2, window.devicePixelRatio || 1));
-  });
-
-  // --- shaders and pipelines -----------------------------------------------------------------
-  device.pushErrorScope('validation');
-  const [fieldMod, feedbackMod, bloomMod, finalMod] = await Promise.all([
-    compileShader(device, FIELD_WGSL, 'daybreak-field'), compileShader(device, FEEDBACK_WGSL, 'daybreak-feedback'),
-    compileShader(device, BLOOM_WGSL, 'daybreak-bloom'), compileShader(device, FINAL_WGSL, 'daybreak-final'),
-  ]);
-  const LIGHT: GPUTextureFormat = 'r16float';
-  const pipe = (module: GPUShaderModule, entryPoint: string, fmt: GPUTextureFormat) =>
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'vs' },
-      fragment: { module, entryPoint, targets: [{ format: fmt }] },
-      primitive: { topology: 'triangle-list' },
-    });
-  const [fieldPipe, feedbackPipe, down1Pipe, downPipe, blurHPipe, blurVPipe, finalPipe] = await Promise.all([
-    pipe(fieldMod, 'fs', LIGHT), pipe(feedbackMod, 'fs', LIGHT),
-    pipe(bloomMod, 'fsDown1', LIGHT), pipe(bloomMod, 'fsDown', LIGHT),
-    pipe(bloomMod, 'fsBlurH', LIGHT), pipe(bloomMod, 'fsBlurV', LIGHT),
-    pipe(finalMod, 'fs', format),
-  ]);
-  const setupError = await device.popErrorScope();
-  if (setupError) throw new Error(`Daybreak: ${setupError.message}`);
-
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
-  const uniformData = new Float32Array(UNIFORM_FLOATS);
-  const uniformBuf = device.createBuffer({ size: UNIFORM_FLOATS * 4, usage: BUF.UNIFORM | BUF.COPY_DST });
+  // --- programs --------------------------------------------------------------------------------
+  const app = await startGL(container, 'daybreak', {
+    field: { fs: FIELD_GLSL },
+    feedback: { fs: FEEDBACK_GLSL, textures: ['cur', 'prev'] },
+    down1: { fs: DOWN1_GLSL, textures: ['src'] },
+    down: { fs: DOWN_GLSL, textures: ['src'] },
+    blurH: { fs: BLUR_H_GLSL, textures: ['src'] },
+    blurV: { fs: BLUR_V_GLSL, textures: ['src'] },
+    final: { fs: FINAL_GLSL, screen: true, textures: ['fieldT', 'bloom1', 'bloom2'] },
+  }, UNIFORM_FLOATS);
+  if (!app.ok) return app.notice;
+  const { gl, canvas, prog, ubo, passes } = app;
+  const uniformData = ubo.data;
 
   // --- render targets --------------------------------------------------------------------------
   let W = 2, H = 2, FW = 2, FH = 2, aspect = 1;
-  let targets: GPUTexture[] = [];
-  let fieldTex!: GPUTexture, accum!: GPUTexture[], b1a!: GPUTexture, b1b!: GPUTexture, b2a!: GPUTexture, b2b!: GPUTexture;
-  let bg!: {
-    field: GPUBindGroup; feedback: GPUBindGroup[]; down1: GPUBindGroup[];
-    blurH1: GPUBindGroup; blurV1: GPUBindGroup; down2: GPUBindGroup; blurH2: GPUBindGroup; blurV2: GPUBindGroup;
-    final: GPUBindGroup[];
-  };
+  let targets: Target[] = [];
+  let fieldTex!: Target, accum!: Target[], b1a!: Target, b1b!: Target, b2a!: Target, b2b!: Target;
 
   function build(w: number, h: number, dpr: number) {
     const cssW = Math.max(1, w), cssH = Math.max(1, h);
@@ -900,10 +876,10 @@ const Daybreak: VisualizerFactory = async ({ container }) => {
     FW = Math.max(2, Math.round(W * fs));
     FH = Math.max(2, Math.round(H * fs));
 
-    for (const t of targets) t.destroy();
+    for (const t of targets) deleteTarget(gl, t);
     targets = [];
     const tex = (tw: number, th: number) => {
-      const t = device.createTexture({ size: [Math.max(1, tw), Math.max(1, th)], format: LIGHT, usage: TEX.RENDER_ATTACHMENT | TEX.TEXTURE_BINDING });
+      const t = createTarget(gl, tw, th, 'r16f');
       targets.push(t);
       return t;
     };
@@ -913,24 +889,6 @@ const Daybreak: VisualizerFactory = async ({ container }) => {
     b1b = tex(Math.ceil(FW / 4), Math.ceil(FH / 4));
     b2a = tex(Math.ceil(FW / 16), Math.ceil(FH / 16));
     b2b = tex(Math.ceil(FW / 16), Math.ceil(FH / 16));
-
-    const group = (p: GPURenderPipeline, res: GPUBindingResource[]) => device.createBindGroup({
-      layout: p.getBindGroupLayout(0),
-      entries: res.map((resource, binding) => ({ binding, resource })),
-    });
-    const v = (t: GPUTexture) => t.createView();
-    const U = { buffer: uniformBuf };
-    bg = {
-      field: group(fieldPipe, [U]),
-      feedback: [0, 1].map(i => group(feedbackPipe, [U, sampler, v(fieldTex), v(accum[1 - i])])),
-      down1: [0, 1].map(i => group(down1Pipe, [sampler, v(accum[i])])),
-      blurH1: group(blurHPipe, [sampler, v(b1a)]),
-      blurV1: group(blurVPipe, [sampler, v(b1b)]),
-      down2: group(downPipe, [sampler, v(b1a)]),
-      blurH2: group(blurHPipe, [sampler, v(b2a)]),
-      blurV2: group(blurVPipe, [sampler, v(b2b)]),
-      final: [0, 1].map(i => group(finalPipe, [U, sampler, v(accum[i]), v(b1a), v(b2a)])),
-    };
   }
 
   // --- animation state -------------------------------------------------------------------------
@@ -1100,17 +1058,12 @@ const Daybreak: VisualizerFactory = async ({ container }) => {
     pal.stops.forEach((c, i) => f.set([...hueRotate(c, hue), RAMP_POS[i]], 40 + i * 4));
     f.set([...hueRotate(pal.stops[5], hue), primCount], 64);
     f.set(bars, 132);
-    device.queue.writeBuffer(uniformBuf, 0, f);
   }
 
-  return {
-    resize(w, h, dpr) {
-      if (lost) { lost.resize?.(w, h, dpr); return; }
-      build(w, h, dpr);
-    },
+  return app.instance({
+    resize: build,
 
     frame({ audio, settings, dt, time }) {
-      if (disposed || lost) return;
       const sens = settings.sensitivity;
       const hit = readAudio(audio, sens, dt, time, settings.speed);
       local += dt * settings.speed * (0.45 + 0.9 * energyS);
@@ -1142,38 +1095,26 @@ const Daybreak: VisualizerFactory = async ({ container }) => {
       if (look.spectrum) readSpectrum(audio, sens, dt);
       writeUniforms(look, palette(), time, settings.hueShift, dt);
 
-      const encoder = device.createCommandEncoder();
-      const pass = (target: GPUTextureView, p: GPURenderPipeline, g: GPUBindGroup) => {
-        const rp = encoder.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
-        rp.setPipeline(p);
-        rp.setBindGroup(0, g);
-        rp.draw(3);
-        rp.end();
-      };
+      ubo.upload();
+      const P = passes, G = prog;
       const next = 1 - cur;
-      pass(fieldTex.createView(), fieldPipe, bg.field);
-      pass(accum[next].createView(), feedbackPipe, bg.feedback[next]);
-      pass(b1a.createView(), down1Pipe, bg.down1[next]);
-      pass(b1b.createView(), blurHPipe, bg.blurH1);
-      pass(b1a.createView(), blurVPipe, bg.blurV1);
-      pass(b2a.createView(), downPipe, bg.down2);
-      pass(b2b.createView(), blurHPipe, bg.blurH2);
-      pass(b2a.createView(), blurVPipe, bg.blurV2);
-      pass(context.getCurrentTexture().createView(), finalPipe, bg.final[next]);
-      device.queue.submit([encoder.finish()]);
+      // the feedback pass reads last frame's accumulation and writes the other one (ping-pong)
+      P.draw(fieldTex, G.field);
+      P.draw(accum[next], G.feedback, [fieldTex.tex, accum[cur].tex]);
+      P.draw(b1a, G.down1, [accum[next].tex]);
+      P.draw(b1b, G.blurH, [b1a.tex]);
+      P.draw(b1a, G.blurV, [b1b.tex]);
+      P.draw(b2a, G.down, [b1a.tex]);
+      P.draw(b2b, G.blurH, [b2a.tex]);
+      P.draw(b2a, G.blurV, [b2b.tex]);
+      P.draw(null, G.final, [accum[next].tex, b1a.tex, b2a.tex]);
       cur = next;
     },
 
     dispose() {
-      disposed = true;
-      lost?.dispose();
-      for (const t of targets) t.destroy();
-      uniformBuf.destroy();
-      context.unconfigure();
-      device.destroy();
-      canvas.remove();
+      for (const t of targets) deleteTarget(gl, t);
     },
-  };
+  });
 };
 
 export default Daybreak;

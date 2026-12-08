@@ -23,8 +23,8 @@ npm run new:viz -- starfield "Star Field" --template three --beat
 - `three` — three.js scene with a mesh; `shader` — full-screen fragment shader (three.js).
 - `--beat` — include the beat-reactive parts (a pulse on every beat).
 
-This creates `src/visualizers/impl/<Module>.ts` and appends
-`{ id, name, module }` to `src/visualizers/registry.ts` (the single source of truth for ids,
+This creates `src/visualizers/impl/<Module>.ts` and adds
+`{ id, name, module }` to the top of `src/visualizers/registry.ts` (the single source of truth for ids,
 names and picker order). The generated file compiles and runs as-is. Open
 `http://localhost:3000/?viz=<id>` (`npm run dev`), start an audio source, and iterate.
 
@@ -51,7 +51,9 @@ export function Overlay({ api }: OverlayProps) { /* optional React UI (uploads),
 - Never call `requestAnimationFrame`, never add `resize` listeners, never create an
   `AudioContext` — the host does all of that once for every layer.
 - Helpers: `lib/canvas2d.ts` (`mountCanvas2D`), `lib/three.ts` (`createRenderer`,
-  `disposeObject`, `disposeRenderer`), `lib/audio.ts` (`avg`, `ema`, `binFor`, `beatHit`, `beatStrength`, `STRONG_BEAT`).
+  `disposeObject`, `disposeRenderer`), `lib/audio.ts` (`avg`, `ema`, `binFor`, `beatHit`, `beatStrength`, `STRONG_BEAT`),
+  `lib/webgl2.ts` (`createGL`, `compilePrograms`, `createTarget`, `createPasses`, `glFallback`: raw WebGL2
+  multi-pass shaders, as in Pulsar and Daybreak).
 
 ## 3. Which audio field for which effect
 

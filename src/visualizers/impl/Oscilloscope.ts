@@ -1,5 +1,5 @@
 /**
- * Oscilloscope: an analog CRT scope drawn by a simulated electron beam (raw WebGPU + WGSL).
+ * Oscilloscope: an analog CRT scope drawn by a simulated electron beam (raw WebGL2 + GLSL).
  *
  * The beam is a Gaussian spot that moves along the signal. Every segment between two samples is
  * drawn with the analytic integral of the spot over the segment (erf along it, a Gaussian across
@@ -19,214 +19,214 @@
  */
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
-import { BUF, compileShader, noWebGPUReason, TEX, webgpuFallback as fallback } from '../lib/webgpu';
-import type { VisualizerFactory, VisualizerInstance } from '../runtime/types';
+import {
+  createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target, uploadCanvas,
+} from '../lib/webgl2';
+import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
-// WGSL
+// GLSL (WebGL2). vUv is y-down, like the WGSL original (see lib/webgl2.ts).
 
-const PRELUDE = /* wgsl */ `
-struct U {
-  res: vec4f,  // render w, h, aspect, px per scope unit
-  scr: vec4f,  // screen half width, half height (clip units, x times aspect), corner radius, curvature
-  gr: vec4f,   // scope unit in clip units, graticule half width, half height (units), time
-  ph: vec4f,   // fluorescence decay, afterglow decay, afterglow weight, glass scatter
-  colF: vec4f, // fluorescence rgb, exposure
-  colS: vec4f, // afterglow rgb, bloom gain
-  colG: vec4f, // graticule rgb, graticule level
-  fx: vec4f,   // bezel reflection, readout level, grain, -
-};
-struct VSOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+const UBLOCK = /* glsl */ `
+layout(std140) uniform U {
+  vec4 res;  // render w, h, aspect, px per scope unit
+  vec4 scr;  // screen half width, half height (clip units, x times aspect), corner radius, curvature
+  vec4 gr;   // scope unit in clip units, graticule half width, half height (units), time
+  vec4 ph;   // fluorescence decay, afterglow decay, afterglow weight, glass scatter
+  vec4 colF; // fluorescence rgb, exposure
+  vec4 colS; // afterglow rgb, bloom gain
+  vec4 colG; // graticule rgb, graticule level
+  vec4 fx;   // bezel reflection, readout level, grain, -
+} u;
+`;
 
-@vertex fn vs(@builtin(vertex_index) i: u32) -> VSOut {
-  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
-  var o: VSOut;
-  o.pos = vec4f(p[i], 0.0, 1.0);
-  o.uv = vec2f(p[i].x * 0.5 + 0.5, 0.5 - p[i].y * 0.5);
-  return o;
-}
-
-fn hash21(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+const COMMON = /* glsl */ `
+float hash21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 `;
 
 // The electron beam: one instanced quad per segment (a, b, energy, sigma), additive.
-const BEAM_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var<storage, read> segs: array<vec4f>;
+// Each segment is two vec4 instance attributes: (a.xy, b.xy) and (energy, sigma, -, -).
+const BEAM_VS = UBLOCK + /* glsl */ `
+layout(location = 0) in vec4 s0;
+layout(location = 1) in vec4 s1;
+out vec2 lc;
+out vec2 k;
 
-struct BOut { @builtin(position) pos: vec4f, @location(0) lc: vec2f, @location(1) k: vec2f };
+const vec2 CS[6] = vec2[6](vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(0.0, -1.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
 
-@vertex fn vsBeam(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> BOut {
-  let s0 = segs[ii * 2u];
-  let s1 = segs[ii * 2u + 1u];
-  let a = s0.xy;
-  let d = s0.zw - a;
-  let sig = max(s1.y, 0.7 / u.res.w); // at least 0.7 px, so thin traces stay antialiased
-  let L = length(d);
-  var dir = vec2f(1.0, 0.0);
+void main() {
+  vec2 a = s0.xy;
+  vec2 d = s0.zw - a;
+  float sig = max(s1.y, 0.7 / u.res.w); // at least 0.7 px, so thin traces stay antialiased
+  float L = length(d);
+  vec2 dir = vec2(1.0, 0.0);
   if (L > 1e-6) { dir = d / L; }
-  let nrm = vec2f(-dir.y, dir.x);
-  let r = sig * 3.6;
-  var cs = array<vec2f, 6>(vec2f(0.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0), vec2f(0.0, -1.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
-  let c = cs[vi];
-  let along = mix(-r, L + r, c.x);
-  let across = c.y * r;
-  let p = (a + dir * along + nrm * across) * u.gr.x;
-  var o: BOut;
-  o.pos = vec4f(p.x / u.res.z, p.y, 0.0, 1.0);
-  o.lc = vec2f(along, across) / sig;
-  o.k = vec2f(L / sig, s1.x / sig);
-  return o;
+  vec2 nrm = vec2(-dir.y, dir.x);
+  float r = sig * 3.6;
+  vec2 c = CS[gl_VertexID];
+  float along = mix(-r, L + r, c.x);
+  float across = c.y * r;
+  vec2 p = (a + dir * along + nrm * across) * u.gr.x;
+  // the WGSL clip position, flipped for the y-down offscreen target (see lib/webgl2.ts)
+  gl_Position = vec4(p.x / u.res.z, p.y * FLIP_Y, 0.0, 1.0);
+  lc = vec2(along, across) / sig;
+  k = vec2(L / sig, s1.x / sig);
 }
+`;
 
-fn erf(x: f32) -> f32 { // Abramowitz-Stegun 7.1.26
-  let t = 1.0 / (1.0 + 0.3275911 * abs(x));
-  let y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x);
+const BEAM_FS = /* glsl */ `
+in vec2 lc;
+in vec2 k;
+out vec4 fragColor;
+
+float erf(float x) { // Abramowitz-Stegun 7.1.26
+  float t = 1.0 / (1.0 + 0.3275911 * abs(x));
+  float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-x * x);
   return sign(x) * y;
 }
 
 // The spot integrated along the segment: a line's core is energy / length, a dot's peak
 // energy / (sqrt(2 pi) sigma).
-@fragment fn fsBeam(v: BOut) -> @location(0) vec4f {
-  let x = v.lc.x;
-  let y = v.lc.y;
-  let len = v.k.x;
-  var I: f32;
+void main() {
+  float x = lc.x;
+  float y = lc.y;
+  float len = k.x;
+  float I;
   if (len < 0.02) { I = 0.39894 * exp(-0.5 * (x * x + y * y)); }
   else { I = exp(-0.5 * y * y) * 0.5 * (erf(x * 0.70711) - erf((x - len) * 0.70711)) / len; }
-  return vec4f(I * v.k.y, 0.0, 0.0, 1.0);
+  fragColor = vec4(I * k.y, 0.0, 0.0, 1.0);
 }
 `;
 
 // Phosphor: r = fluorescence (fades in tens of ms), g = afterglow (fades in tenths of a second).
-const PHOSPHOR_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var beam: texture_2d<f32>;
-@group(0) @binding(2) var prev: texture_2d<f32>;
+const PHOSPHOR_GLSL = FS_IO + UBLOCK + /* glsl */ `
+uniform sampler2D beam;
+uniform sampler2D prev;
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let ip = vec2i(i.pos.xy);
-  let b = textureLoad(beam, ip, 0).r;
-  let p = textureLoad(prev, ip, 0).rg;
-  let f = p.x * u.ph.x + b * (1.0 - u.ph.x);
-  let s = min(p.y * u.ph.y + b * (1.0 - u.ph.y), 60.0);
-  return vec4f(f, s, 0.0, 1.0);
+void main() {
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  float b = texelFetch(beam, ip, 0).r;
+  vec2 p = texelFetch(prev, ip, 0).rg;
+  float f = p.x * u.ph.x + b * (1.0 - u.ph.x);
+  float s = min(p.y * u.ph.y + b * (1.0 - u.ph.y), 60.0);
+  fragColor = vec4(f, s, 0.0, 1.0);
 }
 `;
 
-const BLOOM_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var samp: sampler;
-@group(0) @binding(1) var src: texture_2d<f32>;
-
-fn tap(uv: vec2f) -> vec2f { return textureSampleLevel(src, samp, uv, 0.0).rg; }
-fn box4(uv: vec2f) -> vec2f {
-  let px = 1.0 / vec2f(textureDimensions(src, 0));
-  return (tap(uv + px * vec2f(-1.0, -1.0)) + tap(uv + px * vec2f(1.0, -1.0))
-        + tap(uv + px * vec2f(-1.0, 1.0)) + tap(uv + px * vec2f(1.0, 1.0))) * 0.25;
+const BLOOM_COMMON = FS_IO + /* glsl */ `
+uniform sampler2D src;
+vec2 tap(vec2 uv) { return textureLod(src, uv, 0.0).rg; }
+vec2 box4(vec2 uv) {
+  vec2 px = 1.0 / vec2(textureSize(src, 0));
+  return (tap(uv + px * vec2(-1.0, -1.0)) + tap(uv + px * vec2(1.0, -1.0))
+        + tap(uv + px * vec2(-1.0, 1.0)) + tap(uv + px * vec2(1.0, 1.0))) * 0.25;
 }
-@fragment fn fsDown(i: VSOut) -> @location(0) vec4f { return vec4f(box4(i.uv), 0.0, 1.0); }
-fn blur(uv: vec2f, dir: vec2f) -> vec4f {
-  let px = dir / vec2f(textureDimensions(src, 0)) * 1.4;
-  var c = tap(uv) * 0.2270;
+vec4 blur(vec2 uv, vec2 dir) {
+  vec2 px = dir / vec2(textureSize(src, 0)) * 1.4;
+  vec2 c = tap(uv) * 0.2270;
   c += (tap(uv + px * 1.3846) + tap(uv - px * 1.3846)) * 0.3162;
   c += (tap(uv + px * 3.2308) + tap(uv - px * 3.2308)) * 0.0703;
-  return vec4f(c, 0.0, 1.0);
+  return vec4(c, 0.0, 1.0);
 }
-@fragment fn fsBlurH(i: VSOut) -> @location(0) vec4f { return blur(i.uv, vec2f(1.0, 0.0)); }
-@fragment fn fsBlurV(i: VSOut) -> @location(0) vec4f { return blur(i.uv, vec2f(0.0, 1.0)); }
 `;
+const DOWN_GLSL = `${BLOOM_COMMON}void main() { fragColor = vec4(box4(vUv), 0.0, 1.0); }\n`;
+const BLUR_H_GLSL = `${BLOOM_COMMON}void main() { fragColor = blur(vUv, vec2(1.0, 0.0)); }\n`;
+const BLUR_V_GLSL = `${BLOOM_COMMON}void main() { fragColor = blur(vUv, vec2(0.0, 1.0)); }\n`;
 
-const FINAL_WGSL = PRELUDE + /* wgsl */ `
-@group(0) @binding(0) var<uniform> u: U;
-@group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var acc: texture_2d<f32>;
-@group(0) @binding(3) var bloom1: texture_2d<f32>;
-@group(0) @binding(4) var bloom2: texture_2d<f32>;
-@group(0) @binding(5) var hud: texture_2d<f32>;
+const FINAL_GLSL = FS_IO + UBLOCK + COMMON + /* glsl */ `
+uniform sampler2D acc;
+uniform sampler2D bloom1;
+uniform sampler2D bloom2;
+uniform sampler2D hud;
 
 // clip position (x times aspect) -> texture uv
-fn toUv(c: vec2f) -> vec2f { return vec2f(c.x / u.res.z * 0.5 + 0.5, 0.5 - c.y * 0.5); }
-fn glow(uv: vec2f) -> vec2f {
-  return textureSampleLevel(bloom1, samp, uv, 0.0).rg * 0.55 + textureSampleLevel(bloom2, samp, uv, 0.0).rg * 0.9;
+vec2 toUv(vec2 c) { return vec2(c.x / u.res.z * 0.5 + 0.5, 0.5 - c.y * 0.5); }
+vec2 glow(vec2 uv) {
+  return textureLod(bloom1, uv, 0.0).rg * 0.55 + textureLod(bloom2, uv, 0.0).rg * 0.9;
 }
-fn rrect(p: vec2f, h: vec2f, r: f32) -> f32 {
-  let q = abs(p) - h + r;
-  return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r;
+float rrect(vec2 p, vec2 h, float r) {
+  vec2 q = abs(p) - h + r;
+  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
-fn lineCov(d: f32, hw: f32, px: f32) -> f32 { return 1.0 - smoothstep(hw - px * 0.5, hw + px * 0.5, d); }
+float lineCov(float d, float hw, float px) { return 1.0 - smoothstep(hw - px * 0.5, hw + px * 0.5, d); }
 
 // The graticule in scope units (one division = 0.25): a frame, division lines, and the centre
 // axes with minor ticks. px = one pixel in units.
-fn graticule(g: vec2f, px: f32) -> f32 {
-  let ext = u.gr.yz;
-  let e = abs(g) - ext;
+float graticule(vec2 g, float px) {
+  vec2 ext = u.gr.yz;
+  vec2 e = abs(g) - ext;
   if (e.x > px * 2.0 || e.y > px * 2.0) { return 0.0; }
-  let hw = px * 0.55;
-  let m = abs(fract(g / 0.25 + 0.5) - 0.5) * 0.25;
+  float hw = px * 0.55;
+  vec2 m = abs(fract(g / 0.25 + 0.5) - 0.5) * 0.25;
   // division lines are dotted, like an etched Tek graticule
-  let dots = abs(fract(g / 0.05 + 0.5) - 0.5) * 0.05;
-  var L = max(lineCov(m.x, hw, px) * lineCov(dots.y, px * 1.1, px), lineCov(m.y, hw, px) * lineCov(dots.x, px * 1.1, px)) * 0.7;
+  vec2 dots = abs(fract(g / 0.05 + 0.5) - 0.5) * 0.05;
+  float L = max(lineCov(m.x, hw, px) * lineCov(dots.y, px * 1.1, px), lineCov(m.y, hw, px) * lineCov(dots.x, px * 1.1, px)) * 0.7;
   L = max(L, max(lineCov(abs(g.x), hw, px), lineCov(abs(g.y), hw, px)) * 0.75);
-  let tick = 0.022;
-  let t = abs(fract(g / 0.05 + 0.5) - 0.5) * 0.05;
+  float tick = 0.022;
+  vec2 t = abs(fract(g / 0.05 + 0.5) - 0.5) * 0.05;
   if (abs(g.y) < tick) { L = max(L, lineCov(t.x, hw, px)); }
   if (abs(g.x) < tick) { L = max(L, lineCov(t.y, hw, px)); }
   L = max(L, max(lineCov(abs(e.x), hw * 1.4, px) * step(e.y, 0.0), lineCov(abs(e.y), hw * 1.4, px) * step(e.x, 0.0)));
   return L;
 }
 
-@fragment fn fs(i: VSOut) -> @location(0) vec4f {
-  let asp = u.res.z;
-  let p = vec2f((i.uv.x - 0.5) * 2.0 * asp, (0.5 - i.uv.y) * 2.0);
-  let hs = u.scr.xy;
-  let pxc = 2.0 / u.res.y;
-  let sd = rrect(p, hs, u.scr.z);
-  let n = p / hs;
-  let r2 = dot(n, n) * 0.5;
+void main() {
+  // the pixel centre, y down (WGSL @builtin(position)); this pass draws to the y-up canvas
+  vec2 fragPos = vec2(gl_FragCoord.x, u.res.y - gl_FragCoord.y);
+  float asp = u.res.z;
+  vec2 p = vec2((vUv.x - 0.5) * 2.0 * asp, (0.5 - vUv.y) * 2.0);
+  vec2 hs = u.scr.xy;
+  float pxc = 2.0 / u.res.y;
+  float sd = rrect(p, hs, u.scr.z);
+  vec2 n = p / hs;
+  float r2 = dot(n, n) * 0.5;
   // the faceplate bulges a little: the middle of the picture is magnified
-  let c = p * (1.0 - u.scr.w * (1.0 - r2));
-  let uv = toUv(c);
+  vec2 c = p * (1.0 - u.scr.w * (1.0 - r2));
+  vec2 uv = toUv(c);
 
   // phosphor light: the coating is grainy, which shows in the bright parts
-  let grain = 0.88 + 0.24 * hash21(floor(i.pos.xy / 1.5) + 0.37);
-  let L = textureSampleLevel(acc, samp, uv, 0.0).rg;
-  let G = glow(uv) * u.colS.w;
-  let txt = textureSampleLevel(hud, samp, uv, 0.0).r * u.fx.y;
-  let fast = (L.x + G.x * 0.45) * grain + txt;
-  let slow = (L.y * grain + G.y) * u.ph.z;
-  var col = u.colF.rgb * fast + u.colS.rgb * slow;
+  float grain = 0.88 + 0.24 * hash21(floor(fragPos / 1.5) + 0.37);
+  vec2 L = textureLod(acc, uv, 0.0).rg;
+  vec2 G = glow(uv) * u.colS.w;
+  float txt = textureLod(hud, uv, 0.0).r * u.fx.y;
+  float fast = (L.x + G.x * 0.45) * grain + txt;
+  float slow = (L.y * grain + G.y) * u.ph.z;
+  vec3 col = u.colF.rgb * fast + u.colS.rgb * slow;
   // the graticule, edge-lit and lit by the glow of the trace
-  let gl = graticule(c / u.gr.x, pxc / u.gr.x);
-  col += u.colG.rgb * gl * (u.colG.w + 0.9 * (G.x + G.y));
+  float grat = graticule(c / u.gr.x, pxc / u.gr.x);
+  col += u.colG.rgb * grat * (u.colG.w + 0.9 * (G.x + G.y));
   // light scattered in the glass: the whole screen glows faintly with what is on it
   col += u.colS.rgb * u.ph.w * (1.0 - 0.55 * r2);
   // the unlit faceplate
-  col += vec3f(0.006, 0.009, 0.008) * (1.0 - 0.5 * r2);
-  col = vec3f(1.0) - exp(-col * u.colF.w);
+  col += vec3(0.006, 0.009, 0.008) * (1.0 - 0.5 * r2);
+  col = vec3(1.0) - exp(-col * u.colF.w);
   // a soft sheen of the room on the glass
-  let sh = n - vec2f(-0.5, 0.62);
-  col += vec3f(0.018, 0.02, 0.022) * exp(-dot(sh, sh) * 2.2);
+  vec2 sh = n - vec2(-0.5, 0.62);
+  col += vec3(0.018, 0.02, 0.022) * exp(-dot(sh, sh) * 2.2);
   col *= mix(0.72, 1.0, smoothstep(1.15, 0.25, r2));
 
   // the bezel: dark plastic, lit a little from above, with the screen reflected in its lip
-  let q = abs(p) - hs;
-  var m = p;
-  if (q.y > q.x) { m.y = sign(p.y) * (hs.y - (abs(p.y) - hs.y) * 2.6); }
-  else { m.x = sign(p.x) * (hs.x - (abs(p.x) - hs.x) * 2.6); }
-  let dist = max(sd, 0.0);
-  let R = glow(toUv(m)) * u.colS.w;
-  var bez = vec3f(0.018, 0.019, 0.021) * (0.75 + 0.5 * (1.0 - i.uv.y));
-  bez += (u.colF.rgb * R.x + u.colS.rgb * R.y * u.ph.z) * u.fx.x * exp(-dist / 0.022);
-  bez += vec3f(0.06) * exp(-abs(sd - pxc * 2.0) / (pxc * 1.2)) * (0.35 + 0.65 * (1.0 - i.uv.y));
-  bez = vec3f(1.0) - exp(-bez * 1.3);
-  let inside = smoothstep(pxc, -pxc, sd);
-  col = mix(bez, col, inside);
+  // (only computed where it shows: inside the screen mix() would return col unchanged)
+  float inside = smoothstep(pxc, -pxc, sd);
+  if (inside < 1.0) {
+    vec2 q = abs(p) - hs;
+    vec2 m = p;
+    if (q.y > q.x) { m.y = sign(p.y) * (hs.y - (abs(p.y) - hs.y) * 2.6); }
+    else { m.x = sign(p.x) * (hs.x - (abs(p.x) - hs.x) * 2.6); }
+    float dist = max(sd, 0.0);
+    vec2 R = glow(toUv(m)) * u.colS.w;
+    vec3 bez = vec3(0.018, 0.019, 0.021) * (0.75 + 0.5 * (1.0 - vUv.y));
+    bez += (u.colF.rgb * R.x + u.colS.rgb * R.y * u.ph.z) * u.fx.x * exp(-dist / 0.022);
+    bez += vec3(0.06) * exp(-abs(sd - pxc * 2.0) / (pxc * 1.2)) * (0.35 + 0.65 * (1.0 - vUv.y));
+    bez = vec3(1.0) - exp(-bez * 1.3);
+    col = mix(bez, col, inside);
+  }
 
   // grain (camera noise) and a little dither against banding
-  let gs = i.pos.xy + vec2f(floor(u.gr.w * 30.0) * 37.0, 0.0);
+  vec2 gs = fragPos + vec2(floor(u.gr.w * 30.0) * 37.0, 0.0);
   col += (hash21(gs) - 0.5) * u.fx.z;
   col += (hash21(gs + 17.0) - 0.5) / 255.0;
-  return vec4f(clamp(col, vec3f(0.0), vec3f(1.0)), 1.0);
+  fragColor = vec4(clamp(col, vec3(0.0), vec3(1.0)), 1.0);
 }
 `;
 
@@ -398,65 +398,29 @@ function fibSphere(n: number): Float32Array {
 }
 
 const Oscilloscope: VisualizerFactory = async ({ container }) => {
-  const gpu = navigator.gpu;
-  if (!gpu) return fallback(container, noWebGPUReason());
-  const adapter = await gpu.requestAdapter().catch(() => null);
-  if (!adapter) return fallback(container, 'No WebGPU adapter: enable hardware acceleration.');
-  const device = await adapter.requestDevice();
-
-  const canvas = document.createElement('canvas');
-  canvas.className = 'w-full h-full block';
-  container.appendChild(canvas);
-  const context = canvas.getContext('webgpu') as GPUCanvasContext;
-  const format = gpu.getPreferredCanvasFormat();
-  context.configure({ device, format, alphaMode: 'opaque' });
-
-  let disposed = false;
-  let lost: VisualizerInstance | null = null;
-  void device.lost.then(info => {
-    if (disposed) return;
-    canvas.remove();
-    lost = fallback(container, `WebGPU device lost (${info.reason || 'unknown'}).`);
-    lost.resize?.(container.clientWidth, container.clientHeight, Math.min(2, window.devicePixelRatio || 1));
-  });
-
-  // --- shaders and pipelines -----------------------------------------------------------------
-  device.pushErrorScope('validation');
-  const [beamMod, phosMod, bloomMod, finalMod] = await Promise.all([
-    compileShader(device, BEAM_WGSL, 'oscilloscope-beam'), compileShader(device, PHOSPHOR_WGSL, 'oscilloscope-phosphor'),
-    compileShader(device, BLOOM_WGSL, 'oscilloscope-bloom'), compileShader(device, FINAL_WGSL, 'oscilloscope-final'),
-  ]);
-  const BEAM: GPUTextureFormat = 'r16float', LIGHT: GPUTextureFormat = 'rg16float';
-  const pipe = (module: GPUShaderModule, entryPoint: string, fmt: GPUTextureFormat) =>
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'vs' },
-      fragment: { module, entryPoint, targets: [{ format: fmt }] },
-      primitive: { topology: 'triangle-list' },
-    });
-  const add: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one', operation: 'add' };
-  const [beamPipe, phosPipe, downPipe, blurHPipe, blurVPipe, finalPipe] = await Promise.all([
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module: beamMod, entryPoint: 'vsBeam' },
-      fragment: { module: beamMod, entryPoint: 'fsBeam', targets: [{ format: BEAM, blend: { color: add, alpha: add } }] },
-      primitive: { topology: 'triangle-list' },
-    }),
-    pipe(phosMod, 'fs', LIGHT),
-    pipe(bloomMod, 'fsDown', LIGHT), pipe(bloomMod, 'fsBlurH', LIGHT), pipe(bloomMod, 'fsBlurV', LIGHT),
-    pipe(finalMod, 'fs', format),
-  ]);
-  const setupError = await device.popErrorScope();
-  if (setupError) throw new Error(`Oscilloscope: ${setupError.message}`);
-
-  const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
-  const uniformData = new Float32Array(UNIFORM_FLOATS);
-  const uniformBuf = device.createBuffer({ size: UNIFORM_FLOATS * 4, usage: BUF.UNIFORM | BUF.COPY_DST });
+  // --- programs --------------------------------------------------------------------------------
+  const app = await startGL(container, 'oscilloscope', {
+    beam: { vs: BEAM_VS, fs: BEAM_FS },
+    phos: { fs: PHOSPHOR_GLSL, textures: ['beam', 'prev'] },
+    down: { fs: DOWN_GLSL, textures: ['src'] },
+    blurH: { fs: BLUR_H_GLSL, textures: ['src'] },
+    blurV: { fs: BLUR_V_GLSL, textures: ['src'] },
+    final: { fs: FINAL_GLSL, screen: true, textures: ['acc', 'bloom1', 'bloom2', 'hud'] },
+  }, UNIFORM_FLOATS);
+  if (!app.ok) return app.notice;
+  const { gl, canvas, prog, ubo, passes } = app;
+  const uniformData = ubo.data;
+  // the beam segments: two vec4 instance attributes per segment
   const segData = new Float32Array(MAX_SEGS * 8);
-  const segBuf = device.createBuffer({ size: segData.byteLength, usage: BUF.STORAGE | BUF.COPY_DST });
-  const beamBG = device.createBindGroup({
-    layout: beamPipe.getBindGroupLayout(0),
-    entries: [{ binding: 0, resource: { buffer: uniformBuf } }, { binding: 1, resource: { buffer: segBuf } }],
+  const segBuf = gl.createBuffer();
+  const segVao = passes.vertexArray(() => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, segBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, segData.byteLength, gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 2; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16);
+      gl.vertexAttribDivisor(i, 1);
+    }
   });
 
   // Readouts (Canvas 2D, uploaded when the text changes)
@@ -466,12 +430,9 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
   // --- render targets and the screen geometry --------------------------------------------------
   let W = 2, H = 2, aspect = 1, hudScale = 1;
   let hsx = 1, hsy = 1, unit = 1, GX = 1, GY = 1;
-  let targets: GPUTexture[] = [];
-  let beamTex!: GPUTexture, accum!: GPUTexture[], hudTex!: GPUTexture, b1a!: GPUTexture, b1b!: GPUTexture, b2a!: GPUTexture, b2b!: GPUTexture;
-  let bg!: {
-    phos: GPUBindGroup[]; down1: GPUBindGroup[]; blurH1: GPUBindGroup; blurV1: GPUBindGroup;
-    down2: GPUBindGroup; blurH2: GPUBindGroup; blurV2: GPUBindGroup; final: GPUBindGroup[];
-  };
+  let targets: Target[] = [];
+  let beamT!: Target, accum!: Target[], b1a!: Target, b1b!: Target, b2a!: Target, b2b!: Target;
+  let hudTex: WebGLTexture | null = null;
   let hudKey = '', cur = 0;
 
   function build(w: number, h: number, dpr: number) {
@@ -495,37 +456,26 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
     GX = Math.max(1, Math.floor((hsx / unit) * 0.97 * 4)) / 4;
     GY = Math.max(1, Math.floor((hsy / unit) * 0.97 * 4)) / 4;
 
-    for (const t of targets) t.destroy();
+    for (const t of targets) deleteTarget(gl, t);
     targets = [];
-    const tex = (tw: number, th: number, fmt: GPUTextureFormat = LIGHT, extra = 0) => {
-      const t = device.createTexture({ size: [Math.max(1, tw), Math.max(1, th)], format: fmt, usage: TEX.RENDER_ATTACHMENT | TEX.TEXTURE_BINDING | extra });
+    const tex = (tw: number, th: number, fmt: 'r16f' | 'rg16f' = 'rg16f') => {
+      const t = createTarget(gl, tw, th, fmt);
       targets.push(t);
       return t;
     };
-    beamTex = tex(W, H, BEAM);
+    beamT = tex(W, H, 'r16f');
     accum = [tex(W, H), tex(W, H)];
-    hudTex = tex(hudCanvas.width, hudCanvas.height, 'rgba8unorm', TEX.COPY_DST);
     b1a = tex(Math.ceil(W / 4), Math.ceil(H / 4));
     b1b = tex(Math.ceil(W / 4), Math.ceil(H / 4));
     b2a = tex(Math.ceil(W / 16), Math.ceil(H / 16));
     b2b = tex(Math.ceil(W / 16), Math.ceil(H / 16));
 
-    const group = (p: GPURenderPipeline, res: GPUBindingResource[]) => device.createBindGroup({
-      layout: p.getBindGroupLayout(0),
-      entries: res.map((resource, binding) => ({ binding, resource })),
-    });
-    const v = (t: GPUTexture) => t.createView();
-    const U = { buffer: uniformBuf };
-    bg = {
-      phos: [0, 1].map(i => group(phosPipe, [U, v(beamTex), v(accum[1 - i])])),
-      down1: [0, 1].map(i => group(downPipe, [sampler, v(accum[i])])),
-      blurH1: group(blurHPipe, [sampler, v(b1a)]),
-      blurV1: group(blurVPipe, [sampler, v(b1b)]),
-      down2: group(downPipe, [sampler, v(b1a)]),
-      blurH2: group(blurHPipe, [sampler, v(b2a)]),
-      blurV2: group(blurVPipe, [sampler, v(b2b)]),
-      final: [0, 1].map(i => group(finalPipe, [U, sampler, v(accum[i]), v(b1a), v(b2a), v(hudTex)])),
-    };
+    // the readouts: premultiplied RGBA8 at the readout canvas size (zero until the first upload)
+    gl.deleteTexture(hudTex);
+    hudTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, hudTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, hudCanvas.width, hudCanvas.height);
+    setSampling(gl, 'linear');
     hudKey = '';
   }
 
@@ -1049,7 +999,7 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
         c.fillText(String(i + 1), x - fs * 0.7, y);
       });
     }
-    device.queue.copyExternalImageToTexture({ source: hudCanvas }, { texture: hudTex, premultipliedAlpha: true }, [cw, ch]);
+    uploadCanvas(gl, hudTex!, hudCanvas);
   }
 
   // --- per-frame uniforms ----------------------------------------------------------------------
@@ -1065,17 +1015,12 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
     f.set([...hueRotate(ph.slow, hue), 1.3 + 0.5 * Math.min(1, bassS) + 0.5 * flash], 20);
     f.set([...hueRotate(ph.grat, hue), 0.16], 24);
     f.set([0.6, 0.5, 0.012, 0], 28);
-    device.queue.writeBuffer(uniformBuf, 0, f);
   }
 
-  return {
-    resize(w, h, dpr) {
-      if (lost) { lost.resize?.(w, h, dpr); return; }
-      build(w, h, dpr);
-    },
+  return app.instance({
+    resize: build,
 
     frame({ audio, settings, dt, time }) {
-      if (disposed || lost) return;
       const sens = settings.sensitivity, scale = settings.scale, speed = settings.speed;
       readAudio(audio, sens, dt, time, speed);
       analyse(audio, dt);
@@ -1107,47 +1052,33 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
       scatter += (Math.min(0.06, totalE * 0.004) - scatter) * (1 - Math.exp(-dt / 0.1));
       drawHud(time, audio);
       writeUniforms(time, settings.hueShift, dt, calm);
-      if (segCount) device.queue.writeBuffer(segBuf, 0, segData, 0, segCount * 8);
-
-      const encoder = device.createCommandEncoder();
-      const beam = encoder.beginRenderPass({ colorAttachments: [{ view: beamTex.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+      ubo.upload();
       if (segCount) {
-        beam.setPipeline(beamPipe);
-        beam.setBindGroup(0, beamBG);
-        beam.draw(6, segCount);
+        gl.bindBuffer(gl.ARRAY_BUFFER, segBuf);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, segData, 0, segCount * 8);
       }
-      beam.end();
-      const pass = (target: GPUTextureView, p: GPURenderPipeline, g: GPUBindGroup) => {
-        const rp = encoder.beginRenderPass({ colorAttachments: [{ view: target, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
-        rp.setPipeline(p);
-        rp.setBindGroup(0, g);
-        rp.draw(3);
-        rp.end();
-      };
+
+      const P = passes, G = prog;
+      // the beam: additive (one, one) segments into a cleared target
+      P.drawInstanced(beamT, G.beam, segVao, 6, segCount, { clear: true, additive: true });
       const next = 1 - cur;
-      pass(accum[next].createView(), phosPipe, bg.phos[next]);
-      pass(b1a.createView(), downPipe, bg.down1[next]);
-      pass(b1b.createView(), blurHPipe, bg.blurH1);
-      pass(b1a.createView(), blurVPipe, bg.blurV1);
-      pass(b2a.createView(), downPipe, bg.down2);
-      pass(b2b.createView(), blurHPipe, bg.blurH2);
-      pass(b2a.createView(), blurVPipe, bg.blurV2);
-      pass(context.getCurrentTexture().createView(), finalPipe, bg.final[next]);
-      device.queue.submit([encoder.finish()]);
+      P.draw(accum[next], G.phos, [beamT.tex, accum[cur].tex]);
+      P.draw(b1a, G.down, [accum[next].tex]);
+      P.draw(b1b, G.blurH, [b1a.tex]);
+      P.draw(b1a, G.blurV, [b1b.tex]);
+      P.draw(b2a, G.down, [b1a.tex]);
+      P.draw(b2b, G.blurH, [b2a.tex]);
+      P.draw(b2a, G.blurV, [b2b.tex]);
+      P.draw(null, G.final, [accum[next].tex, b1a.tex, b2a.tex, hudTex!]);
       cur = next;
     },
 
     dispose() {
-      disposed = true;
-      lost?.dispose();
-      for (const t of targets) t.destroy();
-      uniformBuf.destroy();
-      segBuf.destroy();
-      context.unconfigure();
-      device.destroy();
-      canvas.remove();
+      for (const t of targets) deleteTarget(gl, t);
+      gl.deleteTexture(hudTex);
+      gl.deleteBuffer(segBuf);
     },
-  };
+  });
 };
 
 export default Oscilloscope;

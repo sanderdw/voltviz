@@ -116,7 +116,6 @@ const browser = await chromium.launch({
     '--use-fake-device-for-media-stream',
     `--use-file-for-fake-audio-capture=${wavPath}`,
     '--autoplay-policy=no-user-gesture-required',
-    '--enable-unsafe-webgpu',
   ],
 });
 

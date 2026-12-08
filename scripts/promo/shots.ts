@@ -43,7 +43,7 @@ export const STILL_AT_BAR = 1;
 export const startOf = (shot: Shot) => shot.bar * BAR;
 export const endOf = (shot: Shot) => (shot.bar + shot.bars) * BAR;
 
-/** Display name and tag for the label: "Pulsar (WebGPU)" → { name: "Pulsar", tag: "WebGPU" }. */
+/** Display name and tag for the label: "Dutch Grid (WebGL)" → { name: "Dutch Grid", tag: "WebGL" }. */
 export function labelOf(id: string): { name: string; tag?: string } {
   const v = visualizers.find(x => x.id === id);
   if (!v) throw new Error(`Unknown visualizer id: ${id}`);

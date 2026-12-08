@@ -22,7 +22,7 @@ To run it from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Visualizers
 
-The picker holds more than 50 visualizers: particle fields (Cosmic Particles, Fireworks Show), 3D scenes (Poly Sphere, Hex Globe, Kaleidoscope), retro screens (CRT Terminal, VU Meter, MS Defrag), festival stages (Defqon Mainstage, Laser Show), MilkDrop-inspired feedback, WebGPU pieces (Pulsar, Daybreak), and visualizers that show the playing track's artwork or your own logo. Shuffle switches between them at an interval.
+The picker holds more than 50 visualizers: particle fields (Cosmic Particles, Fireworks Show), 3D scenes (Poly Sphere, Hex Globe, Kaleidoscope), retro screens (CRT Terminal, VU Meter, MS Defrag), festival stages (Defqon Mainstage, Laser Show), MilkDrop-inspired feedback, raw GPU shader pieces (Pulsar, Daybreak, Oscilloscope), and visualizers that show the playing track's artwork or your own logo. Shuffle switches between them at an interval.
 
 The interface itself comes in four skins: Modern, Win95, Winamp and CRT (see the [`skin` parameter](#url-parameters)).
 
@@ -58,7 +58,7 @@ Add `sendspin` to have the same link open the connect dialog: `/?sendspin=http:/
 
 ## Troubleshooting
 
-**A WebGPU visualizer shows *WebGPU not available*.** Browsers turn WebGPU off on plain-http pages. Open VoltViz over `https://` or on `localhost`, in a recent Chrome, Edge or Safari. This affects a self-hosted VoltViz or Home Assistant opened at an `http://` address such as `http://homeassistant.local:8123`. The other visualizers still work there.
+**Pulsar, Oscilloscope, Daybreak or Blob Tracker shows *GPU rendering not available*.** The browser has no WebGL2, hardware acceleration is off, or the GPU cannot render to half-float (HDR) targets. Turn on hardware acceleration (in Chrome: Settings > System > Use graphics acceleration when available) and reload.
 
 **Sendspin does not connect from voltviz.com.** A page loaded over `https://` may not connect to an `http://` server (mixed content), and most local Sendspin servers are plain http. Run VoltViz [with Docker](#run-voltviz) on the same network and open it over `http://`, so both sides match: Home Assistant at `http://homeassistant.local:8123` goes with Sendspin at `http://homeassistant.local:8927`.
 
@@ -105,7 +105,8 @@ These three are not available on voltviz.com, in Docker or on the App's direct p
 
 | For | You need |
 |-----|----------|
-| WebGPU visualizers | A recent Chrome, Edge or Safari 26+, and a page on `https://` or `localhost` |
+| Visualizers | A browser with WebGL2 and hardware acceleration (any current Chrome, Edge, Firefox or Safari), on `http://` or `https://` |
+| Microphone / System Audio | A page on `https://` or `localhost` (on plain `http://`, use Sendspin) |
 | Music Assistant | Version 2.10.7 or newer. Older versions close the connection during the handshake |
 | The `sendspin` CLI demo server | Version 9.1 or newer |
 
@@ -113,7 +114,7 @@ VoltViz uses `@sendspin/sendspin-js` 6.x, which speaks the encrypted Sendspin pr
 
 ## How it works
 
-One audio engine analyzes the sound on the audio thread: spectra, levels, kick, snare and hi-hat onsets, and the tempo. Every visualizer receives the same analysis each frame and draws it with Three.js, Canvas or WebGPU.
+One audio engine analyzes the sound on the audio thread: spectra, levels, kick, snare and hi-hat onsets, and the tempo. Every visualizer receives the same analysis each frame and draws it with Three.js, Canvas or raw WebGL2.
 
 Beat effects fire only on beats that are actually heard: a kick or snare on the tracked beat grid, about 20 ms after the hit. They stop as soon as the drums stop, and a beat strength scales them, so a build-up without a drum hit stays calm. When a new song starts, the engine looks for the beat again.
 
