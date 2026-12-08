@@ -8,7 +8,10 @@ const vertexShader = `
   }
 `;
 
+const MAX_RAY_STEPS = 110;
+
 const fragmentShader = `
+  #define MAX_RAY_STEPS ${MAX_RAY_STEPS}
   uniform float iTime;
   uniform vec2 iResolution;
   uniform float u_speed;
@@ -16,11 +19,11 @@ const fragmentShader = `
   uniform float u_exposure;
   uniform float u_voxelResolution;
   uniform float u_tunnelRadius;
-  uniform vec3 u_colorPhasePrimary;
   uniform vec3 u_colorPhaseSecondary;
   uniform vec3 u_foldingAxis;
-
-  #define MAX_RAY_STEPS 110
+  // 0.5 * exp(sin(colorPhasePrimary + 0.2 * step)) per ray step: the same for every pixel, so it is
+  // computed once per frame on the CPU instead of 3 sin + 3 exp per step per pixel.
+  uniform vec3 u_stepEmission[MAX_RAY_STEPS];
   #define STEP_MULTIPLIER 0.23
 
   vec3 custom_tanh(vec3 x) {
@@ -50,9 +53,8 @@ const fragmentShader = `
     float tRot = iTime * 0.3;
     mat2 timeRotation = mat2(cos(tRot), cos(tRot + 8.0), cos(tRot + 30.0), cos(tRot));
 
-    vec3 precomputedCoreAnim = u_glowIntensity * exp(sin(iTime * 2.0 + u_colorPhaseSecondary));
-
-    vec3 currentPhase = u_colorPhasePrimary;
+    // Includes the 0.05 core weight, applied once here instead of per step.
+    vec3 precomputedCoreAnim = 0.05 * u_glowIntensity * exp(sin(iTime * 2.0 + u_colorPhaseSecondary));
 
     for (int stepIndex = 0; stepIndex < MAX_RAY_STEPS; stepIndex++) {
       vec3 currentPos = rayOrigin + rayDir * traveledDistance;
@@ -80,13 +82,12 @@ const fragmentShader = `
 
       float localDensity = abs(tunnelDist) + abs(fractalPos.x) * 0.15 + 0.04;
 
-      vec3 primaryEmission = exp(sin(currentPhase)) / localDensity;
-      currentPhase += 0.2;
+      vec3 primaryEmission = u_stepEmission[stepIndex] / localDensity;
 
       float sqDistToCenter = dot(currentPos.xy, currentPos.xy);
       vec3 coreEmission = precomputedCoreAnim / (sqDistToCenter + 1.5);
 
-      accumulatedColor += primaryEmission * 0.5 + coreEmission * 0.05;
+      accumulatedColor += primaryEmission + coreEmission;
 
       traveledDistance += localDensity * STEP_MULTIPLIER;
 
@@ -117,7 +118,10 @@ function rotateAroundAxis(v: THREE.Vector3, angle: number): THREE.Vector3 {
 const Shambhala: VisualizerFactory = ({ container, width: w, height: h, dpr }) => {
   let DPR = Math.min(dpr, 1.0) * 0.6;
 
-  const renderer = createRenderer(container, w, h, DPR, { antialias: false });
+  // One opaque fullscreen quad (alpha 1, no depth use) overwrites every pixel, so no depth/stencil
+  // buffers and no clear before it are needed.
+  const renderer = createRenderer(container, w, h, DPR, { antialias: false, depth: false, stencil: false });
+  renderer.autoClear = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -139,7 +143,7 @@ const Shambhala: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
     u_exposure: { value: BASE_EXPOSURE },
     u_voxelResolution: { value: BASE_VOXEL },
     u_tunnelRadius: { value: BASE_TUNNEL_RADIUS },
-    u_colorPhasePrimary: { value: BASE_PRIMARY_PHASE.clone() },
+    u_stepEmission: { value: new Float32Array(MAX_RAY_STEPS * 3) },
     u_colorPhaseSecondary: { value: BASE_SECONDARY_PHASE.clone() },
     u_foldingAxis: { value: BASE_FOLDING.clone() },
   };
@@ -148,6 +152,8 @@ const Shambhala: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
     vertexShader,
     fragmentShader,
     uniforms,
+    depthWrite: false,
+    depthTest: false,
   });
 
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
@@ -234,7 +240,19 @@ const Shambhala: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
       // hueShift rotates the phase vectors around the (1,1,1) axis so the
       // perceived palette sweeps through the spectrum.
       const hueRad = (s.hueShift / 360) * Math.PI * 2;
-      uniforms.u_colorPhasePrimary.value.copy(rotateAroundAxis(driftedPrimary, hueRad));
+      // Per-step emission, mirroring the shader's float32 phase accumulation (phase += 0.2 per step).
+      const phase = rotateAroundAxis(driftedPrimary, hueRad);
+      const emission = uniforms.u_stepEmission.value;
+      const phaseStep = Math.fround(0.2);
+      let px = Math.fround(phase.x), py = Math.fround(phase.y), pz = Math.fround(phase.z);
+      for (let i = 0; i < MAX_RAY_STEPS; i++) {
+        emission[i * 3] = 0.5 * Math.exp(Math.sin(px));
+        emission[i * 3 + 1] = 0.5 * Math.exp(Math.sin(py));
+        emission[i * 3 + 2] = 0.5 * Math.exp(Math.sin(pz));
+        px = Math.fround(px + phaseStep);
+        py = Math.fround(py + phaseStep);
+        pz = Math.fround(pz + phaseStep);
+      }
       uniforms.u_colorPhaseSecondary.value.copy(rotateAroundAxis(driftedSecondary, hueRad));
 
       renderer.render(scene, camera);

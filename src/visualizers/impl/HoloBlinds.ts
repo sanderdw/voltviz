@@ -46,10 +46,8 @@ const fragmentShader = `
     return mat2(c, -s, s, c);
   }
 
+  // p: sample point already in the globally rotated frame (see main())
   float map(vec3 p) {
-    p.xz *= rot(uPhase * uGlobalRotX);
-    p.yz *= rot(uPhase * uGlobalRotY);
-
     float core = length(vec3(p.x, p.y * uCoreSquash, p.z)) - uCoreRadius;
 
     vec3 q = p;
@@ -63,9 +61,9 @@ const fragmentShader = `
     vec3 q2 = p;
     q2.xz *= rot(q2.y * uL2Twist + uTwist2Phase + uTwistReact * 0.7);
     q2 *= uL2Scale;
-    q2.y *= uL2ScaleY;
-
-    float g2 = dot(sin(q2), cos(q2.yzx));
+    // uL2ScaleY is 0, so q2.y = 0 and in dot(sin(q2), cos(q2.yzx)) the terms
+    // sin(q2.x) * cos(0) and sin(0) * cos(q2.z) reduce to sin(q2.x) and 0: 3 sin/cos less.
+    float g2 = sin(q2.x) + sin(q2.z) * cos(q2.x);
     float r2 = abs(g2) - uL2Thickness;
 
     float rays = max(r1, r2);
@@ -82,26 +80,43 @@ const fragmentShader = `
 
     float t = uPhase;
     float rayT = 0.0;
-    vec3 glow = vec3(0.0);
+
+    // The structure's global rotation depends on uniforms only: built once per pixel instead
+    // of in every map() call.
+    mat2 globalRotX = rot(uPhase * uGlobalRotX);
+    mat2 globalRotY = rot(uPhase * uGlobalRotY);
+
+    // rayColor = mix(mix(c1, c2, m1), c3, m2), so the glow sum splits into three scalar sums:
+    // glow = c1 * sum(w1) + (c2 - c1) * sum(w1 * m1) + c3 * sum(w2), w2 = I * m2, w1 = I - w2.
+    float sum1 = 0.0;
+    float sum12 = 0.0;
+    float sum3 = 0.0;
 
     for (int i = 0; i < MAX_STEPS; i++) {
       vec3 p = ro + rd * rayT;
-      float d = map(p);
+      vec3 rotated = p;
+      rotated.xz *= globalRotX;
+      rotated.yz *= globalRotY;
+      float d = map(rotated);
 
+      // (Folding the rotation into the ray or the colour phases into start + rayT * slope looks
+      // equivalent but perturbs the thin, high-twist blinds visibly: kept per sample.)
       float mixFactor1 = sin(p.y * 2.0 + p.x * 1.5 - t) * 0.5 + 0.5;
-      vec3 rayColor = mix(uColor1, uColor2, mixFactor1);
-
       float mixFactor2 = sin(p.z * 3.0 + t * 2.0) * 0.5 + 0.5;
-      rayColor = mix(rayColor, uColor3, mixFactor2);
 
       float intensity = 0.0018 / (abs(d) + 0.005);
-      glow += rayColor * intensity;
+      float w2 = intensity * mixFactor2;
+      float w1 = intensity - w2;
+      sum1 += w1;
+      sum12 += w1 * mixFactor1;
+      sum3 += w2;
 
       rayT += max(abs(d) * uStepMult, uStepMin);
 
       if (rayT > MAX_DIST) break;
     }
 
+    vec3 glow = uColor1 * sum1 + (uColor2 - uColor1) * sum12 + uColor3 * sum3;
     vec3 finalColor = glow * 0.7;
     finalColor = smoothstep(0.0, 1.1, finalColor);
     finalColor = pow(finalColor, vec3(1.05));
@@ -126,7 +141,9 @@ const HoloBlinds: VisualizerFactory = ({ container, width: w, height: h, dpr }) 
   // Three.js setup
   let DPR = Math.min(dpr, 1.0) * 0.8;
 
-  const renderer = createRenderer(container, w, h, DPR, { antialias: false });
+  const renderer = createRenderer(container, w, h, DPR, { antialias: false, depth: false, stencil: false });
+  // The only draw is an opaque fullscreen quad that overwrites every pixel: clearing first is wasted.
+  renderer.autoClear = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);

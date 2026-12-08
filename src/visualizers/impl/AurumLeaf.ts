@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { beatStrength } from '../lib/audio';
 import { createRenderer, disposeRenderer } from '../lib/three';
 import type { VisualizerFactory } from '../runtime/types';
@@ -12,10 +13,12 @@ const CORE_LINES_PER_TENTACLE = 5;
 const GLOW_LINES_PER_TENTACLE = 45;
 const POINTS_PER_LINE = 150;
 const PARTICLE_COUNT = 3100;
+const STRANDS = TENTACLE_COUNT * (CORE_LINES_PER_TENTACLE + GLOW_LINES_PER_TENTACLE);
+/** Strand points from t = ACTIVE_FROM / (POINTS_PER_LINE - 1) on share one time phase per strand. */
+const ACTIVE_FROM = Math.ceil((POINTS_PER_LINE - 1) / 5);
 
 const BASE_CAPSULE_RADIUS = 5.418;
 const BASE_CAPSULE_LENGTH = 10.0;
-const BASE_CAPSULE_OPACITY = 0.0415;
 const BASE_GROUP_SPACING = 4.0;
 const BASE_SPREAD = 0.6223;
 const BASE_TAPER = 4.248;
@@ -43,7 +46,7 @@ type TentacleBase = {
 };
 
 type StrandData = {
-  line: THREE.Line;
+  core: boolean;
   tentacleIndex: number;
   localOffsetX: number;
   localOffsetZ: number;
@@ -58,6 +61,63 @@ type ParticleData = {
   radiusBase: number;
   orbitSpeed: number;
 };
+
+const BLUR_X = new THREE.Vector2(1, 0);
+const BLUR_Y = new THREE.Vector2(0, 1);
+
+/**
+ * UnrealBloomPass without its clears (every pass overwrites its whole target) and without its last
+ * step, the additive blend of the bloom into the 4x MSAA scene target and the second resolve that
+ * triggers: the output pass adds the bloom (renderTargetsHorizontal[0]) instead.
+ */
+class BloomPass extends UnrealBloomPass {
+  private quad = new FullScreenQuad();
+
+  constructor(resolution: THREE.Vector2, strength: number, radius: number, threshold: number) {
+    super(resolution, strength, radius, threshold);
+    // full-screen passes: no depth to test or write
+    for (const m of [this.materialHighPassFilter, ...this.separableBlurMaterials, this.compositeMaterial]) {
+      m.depthTest = false;
+      m.depthWrite = false;
+    }
+  }
+
+  render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    const draw = (material: THREE.Material, target: THREE.WebGLRenderTarget) => {
+      this.quad.material = material;
+      renderer.setRenderTarget(target);
+      this.quad.render(renderer);
+    };
+    const high = this.highPassUniforms as Record<string, THREE.IUniform>;
+    high.tDiffuse.value = readBuffer.texture;
+    high.luminosityThreshold.value = this.threshold;
+    draw(this.materialHighPassFilter, this.renderTargetBright);
+    let input = this.renderTargetBright;
+    for (let i = 0; i < this.nMips; i++) {
+      const blur = this.separableBlurMaterials[i];
+      blur.uniforms.colorTexture.value = input.texture;
+      blur.uniforms.direction.value = BLUR_X;
+      draw(blur, this.renderTargetsHorizontal[i]);
+      blur.uniforms.colorTexture.value = this.renderTargetsHorizontal[i].texture;
+      blur.uniforms.direction.value = BLUR_Y;
+      draw(blur, this.renderTargetsVertical[i]);
+      input = this.renderTargetsVertical[i];
+    }
+    const comp = this.compositeMaterial.uniforms;
+    comp.bloomStrength.value = this.strength;
+    comp.bloomRadius.value = this.radius;
+    comp.bloomTintColors.value = this.bloomTintColors;
+    draw(this.compositeMaterial, this.renderTargetsHorizontal[0]);
+    renderer.autoClear = autoClear;
+  }
+
+  dispose() {
+    super.dispose();
+    this.quad.dispose();
+  }
+}
 
 const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) => {
   let bassSmoothed = 0;
@@ -85,17 +145,31 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
   const renderTarget = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
     samples: 4,
+    // nothing writes depth (every material is additive with depthWrite off), so no depth buffer to clear
+    depthBuffer: false,
   });
   const composer = new EffectComposer(renderer, renderTarget);
   composer.addPass(new RenderPass(scene, camera));
-  const bloomPass = new UnrealBloomPass(
+  const bloomPass = new BloomPass(
     new THREE.Vector2(w, h),
     BASE_BLOOM_STRENGTH,
     BASE_BLOOM_RADIUS,
     BASE_BLOOM_THRESHOLD,
   );
   composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
+  // the output pass adds the bloom as UnrealBloomPass blended it (additive, premultiplied: rgb as is)
+  const outputPass = new OutputPass();
+  outputPass.uniforms.tBloom = { value: bloomPass.renderTargetsHorizontal[0].texture };
+  // patch three's OutputShader; fail loudly (instead of silently losing the bloom) if it changes
+  const patch = (src: string, from: string, to: string) => {
+    if (!src.includes(from)) throw new Error(`AurumLeaf: OutputShader no longer contains "${from}"`);
+    return src.replace(from, to);
+  };
+  outputPass.material.fragmentShader = patch(
+    patch(outputPass.material.fragmentShader, 'uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse;\nuniform sampler2D tBloom;'),
+    'gl_FragColor = texture2D( tDiffuse, vUv );',
+    'vec4 bloom = texture2D( tBloom, vUv );\ngl_FragColor = texture2D( tDiffuse, vUv );\ngl_FragColor.rgb += bloom.rgb;');
+  composer.addPass(outputPass);
 
   // ---- Colors (base HSL cached for hue shifting) ----
   const baseCoreColor = new THREE.Color('#ffd500');
@@ -108,18 +182,10 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
   const tmpGlow = new THREE.Color();
 
   // ---- Materials ----
-  const coreLineMaterial = new THREE.LineBasicMaterial({
-    color: baseCoreColor.clone(),
+  // all strands are one draw: colour and opacity per vertex (core 0.4, glow 0.05), in creation order
+  const lineMaterial = new THREE.LineBasicMaterial({
+    vertexColors: true,
     transparent: true,
-    opacity: 0.4,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-
-  const glowLineMaterial = new THREE.LineBasicMaterial({
-    color: baseGlowColor.clone(),
-    transparent: true,
-    opacity: 0.05,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -133,44 +199,16 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
     depthWrite: false,
   });
 
-  // ---- Capsule ----
-  const capsuleGeometry = new THREE.CapsuleGeometry(
-    BASE_CAPSULE_RADIUS,
-    BASE_CAPSULE_LENGTH,
-    16,
-    32,
-  );
-  const capsuleMaterial = new THREE.MeshPhysicalMaterial({
-    color: baseGlowColor.clone(),
-    transparent: true,
-    opacity: BASE_CAPSULE_OPACITY,
-    roughness: 0.15,
-    metalness: 1.0,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.15,
-    specularIntensity: 0.0,
-    envMapIntensity: 0.0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const capsuleMesh = new THREE.Mesh(capsuleGeometry, capsuleMaterial);
-  masterGroup.add(capsuleMesh);
+  // (the capsule this shape is measured from is not drawn: a fully metallic physical material lit
+  // only by an ambient light reflects nothing, so under additive blending it added exactly zero)
 
   // ---- Tentacles ----
   const tentaclesBaseData: TentacleBase[] = [];
   const linesData: StrandData[] = [];
-  const linesGroup = new THREE.Group();
-  masterGroup.add(linesGroup);
 
-  const createStrand = (tentacleIndex: number, spread: number, material: THREE.LineBasicMaterial) => {
-    const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(POINTS_PER_LINE * 3);
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const line = new THREE.Line(geometry, material);
-    linesGroup.add(line);
+  const createStrand = (tentacleIndex: number, spread: number, core: boolean) => {
     linesData.push({
-      line,
+      core,
       tentacleIndex,
       localOffsetX: (Math.random() - 0.5) * spread,
       localOffsetZ: (Math.random() - 0.5) * spread,
@@ -186,9 +224,40 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
       phaseY: Math.random() * Math.PI * 2,
       phaseZ: Math.random() * Math.PI * 2,
     });
-    for (let c = 0; c < CORE_LINES_PER_TENTACLE; c++) createStrand(r, 0.2, coreLineMaterial);
-    for (let l = 0; l < GLOW_LINES_PER_TENTACLE; l++) createStrand(r, BASE_SPREAD, glowLineMaterial);
+    for (let c = 0; c < CORE_LINES_PER_TENTACLE; c++) createStrand(r, 0.2, true);
+    for (let l = 0; l < GLOW_LINES_PER_TENTACLE; l++) createStrand(r, BASE_SPREAD, false);
   }
+
+  // all strands in one line strip, cut between strands by the primitive restart index (always on in WebGL2)
+  const linePositions = new Float32Array(STRANDS * POINTS_PER_LINE * 3);
+  const lineColors = new Float32Array(STRANDS * POINTS_PER_LINE * 4);
+  const lineIndex = new Uint16Array(STRANDS * (POINTS_PER_LINE + 1));
+  for (let d = 0, n = 0; d < STRANDS; d++) {
+    for (let i = 0; i < POINTS_PER_LINE; i++) lineIndex[n++] = d * POINTS_PER_LINE + i;
+    lineIndex[n++] = 0xffff;
+  }
+  const lineGeometry = new THREE.BufferGeometry();
+  lineGeometry.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+  lineGeometry.setAttribute('color', new THREE.BufferAttribute(lineColors, 4));
+  lineGeometry.setIndex(new THREE.BufferAttribute(lineIndex, 1));
+  const lines = new THREE.Line(lineGeometry, lineMaterial);
+  lines.frustumCulled = false;
+  masterGroup.add(lines);
+  let lineHue = NaN;
+  const setLineColors = (core: THREE.Color, glow: THREE.Color) => {
+    for (let d = 0; d < STRANDS; d++) {
+      const { core: isCore } = linesData[d];
+      const c = isCore ? core : glow;
+      const a = isCore ? 0.4 : 0.05;
+      for (let i = 0, o = d * POINTS_PER_LINE * 4; i < POINTS_PER_LINE; i++, o += 4) {
+        lineColors[o] = c.r;
+        lineColors[o + 1] = c.g;
+        lineColors[o + 2] = c.b;
+        lineColors[o + 3] = a;
+      }
+    }
+    lineGeometry.attributes.color.needsUpdate = true;
+  };
 
   // ---- Particles ----
   const particlesData: ParticleData[] = [];
@@ -213,6 +282,27 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
   const startY = -totalHeight / 2 + 0.5;
   const endY = totalHeight / 2 - 0.5;
   const lineLength = endY - startY;
+  const CURL0 = startY * BASE_CURL;
+  const CURL_STEP = lineLength / (POINTS_PER_LINE - 1) * BASE_CURL;
+
+  // per strand point: everything that depends only on t (the curl angles of the writhe are fixed)
+  const pointY = new Float64Array(POINTS_PER_LINE);
+  const pointEnv = new Float64Array(POINTS_PER_LINE);
+  const pointTaper = new Float64Array(POINTS_PER_LINE);
+  const curlSC = new Float64Array(POINTS_PER_LINE * 8);
+  for (let i = 0; i < POINTS_PER_LINE; i++) {
+    const t = i / (POINTS_PER_LINE - 1);
+    const y = startY + t * lineLength;
+    const curl = y * BASE_CURL;
+    pointY[i] = y;
+    pointEnv[i] = Math.sin(t * Math.PI);
+    pointTaper[i] = Math.min(Math.pow(t * BASE_TAPER, 2.0), 1.0) * Math.min(Math.pow((1.0 - t) * BASE_TAPER, 2.0), 1.0);
+    const angles = [curl, curl * 0.5, curl * 0.8, curl * 0.4];
+    for (let k = 0; k < 4; k++) {
+      curlSC[i * 8 + k * 2] = Math.sin(angles[k]);
+      curlSC[i * 8 + k * 2 + 1] = Math.cos(angles[k]);
+    }
+  }
 
   const getTentaclePosition = (
     tentacleIndex: number,
@@ -293,39 +383,63 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
       const hueDelta = s.hueShift / 360;
       tmpCore.setHSL(((coreHSL.h + hueDelta) % 1 + 1) % 1, coreHSL.s, coreHSL.l);
       tmpGlow.setHSL(((glowHSL.h + hueDelta) % 1 + 1) % 1, glowHSL.s, glowHSL.l);
-      coreLineMaterial.color.copy(tmpCore);
       particleMaterial.color.copy(tmpCore);
-      glowLineMaterial.color.copy(tmpGlow);
-      capsuleMaterial.color.copy(tmpGlow);
+      if (s.hueShift !== lineHue) {
+        lineHue = s.hueShift;
+        setLineColors(tmpCore, tmpGlow);
+      }
 
       // --- Scale & auto-rotate ---
       masterGroup.scale.setScalar(s.scale);
       masterGroup.rotation.y += dt * 0.14;
 
       // --- Update lines ---
+      const wa = effectiveWriteAmp, wh = effectiveWriteAmp * 0.5;
       for (let d = 0; d < linesData.length; d++) {
         const data = linesData[d];
-        const positions = (data.line.geometry.attributes.position as THREE.BufferAttribute).array as Float32Array;
-        for (let i = 0; i < POINTS_PER_LINE; i++) {
-          const t = i / (POINTS_PER_LINE - 1);
-          getTentaclePosition(
-            data.tentacleIndex,
-            t,
-            elapsed,
-            data.microPhase,
-            effectiveWriteAmp,
-            effectiveWaveSpeed,
-            posOut,
-          );
-          const bottomTaper = Math.min(Math.pow(t * BASE_TAPER, 2.0), 1.0);
-          const topTaper = Math.min(Math.pow((1.0 - t) * BASE_TAPER, 2.0), 1.0);
-          const groupTaper = bottomTaper * topTaper;
-          positions[i * 3] = posOut.x + data.localOffsetX * groupTaper;
-          positions[i * 3 + 1] = posOut.y;
-          positions[i * 3 + 2] = posOut.z + data.localOffsetZ * groupTaper;
+        const base = tentaclesBaseData[data.tentacleIndex];
+        const off = d * POINTS_PER_LINE * 3;
+        // up to t = 0.2 every writhe angle grows linearly along the strand (curl and time phase), so
+        // each sine/cosine pair is a unit vector rotated by a fixed step per point
+        const t0 = elapsed * effectiveWaveSpeed;
+        const dt0 = data.microPhase * 5 / (POINTS_PER_LINE - 1) * effectiveWaveSpeed;
+        const q1 = CURL0 + t0 + base.phaseX, q2 = CURL0 * 0.5 - t0 * 0.7 + base.phaseY;
+        const q3 = CURL0 * 0.8 + t0 * 1.1 + base.phaseZ, q4 = CURL0 * 0.4 - t0 * 0.5 + base.phaseX;
+        let s1 = Math.sin(q1), c1 = Math.cos(q1), s2 = Math.sin(q2), c2 = Math.cos(q2);
+        let s3 = Math.sin(q3), c3 = Math.cos(q3), s4 = Math.sin(q4), c4 = Math.cos(q4);
+        const r1 = CURL_STEP + dt0, r2 = CURL_STEP * 0.5 - dt0 * 0.7, r3 = CURL_STEP * 0.8 + dt0 * 1.1, r4 = CURL_STEP * 0.4 - dt0 * 0.5;
+        const rs1 = Math.sin(r1), rc1 = Math.cos(r1), rs2 = Math.sin(r2), rc2 = Math.cos(r2);
+        const rs3 = Math.sin(r3), rc3 = Math.cos(r3), rs4 = Math.sin(r4), rc4 = Math.cos(r4);
+        for (let i = 0; i < ACTIVE_FROM; i++) {
+          const env = pointEnv[i], taper = pointTaper[i];
+          const o = off + i * 3;
+          linePositions[o] = (base.baseX + s1 * wa + s2 * wh) * env + data.localOffsetX * taper;
+          linePositions[o + 1] = pointY[i];
+          linePositions[o + 2] = (base.baseZ + c3 * wa + c4 * wh) * env + data.localOffsetZ * taper;
+          let n = c1 * rc1 - s1 * rs1; s1 = s1 * rc1 + c1 * rs1; c1 = n;
+          n = c2 * rc2 - s2 * rs2; s2 = s2 * rc2 + c2 * rs2; c2 = n;
+          n = c3 * rc3 - s3 * rs3; s3 = s3 * rc3 + c3 * rs3; c3 = n;
+          n = c4 * rc4 - s4 * rs4; s4 = s4 * rc4 + c4 * rs4; c4 = n;
         }
-        data.line.geometry.attributes.position.needsUpdate = true;
+        // from t = 0.2 on the time phase is constant, so the angle-sum rule splits every writhe term
+        // into the fixed curl terms (curlSC) and four phase terms per strand
+        const tp = (elapsed + data.microPhase) * effectiveWaveSpeed;
+        const p1 = tp + base.phaseX, p2 = -tp * 0.7 + base.phaseY, p3 = tp * 1.1 + base.phaseZ, p4 = -tp * 0.5 + base.phaseX;
+        s1 = Math.sin(p1); c1 = Math.cos(p1); s2 = Math.sin(p2); c2 = Math.cos(p2);
+        s3 = Math.sin(p3); c3 = Math.cos(p3); s4 = Math.sin(p4); c4 = Math.cos(p4);
+        for (let i = ACTIVE_FROM; i < POINTS_PER_LINE; i++) {
+          const k = i * 8;
+          // sin(a + b) = sin a cos b + cos a sin b, cos(a + b) = cos a cos b - sin a sin b
+          const xOffset = (curlSC[k] * c1 + curlSC[k + 1] * s1) * wa + (curlSC[k + 2] * c2 + curlSC[k + 3] * s2) * wh;
+          const zOffset = (curlSC[k + 5] * c3 - curlSC[k + 4] * s3) * wa + (curlSC[k + 7] * c4 - curlSC[k + 6] * s4) * wh;
+          const env = pointEnv[i], taper = pointTaper[i];
+          const o = off + i * 3;
+          linePositions[o] = (base.baseX + xOffset) * env + data.localOffsetX * taper;
+          linePositions[o + 1] = pointY[i];
+          linePositions[o + 2] = (base.baseZ + zOffset) * env + data.localOffsetZ * taper;
+        }
       }
+      lineGeometry.attributes.position.needsUpdate = true;
 
       // --- Update particles ---
       for (let i = 0; i < PARTICLE_COUNT; i++) {
@@ -359,11 +473,8 @@ const AurumLeaf: VisualizerFactory = ({ container, width: w, height: h, dpr }) =
       composer.render();
     },
     dispose() {
-      capsuleGeometry.dispose();
-      capsuleMaterial.dispose();
-      for (const data of linesData) data.line.geometry.dispose();
-      coreLineMaterial.dispose();
-      glowLineMaterial.dispose();
+      lineGeometry.dispose();
+      lineMaterial.dispose();
       particleGeometry.dispose();
       particleMaterial.dispose();
       for (const pass of composer.passes) pass.dispose();

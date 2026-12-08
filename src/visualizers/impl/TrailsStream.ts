@@ -4,6 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { createRenderer, disposeRenderer } from '../lib/three';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -17,6 +18,7 @@ const BASE_BLOOM_STRENGTH = 0.20;
 const MAX_BLOOM_STRENGTH = 0.40;
 const BASE_BLOOM_RADIUS = 0.294;
 const BASE_BLOOM_THRESHOLD = 0.0;
+// the blur reach (with the 0.35 mask in foregroundBlurShader) sets BLEND_Y_END / SPLIT_Y / BLUR_Y_END
 const BASE_BLUR_STRENGTH = 3.5;
 const BASE_GLOBAL_SPEED = 0.1;
 
@@ -117,12 +119,15 @@ const trailFragmentShader = `
     float dist = fract(t - vUv.x + 1.0);
 
     float baseAlpha = smoothstep(uTailLength, 0.0, dist);
+    // behind the tail everything below is zero and the additive blend would add nothing
+    if (baseAlpha <= 0.0) discard;
     baseAlpha = pow(max(0.0, baseAlpha), 1.2);
 
     vec3 viewDir = normalize(vViewPosition);
     float fresnel = abs(dot(normalize(vNormal), viewDir));
     float edgeSoftness = smoothstep(0.0, 0.02, fresnel);
     baseAlpha *= edgeSoftness;
+    if (baseAlpha <= 0.0) discard;  // edge-on: nothing to add either
 
     float core = pow(max(0.0, baseAlpha), 3.0) * 1.5;
 
@@ -132,8 +137,12 @@ const trailFragmentShader = `
     float dotLocal = fract(signalPos);
 
     float distToCenter = length(vec2((dotLocal - 0.5) * 2.0, (fract(vUv.y + 0.5) - 0.5) * 6.0));
-    float dotShape = 1.0 - smoothstep(0.0, max(0.001, uDotSize), distToCenter);
-    float dotFinal = dotShape * step(0.6, hash(vec2(dotId, uOffset))) * (sin(uTime * 4.0 + hash(vec2(dotId)) * 6.28) * 0.3 + 0.7) * baseAlpha;
+    float dotSize = max(0.001, uDotSize);
+    float dotFinal = 0.0;
+    if (distToCenter < dotSize) {  // outside the dot its shape is 0
+      float dotShape = 1.0 - smoothstep(0.0, dotSize, distToCenter);
+      dotFinal = dotShape * step(0.6, hash(vec2(dotId, uOffset))) * (sin(uTime * 4.0 + hash(vec2(dotId)) * 6.28) * 0.3 + 0.7) * baseAlpha;
+    }
 
     if (uIsReflection > 0.5) {
       float refFade = 1.0 - smoothstep(uBendUv - 0.015, uBendUv, vUv.x);
@@ -156,6 +165,8 @@ const foregroundBlurShader = {
     tDiffuse: { value: null as THREE.Texture | null },
     resolution: { value: new THREE.Vector2(1, 1) },
     blurStrength: { value: BASE_BLUR_STRENGTH },
+    tBloom: { value: null as THREE.Texture | null },
+    blendRows: { value: 0 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -168,12 +179,16 @@ const foregroundBlurShader = {
     uniform sampler2D tDiffuse;
     uniform vec2 resolution;
     uniform float blurStrength;
+    uniform sampler2D tBloom;
+    uniform float blendRows;
     varying vec2 vUv;
     void main() {
       float mask = 1.0 - smoothstep(0.0, 0.35, vUv.y);
       float radius = mask * blurStrength;
       if (radius < 0.1) {
         gl_FragColor = texture2D(tDiffuse, vUv);
+        // above the rows the bloom was blended into, add it here (same texel centres, same sum)
+        if (gl_FragCoord.y > blendRows) gl_FragColor += texture2D(tBloom, vUv);
       } else {
         vec4 color = vec4(0.0);
         float total = 0.0;
@@ -191,6 +206,98 @@ const foregroundBlurShader = {
     }
   `,
 };
+
+/**
+ * The foreground blur only reaches up to y = 0.315 (above it the blur radius is < 0.1 and it copies;
+ * its taps read at most y = 0.32), so the bloom is blended into the scene below BLEND_Y_END only, the
+ * blur runs below BLUR_Y_END only (adding the bloom itself where it was not blended), and the output
+ * pass reads the blur below SPLIT_Y and the scene plus the bloom above it. SPLIT_Y keeps the output's
+ * bilinear footprint clear of both edges.
+ */
+const BLEND_Y_END = 0.33;
+const SPLIT_Y = 0.335;
+const BLUR_Y_END = 0.345;
+
+/** Limits drawing into a render target to its rows below `yEnd` (0..1, bottom up). */
+const rows = (target: THREE.WebGLRenderTarget, yEnd: number | null) => {
+  target.scissorTest = yEnd !== null;
+  if (yEnd !== null) target.scissor.set(0, 0, target.width, Math.ceil(target.height * yEnd));
+};
+
+const BLUR_X = new THREE.Vector2(1, 0);
+const BLUR_Y = new THREE.Vector2(0, 1);
+
+/**
+ * UnrealBloomPass without its clears (every pass overwrites its whole target), blending the bloom into
+ * the scene target only on the rows the foreground blur reads; the output pass adds it above them.
+ */
+class BloomPass extends UnrealBloomPass {
+  private quad = new FullScreenQuad();
+
+  constructor(resolution: THREE.Vector2, strength: number, radius: number, threshold: number) {
+    super(resolution, strength, radius, threshold);
+    // full-screen passes: no depth to test or write
+    for (const m of [this.materialHighPassFilter, ...this.separableBlurMaterials, this.compositeMaterial]) {
+      m.depthTest = false;
+      m.depthWrite = false;
+    }
+  }
+
+  render(renderer: THREE.WebGLRenderer, _writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget) {
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    const draw = (material: THREE.Material, target: THREE.WebGLRenderTarget) => {
+      this.quad.material = material;
+      renderer.setRenderTarget(target);
+      this.quad.render(renderer);
+    };
+    const high = this.highPassUniforms as Record<string, THREE.IUniform>;
+    high.tDiffuse.value = readBuffer.texture;
+    high.luminosityThreshold.value = this.threshold;
+    draw(this.materialHighPassFilter, this.renderTargetBright);
+    let input = this.renderTargetBright;
+    for (let i = 0; i < this.nMips; i++) {
+      const blur = this.separableBlurMaterials[i];
+      blur.uniforms.colorTexture.value = input.texture;
+      blur.uniforms.direction.value = BLUR_X;
+      draw(blur, this.renderTargetsHorizontal[i]);
+      blur.uniforms.colorTexture.value = this.renderTargetsHorizontal[i].texture;
+      blur.uniforms.direction.value = BLUR_Y;
+      draw(blur, this.renderTargetsVertical[i]);
+      input = this.renderTargetsVertical[i];
+    }
+    const comp = this.compositeMaterial.uniforms;
+    comp.bloomStrength.value = this.strength;
+    comp.bloomRadius.value = this.radius;
+    comp.bloomTintColors.value = this.bloomTintColors;
+    draw(this.compositeMaterial, this.renderTargetsHorizontal[0]);
+    (this.copyUniforms as Record<string, THREE.IUniform>).tDiffuse.value = this.renderTargetsHorizontal[0].texture;
+    rows(readBuffer, BLEND_Y_END);
+    draw(this.blendMaterial, readBuffer);
+    rows(readBuffer, null);
+    renderer.autoClear = autoClear;
+  }
+
+  dispose() {
+    super.dispose();
+    this.quad.dispose();
+  }
+}
+
+/** The foreground blur (a ShaderPass) drawn on the bottom rows only. */
+class ForegroundBlurPass extends ShaderPass {
+  /** The unblurred scene + bloom, for the output pass above SPLIT_Y. */
+  scene: THREE.IUniform<THREE.Texture | null> = { value: null };
+
+  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget,
+    deltaTime: number, maskActive: boolean) {
+    this.scene.value = readBuffer.texture;
+    this.uniforms.blendRows.value = Math.ceil(readBuffer.height * BLEND_Y_END);
+    rows(writeBuffer, BLUR_Y_END);
+    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+    rows(writeBuffer, null);
+  }
+}
 
 type TrailUniforms = {
   uTime: { value: number };
@@ -216,7 +323,8 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
 
   // ---- Renderer ----
   const DPR = 1.6;
-  const renderer = createRenderer(container, w, h, DPR, { antialias: true, powerPreference: 'high-performance' });
+  // no MSAA on the canvas: only the full-screen output pass draws to it (the scene renders to a target)
+  const renderer = createRenderer(container, w, h, DPR, { antialias: false, powerPreference: 'high-performance' });
   renderer.setClearColor(0x000000, 1);
   renderer.toneMapping = THREE.LinearToneMapping;
   renderer.toneMappingExposure = BASE_EXPOSURE;
@@ -232,21 +340,41 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
   const renderTarget = new THREE.WebGLRenderTarget(w * DPR, h * DPR, {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
+    // nothing writes depth (every material has depthWrite off), so no depth buffer to clear
+    depthBuffer: false,
   });
   const composer = new EffectComposer(renderer, renderTarget);
   composer.setPixelRatio(DPR);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloomPass = new UnrealBloomPass(
+  // the scene's black background already clears the target
+  const renderPass = new RenderPass(scene, camera);
+  renderPass.clear = false;
+  composer.addPass(renderPass);
+  const bloomPass = new BloomPass(
     new THREE.Vector2(w, h),
     BASE_BLOOM_STRENGTH,
     BASE_BLOOM_RADIUS,
     BASE_BLOOM_THRESHOLD,
   );
   composer.addPass(bloomPass);
-  const blurPass = new ShaderPass(foregroundBlurShader);
+  const blurPass = new ForegroundBlurPass(foregroundBlurShader);
   blurPass.uniforms.resolution.value.set(w * DPR, h * DPR);
+  blurPass.uniforms.tBloom.value = bloomPass.renderTargetsHorizontal[0].texture;
   composer.addPass(blurPass);
-  composer.addPass(new OutputPass());
+  // the output pass reads the blurred rows below SPLIT_Y, above it the scene plus the bloom
+  const outputPass = new OutputPass();
+  outputPass.uniforms.tScene = blurPass.scene;
+  outputPass.uniforms.tBloom = { value: bloomPass.renderTargetsHorizontal[0].texture };
+  // patch three's OutputShader; fail loudly (instead of silently losing the bloom) if it changes
+  const patch = (src: string, from: string, to: string) => {
+    if (!src.includes(from)) throw new Error(`TrailsStream: OutputShader no longer contains "${from}"`);
+    return src.replace(from, to);
+  };
+  outputPass.material.fragmentShader = patch(
+    patch(outputPass.material.fragmentShader, 'uniform sampler2D tDiffuse;', 'uniform sampler2D tDiffuse;\nuniform sampler2D tScene;\nuniform sampler2D tBloom;'),
+    'gl_FragColor = texture2D( tDiffuse, vUv );',
+    `gl_FragColor = vUv.y < ${SPLIT_Y.toFixed(3)}
+      ? texture2D( tDiffuse, vUv ) : texture2D( tScene, vUv ) + texture2D( tBloom, vUv );`);
+  composer.addPass(outputPass);
 
   // ---- Cached base palette HSL for hue rotation ----
   const baseColors = PALETTE.map(hex => new THREE.Color(hex));

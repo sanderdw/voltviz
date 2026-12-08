@@ -14,6 +14,26 @@ const GlitchDatabend: VisualizerFactory = ({ container }) => {
 
   let frameCount = 0;
 
+  // Scratch buffers reused across frames (the effects below used to allocate per frame / per row).
+  let rowA = new Uint32Array(0);
+  let sortKeys = new Float64Array(0);
+  let sortOrder = new Uint32Array(0);
+  let sortPacked = new Float64Array(0);
+  const ensureScratch = (n: number) => {
+    if (rowA.length >= n) return;
+    rowA = new Uint32Array(n);
+    sortKeys = new Float64Array(n);
+    sortOrder = new Uint32Array(n);
+    sortPacked = new Float64Array(n);
+  };
+  // Channel masks of an RGBA pixel read as one 32-bit word (endianness-independent).
+  const maskOf = (...bytes: number[]) => {
+    const b = new Uint8Array(4);
+    for (const i of bytes) b[i] = 0xff;
+    return new Uint32Array(b.buffer)[0];
+  };
+  const R_MASK = maskOf(0), B_MASK = maskOf(2), GA_MASK = maskOf(1, 3);
+
   // Generate color palette
   const palette = [
     [0, 255, 136],   // neon green
@@ -112,6 +132,9 @@ const GlitchDatabend: VisualizerFactory = ({ container }) => {
       if (overall > 0.15) {
         const imageData = ctx.getImageData(0, 0, w, h);
         const pixels = imageData.data;
+        // Whole-pixel copies go through a 32-bit view (one RGBA pixel per element).
+        const px32 = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.length >> 2);
+        ensureScratch(w);
 
         // Effect 1: Pixel sorting - sort rows by brightness on mid frequencies
         if (mid > 0.25) {
@@ -122,45 +145,53 @@ const GlitchDatabend: VisualizerFactory = ({ container }) => {
             const length = Math.floor(Math.random() * w * 0.5 * mid) + 10;
             const endX = Math.min(startX + length, w);
 
-            // Collect pixels in this row segment
-            const rowPixels: { brightness: number; r: number; g: number; b: number; a: number }[] = [];
-            for (let px = startX; px < endX; px++) {
-              const idx = (row * w + px) * 4;
-              const br = pixels[idx] * 0.299 + pixels[idx + 1] * 0.587 + pixels[idx + 2] * 0.114;
-              rowPixels.push({ brightness: br, r: pixels[idx], g: pixels[idx + 1], b: pixels[idx + 2], a: pixels[idx + 3] });
+            // Stable sort of the segment by brightness, without a comparator callback: 299r+587g+114b
+            // is an integer that orders exactly like the float brightness whenever it differs (the
+            // float rounding error is far below 1/1000), so sort (integer key, index) pairs natively,
+            // then order runs of equal integer keys by the float brightness, ties keeping index order.
+            const n = endX - startX;
+            const base = row * w + startX;
+            for (let i = 0; i < n; i++) {
+              const idx = (base + i) * 4;
+              const r = pixels[idx], g = pixels[idx + 1], bl = pixels[idx + 2];
+              sortKeys[i] = r * 0.299 + g * 0.587 + bl * 0.114;
+              sortPacked[i] = (r * 299 + g * 587 + bl * 114) * 65536 + i;
+              rowA[i] = px32[base + i];
             }
-            rowPixels.sort((a, b) => a.brightness - b.brightness);
+            const packed = sortPacked.subarray(0, n);
+            packed.sort();
+            for (let i = 0; i < n; i++) sortOrder[i] = packed[i] % 65536;
+            for (let i = 1; i < n; i++) {
+              const run = Math.floor(packed[i] / 65536);
+              if (Math.floor(packed[i - 1] / 65536) !== run) continue;
+              const cur = sortOrder[i], key = sortKeys[cur];
+              let j = i - 1;
+              while (j >= 0 && Math.floor(packed[j] / 65536) === run && sortKeys[sortOrder[j]] > key) {
+                sortOrder[j + 1] = sortOrder[j];
+                j--;
+              }
+              sortOrder[j + 1] = cur;
+            }
 
             // Write back sorted pixels
-            for (let px = 0; px < rowPixels.length; px++) {
-              const idx = (row * w + startX + px) * 4;
-              pixels[idx] = rowPixels[px].r;
-              pixels[idx + 1] = rowPixels[px].g;
-              pixels[idx + 2] = rowPixels[px].b;
-              pixels[idx + 3] = rowPixels[px].a;
-            }
+            for (let i = 0; i < n; i++) px32[base + i] = rowA[sortOrder[i]];
           }
         }
 
         // Effect 2: Channel shift / chromatic aberration on bass
         if (bass > 0.3) {
           const shift = Math.floor(bass * 15 * s.scale);
-          const tempR = new Uint8ClampedArray(pixels.length);
-          const tempB = new Uint8ClampedArray(pixels.length);
-
-          for (let i = 0; i < pixels.length; i += 4) {
-            tempR[i] = pixels[i]; // red channel original
-            tempB[i + 2] = pixels[i + 2]; // blue channel original
-          }
-
-          // Shift red channel right, blue channel left
+          // Each row only reads its own original red/blue values, so buffer one row at a time and
+          // rebuild every pixel in one 32-bit write: own green/alpha, red from the left, blue from the right.
           for (let y = 0; y < h; y++) {
+            const rowStart = y * w;
+            rowA.set(px32.subarray(rowStart, rowStart + w));
             for (let px = 0; px < w; px++) {
-              const idx = (y * w + px) * 4;
-              const srcR = (y * w + Math.max(0, px - shift)) * 4;
-              const srcB = (y * w + Math.min(w - 1, px + shift)) * 4;
-              pixels[idx] = tempR[srcR]; // shifted red
-              pixels[idx + 2] = tempB[srcB + 2]; // shifted blue
+              const srcR = px - shift;
+              const srcB = px + shift;
+              px32[rowStart + px] = (rowA[px] & GA_MASK)
+                | (rowA[srcR > 0 ? srcR : 0] & R_MASK)
+                | (rowA[srcB < w - 1 ? srcB : w - 1] & B_MASK);
             }
           }
         }
@@ -185,12 +216,7 @@ const GlitchDatabend: VisualizerFactory = ({ container }) => {
                 const sx = srcX + col;
                 const dx = dstX + col;
                 if (sx < 0 || sx >= w || dx < 0 || dx >= w) continue;
-                const sIdx = (sy * w + sx) * 4;
-                const dIdx = (dy * w + dx) * 4;
-                pixels[dIdx] = pixels[sIdx];
-                pixels[dIdx + 1] = pixels[sIdx + 1];
-                pixels[dIdx + 2] = pixels[sIdx + 2];
-                pixels[dIdx + 3] = pixels[sIdx + 3];
+                px32[dy * w + dx] = px32[sy * w + sx];
               }
             }
           }
@@ -231,23 +257,14 @@ const GlitchDatabend: VisualizerFactory = ({ container }) => {
             const tearShift = Math.floor((Math.random() - 0.5) * w * 0.3 * bass);
 
             for (let row = tearY; row < Math.min(tearY + tearH, h); row++) {
-              const rowData = new Uint8ClampedArray(w * 4);
-              for (let px = 0; px < w; px++) {
-                const srcIdx = (row * w + px) * 4;
-                rowData[px * 4] = pixels[srcIdx];
-                rowData[px * 4 + 1] = pixels[srcIdx + 1];
-                rowData[px * 4 + 2] = pixels[srcIdx + 2];
-                rowData[px * 4 + 3] = pixels[srcIdx + 3];
-              }
+              const rowStart = row * w;
+              rowA.set(px32.subarray(rowStart, rowStart + w));
               for (let px = 0; px < w; px++) {
                 let srcPx = px - tearShift;
                 if (srcPx < 0) srcPx += w;
                 if (srcPx >= w) srcPx -= w;
-                const dstIdx = (row * w + px) * 4;
-                pixels[dstIdx] = rowData[srcPx * 4];
-                pixels[dstIdx + 1] = rowData[srcPx * 4 + 1];
-                pixels[dstIdx + 2] = rowData[srcPx * 4 + 2];
-                pixels[dstIdx + 3] = rowData[srcPx * 4 + 3];
+                // A shift beyond one width used to read undefined, which stored 0 in every channel.
+                px32[rowStart + px] = srcPx >= 0 && srcPx < w ? rowA[srcPx] : 0;
               }
             }
           }

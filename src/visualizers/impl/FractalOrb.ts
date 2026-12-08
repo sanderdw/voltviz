@@ -26,45 +26,34 @@ const fragmentShader = `
   uniform vec3 uPrimaryColor;
   uniform vec3 uSecondaryColor;
   uniform float uDensity;
-  uniform float uFractalIters;
-  uniform float uFractalScale;
-  uniform float uFractalDecay;
-  uniform float uInternalAnim;
-  uniform float uSmoothness;
-  uniform float uAsymmetry;
+  // The four plane rotations of a fractal step (see stepRotation()) are linear and uniform-only,
+  // so they arrive as one matrix.
+  uniform mat3 uStepRot;
 
   varying vec3 vLocalPosition;
   varying vec3 vNormal;
   varying vec3 vViewPosition;
 
-  float evaluateStructure(vec3 pos) {
+  // Fractal shape parameters (constant for this visualizer)
+  const float FRACTAL_SCALE = 0.97;
+  const float FRACTAL_DECAY = -16.7;
+  const float SMOOTHNESS = 0.031;
+  const float ASYMMETRY = 0.55;
+  const vec3 ASYM_OFFSET = vec3(0.05, -0.02, 0.03) * ASYMMETRY;
+
+  // pos: the sample point (anchor) already rotated and offset for the first step
+  float evaluateStructure(vec3 anchor, vec3 pos) {
     float densityAcc = 0.0;
-    vec3 anchor = pos;
 
-    float animTime = uTime * uInternalAnim;
-    float s = sin(animTime);
-    float c = cos(animTime);
-    mat2 rotAnim = mat2(c, s, -s, c);
+    for (int step = 0; step < 4; ++step) {
+      if (step > 0) pos = uStepRot * pos + ASYM_OFFSET;
 
-    float a = 0.5 * uAsymmetry;
-    mat2 rotAsym1 = mat2(cos(a), sin(a), -sin(a), cos(a));
-    float b = 0.3 * uAsymmetry;
-    mat2 rotAsym2 = mat2(cos(b), sin(b), -sin(b), cos(b));
+      vec3 foldedSq = pos * pos + SMOOTHNESS;
+      vec3 foldedPos = sqrt(foldedSq);
+      // = dot(foldedPos, foldedPos) >= 3 * SMOOTHNESS, so no division guard is needed
+      float magnitudeSq = foldedSq.x + foldedSq.y + foldedSq.z;
 
-    for (int step = 0; step < 8; ++step) {
-      if (float(step) >= uFractalIters) break;
-
-      pos.xy *= rotAnim;
-      pos.yz *= rotAnim;
-      pos.xz *= rotAsym1;
-      pos.yz *= rotAsym2;
-      pos += vec3(0.05, -0.02, 0.03) * uAsymmetry;
-
-      vec3 foldedPos = sqrt(pos * pos + uSmoothness);
-      float magnitudeSq = dot(foldedPos, foldedPos);
-      magnitudeSq = max(magnitudeSq, 0.00001);
-
-      pos = (uFractalScale * foldedPos / magnitudeSq) - uFractalScale;
+      pos = foldedPos * (FRACTAL_SCALE / magnitudeSq) - FRACTAL_SCALE;
 
       float ySq = pos.y * pos.y;
       float zSq = pos.z * pos.z;
@@ -73,7 +62,7 @@ const fragmentShader = `
 
       pos = vec3(pos.z, pos.x, pos.y);
 
-      densityAcc += exp(uFractalDecay * abs(dot(pos, anchor)));
+      densityAcc += exp(FRACTAL_DECAY * abs(dot(pos, anchor)));
     }
 
     return densityAcc * 0.5;
@@ -91,27 +80,39 @@ const fragmentShader = `
   vec3 traceEnergy(vec3 origin, vec3 dir, vec2 limits) {
     float currentDepth = limits.x;
     float marchStep = 0.02;
-    vec3 finalEnergy = vec3(0.0);
     float fieldVal = 0.0;
+    // Emission is mix(secondary, primary, blend) * weight, so the 0.99-decayed sum equals
+    // secondary * sum(weight) + (primary - secondary) * sum(blend * weight): two scalar sums.
+    float weightAcc = 0.0;
+    float blendAcc = 0.0;
+    // A sample's first fractal step is uStepRot * (origin + depth * dir) + offset: linear in depth
+    vec3 rotOrigin = uStepRot * origin + ASYM_OFFSET;
+    vec3 rotDir = uStepRot * dir;
 
     for (int i = 0; i < 48; i++) {
       currentDepth += marchStep * exp(-2.0 * fieldVal);
       if (currentDepth > limits.y) break;
 
       vec3 samplePoint = origin + currentDepth * dir;
-      fieldVal = evaluateStructure(samplePoint);
+      fieldVal = evaluateStructure(samplePoint, rotOrigin + currentDepth * rotDir);
 
-      float vSq = fieldVal * fieldVal;
-      float gradientBlend = smoothstep(0.0, 0.4, fieldVal);
-      vec3 currentGradient = mix(uSecondaryColor, uPrimaryColor, gradientBlend);
-      vec3 emission = currentGradient * (fieldVal * 1.8 + vSq * 1.0);
-      finalEnergy = 0.99 * finalEnergy + (0.08 * uDensity) * emission;
+      float weight = fieldVal * 1.8 + fieldVal * fieldVal;
+      weightAcc = 0.99 * weightAcc + weight;
+      blendAcc = 0.99 * blendAcc + smoothstep(0.0, 0.4, fieldVal) * weight;
     }
 
-    return finalEnergy;
+    return (0.08 * uDensity) * (uSecondaryColor * weightAcc + (uPrimaryColor - uSecondaryColor) * blendAcc);
   }
 
   void main() {
+    vec3 normal = normalize(vNormal);
+    vec3 viewDir = normalize(vViewPosition);
+    float facingRatio = max(dot(normal, viewDir), 0.0);
+    float edgeAA = smoothstep(0.0, 0.05, facingRatio);
+    // edgeAA scales both colour and alpha, so at 0 (every back face, plus grazing front faces)
+    // the additive blend adds nothing: skip the raymarch.
+    if (edgeAA <= 0.0) discard;
+
     vec3 rayOrig = uLocalCamPos;
     vec3 rayDir = normalize(vLocalPosition - uLocalCamPos);
 
@@ -126,11 +127,6 @@ const fragmentShader = `
     if (limits.x < 0.0) discard;
 
     vec3 volumeColor = traceEnergy(rayOrig, rayDir, limits);
-
-    vec3 normal = normalize(vNormal);
-    vec3 viewDir = normalize(vViewPosition);
-    float facingRatio = max(dot(normal, viewDir), 0.0);
-    float edgeAA = smoothstep(0.0, 0.05, facingRatio);
 
     vec3 finalColor = 0.5 * log(1.0 + volumeColor);
     finalColor = clamp(finalColor, 0.0, 1.0);
@@ -202,6 +198,26 @@ const ChromaticAberrationShader = {
   `,
 };
 
+const FRACTAL_ASYMMETRY = 0.55; // ASYMMETRY in the shader
+
+// One fractal step's rotation as a matrix (column-major, as GLSL mat3): the GLSL
+// `p.xy *= rot(anim); p.yz *= rot(anim); p.xz *= rot(0.5 * asym); p.yz *= rot(0.3 * asym)`
+// with rot(a) = mat2(cos a, sin a, -sin a, cos a), i.e. (u, v) -> (u cos + v sin, v cos - u sin).
+function stepRotation(animAngle: number, out: THREE.Matrix3): void {
+  const ca = Math.cos(animAngle), sa = Math.sin(animAngle);
+  const c1 = Math.cos(0.5 * FRACTAL_ASYMMETRY), s1 = Math.sin(0.5 * FRACTAL_ASYMMETRY);
+  const c2 = Math.cos(0.3 * FRACTAL_ASYMMETRY), s2 = Math.sin(0.3 * FRACTAL_ASYMMETRY);
+  const e = out.elements;
+  for (let col = 0; col < 3; col++) {
+    let x = col === 0 ? 1 : 0, y = col === 1 ? 1 : 0, z = col === 2 ? 1 : 0, u: number;
+    u = x * ca + y * sa; y = y * ca - x * sa; x = u;
+    u = y * ca + z * sa; z = z * ca - y * sa; y = u;
+    u = x * c1 + z * s1; z = z * c1 - x * s1; x = u;
+    u = y * c2 + z * s2; z = z * c2 - y * s2; y = u;
+    e[col * 3] = x; e[col * 3 + 1] = y; e[col * 3 + 2] = z;
+  }
+}
+
 const FractalOrb: VisualizerFactory = ({ container, width: w, height: h, dpr }) => {
   // Kick state (driven by predicted beats)
   let kickEnergy = 0;
@@ -236,12 +252,7 @@ const FractalOrb: VisualizerFactory = ({ container, width: w, height: h, dpr }) 
     uPrimaryColor: { value: basePrimary.clone() },
     uSecondaryColor: { value: baseSecondary.clone() },
     uDensity: { value: BASE_DENSITY },
-    uFractalIters: { value: 4 },
-    uFractalScale: { value: 0.97 },
-    uFractalDecay: { value: -16.7 },
-    uInternalAnim: { value: BASE_INTERNAL_ANIM },
-    uSmoothness: { value: 0.031 },
-    uAsymmetry: { value: 0.55 },
+    uStepRot: { value: new THREE.Matrix3() },
   };
 
   const material = new THREE.ShaderMaterial({
@@ -340,7 +351,8 @@ const FractalOrb: VisualizerFactory = ({ container, width: w, height: h, dpr }) 
       const delta = dt;
       orbUniforms.uTime.value += delta * (0.5 + smoothedMids * 0.6) * s.speed;
       orbUniforms.uDensity.value = BASE_DENSITY * (1.0 + smoothedBass * 0.8 + kickEnergy * 1.5);
-      orbUniforms.uInternalAnim.value = BASE_INTERNAL_ANIM * (1.0 + smoothedMids * 1.2);
+      const internalAnim = BASE_INTERNAL_ANIM * (1.0 + smoothedMids * 1.2);
+      stepRotation(orbUniforms.uTime.value * internalAnim, orbUniforms.uStepRot.value);
       atmosphereUniforms.uGlow.value = BASE_GLOW + smoothedBass * 0.6 + kickEnergy * 0.8;
       caPass.uniforms.uAmount.value = BASE_CA + smoothedHighs * 0.04 + kickEnergy * 0.06;
 

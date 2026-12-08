@@ -77,16 +77,42 @@ const HERO: { a: number; c: number; i: number }[] = [
 /** Beams opened at the start: the near-vertical blue-pink and the flat one into the centre. */
 const START_WIDE = [1, 4];
 
+// every beam keeps its palette colour, so the light is summed per colour (one channel instead of three)
+const BEAM_CALLS = Array.from({ length: BEAMS }, (_, i) => {
+  const c = 'xyz'[HERO[i % PER].c];
+  return `    beam(uBeam[${i}], ${i < PER ? 'vl' : 'vr'}, roomC.${c}, colC.${c});`;
+}).join('\n');
+
 const vertexShader = 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }';
+
+const LATTICE = 289;
+const latticeHash = /* glsl */ `
+  // lattice hash on small, wrapped coordinates: a hash of large values differs between the
+  // neighbouring cells sharing a corner on some GPUs (FMA / rounding), which shows as seams
+  float lattice(vec2 i) {
+    vec3 p3 = fract(vec3(mod(i, ${LATTICE}.0).xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+  }
+`;
+/** Bakes the value-noise lattice: per wrapped cell the hashes of its four corners. */
+const latticeShader = /* glsl */ `
+  ${latticeHash}
+  void main() {
+    vec2 i = floor(gl_FragCoord.xy);
+    gl_FragColor = vec4(lattice(i), lattice(i + vec2(1.0, 0.0)), lattice(i + vec2(0.0, 1.0)), lattice(i + vec2(1.0, 1.0)));
+  }
+`;
 
 const fragmentShader = /* glsl */ `
   #define BEAMS ${BEAMS}
   #define FANS ${FANS}
   uniform vec2 uResolution;   // device pixels
   uniform vec4 uEmit;         // left xy, right xy (device pixels, y up)
-  uniform vec4 uBeam[BEAMS];  // dir.xy, intensity, emitter (0 | 1)
-  uniform vec3 uBeamCol[BEAMS];
+  uniform vec4 uBeam[BEAMS];  // dir.xy, 0.6 and 0.4 x intensity (first half: left emitter)
+  uniform vec3 uPal[3];       // beam colours
   uniform vec4 uFan[FANS];    // dir.xy, half width (rad), intensity
+  uniform float uFanCos2[FANS]; // squared cos of the angle beyond which a fan adds nothing
   uniform vec3 uFanCol;
   uniform vec3 uBgTop;
   uniform vec3 uBgBottom;
@@ -97,24 +123,26 @@ const fragmentShader = /* glsl */ `
   uniform float uFlare;       // emitter flare (beat)
   uniform float uDrift;       // fog drift phase
   uniform float uSeed;
+  uniform highp sampler2D uLattice;
 
   float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
   }
-  // lattice hash on small, wrapped coordinates: a hash of large values differs between the
-  // neighbouring cells sharing a corner on some GPUs (FMA / rounding), which shows as seams
-  float lattice(vec2 i) {
-    vec3 p3 = fract(vec3(mod(i, 289.0).xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
-  }
+  ${latticeHash}
   float noise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(lattice(i), lattice(i + vec2(1.0, 0.0)), u.x),
-               mix(lattice(i + vec2(0.0, 1.0)), lattice(i + vec2(1.0, 1.0)), u.x), u.y);
+  #ifdef BAKED_LATTICE
+    // the four lattice hashes of each wrapped cell, baked once by latticeShader (the same code, so
+    // the same values): one fetch instead of four hashes. Nearest texel centre with REPEAT
+    // wrapping: the texture does the mod 289.
+    vec4 c = texture(uLattice, (i + 0.5) * (1.0 / ${LATTICE}.0));
+  #else
+    vec4 c = vec4(lattice(i), lattice(i + vec2(1.0, 0.0)), lattice(i + vec2(0.0, 1.0)), lattice(i + vec2(1.0, 1.0)));
+  #endif
+    return mix(mix(c.x, c.y, u.x), mix(c.z, c.w, u.x), u.y);
   }
   float fbm(vec2 p) {
     float v = 0.0, a = 0.5;
@@ -125,6 +153,29 @@ const fragmentShader = /* glsl */ `
   // coarse fbm for the domain warp (the fine octaves would be smeared away anyway)
   float fbm3(vec2 p) {
     return 0.5 * noise(p) + 0.25 * noise(p * 2.03 + 17.1) + 0.125 * noise(p * 4.1 - 9.3) + 0.0625;
+  }
+
+  // per-pixel constants of the beams, set once in main (the divisions are reciprocals on the math unit)
+  const float LOG2E = 1.442695;
+  float frontLo, frontInv, frontOff, fadeK, roomK, nearD, openInv, halo1K, halo2K, coreK, hazeK, glow1, glow2, hazeA;
+  float white;
+
+  void beam(vec4 b, vec2 v, inout float room, inout float col) {
+    float t = dot(v, b.xy);
+    if (t <= frontLo) return;  // behind the emitter: front = 0, nothing to add
+    float d = abs(v.x * b.y - v.y * b.x);
+    float x = clamp(t * frontInv + frontOff, 0.0, 1.0);
+    float k = (x * x * (3.0 - 2.0 * x)) * (b.z + b.w * exp2(t * fadeK));
+    room += k * exp2(d * roomK);
+    if (d > nearD) return;  // far from this beam: nothing visible left to add
+    // halos and haze open up over the first ~80 px, so the converging beams keep the emitter a point
+    float o = clamp(t * openInv, 0.0, 1.0);
+    float open = 0.2 + 0.8 * (o * o * (3.0 - 2.0 * o));
+    float core = exp2(d * d * coreK) * (0.45 + 0.55 * open);
+    // halo (x uGlow) and haze, with their gains folded into per-pixel constants
+    float halo = exp2(d * halo1K) * glow1 + exp2(d * halo2K) * glow2 + exp2(d * hazeK) * hazeA;
+    col += k * (core * 1.6 + halo * open);
+    white += k * core;
   }
 
   void main() {
@@ -138,39 +189,32 @@ const fragmentShader = /* glsl */ `
     float smoke = fbm(q * 1.3 + w * 1.6 + vec2(uDrift * 0.25, uDrift * 0.1));
     float fog = smoothstep(0.25, 0.85, smoke);
 
-    vec3 col = vec3(0.0);
-    vec3 room = vec3(0.0);
+    vec3 roomC = vec3(0.0), colC = vec3(0.0);
+    white = 0.0;
+    frontLo = -1.5 * lw; frontInv = 1.0 / (4.5 * lw); frontOff = 1.5 * lw * frontInv;
+    fadeK = -LOG2E / (1400.0 * u); roomK = -LOG2E / (260.0 * u); nearD = 110.0 * u;
+    openInv = 1.0 / (80.0 * u); halo1K = -LOG2E / (3.5 * u); halo2K = -LOG2E / (12.0 * u);
+    coreK = -LOG2E / (lw * lw * 2.2); hazeK = -LOG2E / (34.0 * u);
+    glow1 = 0.9 * uGlow; glow2 = 0.35 * uGlow; hazeA = 0.07 * (0.35 + 0.9 * fog);
 
-    // thin beams
-    for (int i = 0; i < BEAMS; i++) {
-      vec4 b = uBeam[i];
-      if (b.z <= 0.001) continue;
-      vec2 e = b.w < 0.5 ? uEmit.xy : uEmit.zw;
-      vec2 v = p - e;
-      float t = dot(v, b.xy);
-      float d = abs(v.x * b.y - v.y * b.x);
-      float front = smoothstep(-1.5 * lw, 3.0 * lw, t);
-      float fade = 0.6 + 0.4 * exp(-t / (1400.0 * u));
-      float k = b.z * front * fade;
-      room += k * uBeamCol[i] * exp(-d / (260.0 * u));
-      if (d > 110.0 * u || k <= 0.0) continue;  // far from this beam: nothing visible left to add
-      // halos and haze open up over the first ~80 px, so the converging beams keep the emitter a point
-      float open = 0.2 + 0.8 * smoothstep(0.0, 80.0 * u, t);
-      float halo = (exp(-d / (3.5 * u)) * 0.9 + exp(-d / (12.0 * u)) * 0.35) * open;
-      float core = exp(-(d * d) / (lw * lw * 2.2)) * (0.45 + 0.55 * open);
-      float haze = exp(-d / (34.0 * u)) * (0.35 + 0.9 * fog) * open;
-      col += k * (uBeamCol[i] * (core * 1.6 + halo * uGlow + haze * 0.07) + vec3(core * uCore));
-    }
+    // thin beams, unrolled: constant indices keep the beam uniforms in registers
+    vec2 vl = p - uEmit.xy, vr = p - uEmit.zw;
+${BEAM_CALLS}
+    mat3 pal = mat3(uPal[0], uPal[1], uPal[2]);
+    vec3 room = pal * roomC;
+    vec3 col = pal * colC + vec3(white * uCore);
 
     // smoky sheet fans
     for (int i = 0; i < FANS; i++) {
       vec4 f = uFan[i];
       if (f.w <= 0.001) continue;
-      vec2 e = i < FANS / 2 ? uEmit.xy : uEmit.zw;
-      vec2 v = p - e;
+      vec2 v = p - (i < FANS / 2 ? uEmit.xy : uEmit.zw);
       float t = dot(v, f.xy);
+      // outside the wedge (angle > 1.6 half widths, tested with a margin) nothing is added
+      float r2 = dot(v, v);
+      if (t <= 0.0 || t * t < r2 * uFanCos2[i]) continue;
+      float r = sqrt(r2);
       float s = v.x * f.y - v.y * f.x;
-      float r = length(v);
       float da = abs(atan(s, t));
       float hw = f.z;
       float inside = smoothstep(hw, hw * 0.82, da) * smoothstep(0.0, 6.0 * u, t);
@@ -184,12 +228,13 @@ const fragmentShader = /* glsl */ `
     }
 
     // emitter flares
+    float starK = -LOG2E / (0.9 * lw), starX = -LOG2E / (26.0 * u), starY = -LOG2E / (18.0 * u);
     for (int i = 0; i < 2; i++) {
       vec2 v = p - (i == 0 ? uEmit.xy : uEmit.zw);
       float r = length(v);
       float dot0 = exp(-r / (1.1 * u)) * 1.0 + exp(-r / (8.0 * u)) * 0.06;
-      float star = exp(-abs(v.y) / (0.9 * lw)) * exp(-abs(v.x) / (26.0 * u))
-                 + exp(-abs(v.x) / (0.9 * lw)) * exp(-abs(v.y) / (18.0 * u));
+      vec2 a = abs(v);
+      float star = exp2(a.y * starK + a.x * starX) + exp2(a.x * starK + a.y * starY);
       col += uFlare * (vec3(1.0, 0.75, 0.95) * dot0 + vec3(0.9, 0.6, 1.0) * star * 0.12);
     }
 
@@ -219,8 +264,9 @@ const LaserShow: VisualizerFactory = ({ container, width, height, dpr }) => {
     uResolution: { value: new THREE.Vector2(width * dpr, height * dpr) },
     uEmit: { value: new THREE.Vector4() },
     uBeam: { value: Array.from({ length: BEAMS }, () => new THREE.Vector4()) },
-    uBeamCol: { value: Array.from({ length: BEAMS }, () => new THREE.Color()) },
+    uPal: { value: PALETTE.map(() => new THREE.Color()) },
     uFan: { value: Array.from({ length: FANS }, () => new THREE.Vector4()) },
+    uFanCos2: { value: new Array<number>(FANS).fill(1) },
     uFanCol: { value: new THREE.Color() },
     uBgTop: { value: new THREE.Color() },
     uBgBottom: { value: new THREE.Color() },
@@ -231,11 +277,37 @@ const LaserShow: VisualizerFactory = ({ container, width, height, dpr }) => {
     uFlare: { value: 1 },
     uDrift: { value: 0 },
     uSeed: { value: 0 },
+    uLattice: { value: null as THREE.Texture | null },
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader, depthTest: false, depthWrite: false });
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
   quad.frustumCulled = false;
   scene.add(quad);
+
+  // bake the noise lattice into a float texture (where float targets can be rendered to)
+  let lattice: THREE.WebGLRenderTarget | null = null;
+  const bakeLattice = () => {
+    if (!lattice) return;
+    const latticeMat = new THREE.ShaderMaterial({ vertexShader, fragmentShader: latticeShader, depthTest: false, depthWrite: false });
+    quad.material = latticeMat;
+    renderer.setRenderTarget(lattice);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(null);
+    quad.material = material;
+    latticeMat.dispose();
+  };
+  if (renderer.extensions.has('EXT_color_buffer_float')) {
+    lattice = new THREE.WebGLRenderTarget(LATTICE, LATTICE, {
+      type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false,
+      wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping,
+    });
+    bakeLattice();
+    uniforms.uLattice.value = lattice.texture;
+    material.defines.BAKED_LATTICE = '';
+  }
+  // a restored context comes back with empty render targets: bake the lattice again
+  const onRestored = () => bakeLattice();
+  renderer.domElement.addEventListener('webglcontextrestored', onRestored);
 
   // display colours; the hue shift is applied here, not per pixel
   const base = (hex: string) => new THREE.Color().setStyle(hex, THREE.NoColorSpace);
@@ -243,13 +315,12 @@ const LaserShow: VisualizerFactory = ({ container, width, height, dpr }) => {
   const fanBase = base(FAN_COLOR);
   const bgTop = base(BG_TOP);
   const bgBottom = base(BG_BOTTOM);
-  const shifted = PALETTE.map(() => new THREE.Color());
   let lastHue = NaN;
   const applyHue = (hueShift: number) => {
     if (hueShift === lastHue) return;
     lastHue = hueShift;
     const h = hueShift / 360;
-    palette.forEach((c, i) => shifted[i].copy(c).offsetHSL(h, 0, 0));
+    palette.forEach((c, i) => uniforms.uPal.value[i].copy(c).offsetHSL(h, 0, 0));
     uniforms.uFanCol.value.copy(fanBase).offsetHSL(h, 0, 0);
     uniforms.uBgTop.value.copy(bgTop).offsetHSL(h, 0, 0);
     uniforms.uBgBottom.value.copy(bgBottom).offsetHSL(h, 0, 0);
@@ -443,10 +514,9 @@ const LaserShow: VisualizerFactory = ({ container, width, height, dpr }) => {
         const i = hb.i * bright * chaseGain * (1 + 0.5 * twinkle[k]);
         const a = angle[k] * DEG;
         const c = Math.cos(a), s = Math.sin(a);
-        uniforms.uBeam.value[k].set(c, s, i, 0);
-        uniforms.uBeam.value[k + PER].set(-c, s, i, 1);
-        uniforms.uBeamCol.value[k].copy(shifted[hb.c]);
-        uniforms.uBeamCol.value[k + PER].copy(shifted[hb.c]);
+        // intensity split into the near (0.6) and the fading (0.4) part
+        uniforms.uBeam.value[k].set(c, s, 0.6 * i, 0.4 * i);
+        uniforms.uBeam.value[k + PER].set(-c, s, 0.6 * i, 0.4 * i);
       }
       // wide beams follow their beam and pulse with the beat; mids and snares only breathe them a little
       const fanI = 0.6 + 0.1 * rms + 0.45 * kick + 0.3 * hit + 0.15 * midAmt;
@@ -464,6 +534,8 @@ const LaserShow: VisualizerFactory = ({ container, width, height, dpr }) => {
         const a = angle[sl.k] * DEG;
         uniforms.uFan.value[j].set(Math.cos(a), Math.sin(a), hw, i);
         uniforms.uFan.value[j + WIDE].set(-Math.cos(a), Math.sin(a), hw, i);
+        // the edge glow ends at 1.6 half widths; 1.7 keeps the per-pixel bound test conservative
+        uniforms.uFanCos2.value[j] = uniforms.uFanCos2.value[j + WIDE] = Math.cos(1.7 * hw) ** 2;
       });
 
       uniforms.uResolution.value.set(w * d, h * d);
@@ -480,6 +552,8 @@ const LaserShow: VisualizerFactory = ({ container, width, height, dpr }) => {
 
     dispose() {
       disposeObject(scene);
+      renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+      lattice?.dispose();
       disposeRenderer(renderer);
     },
   };

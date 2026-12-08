@@ -3,6 +3,10 @@ import { beatHit, beatStrength } from '../lib/audio';
 import { createRenderer, disposeRenderer } from '../lib/three';
 import type { VisualizerFactory } from '../runtime/types';
 
+// Compile-time loop counts (they never change), so the fold loop can be unrolled
+const MAX_STEPS = 148;
+const FOLD_STEPS = 6;
+
 const vertexShader = `
   void main() {
     gl_Position = vec4(position, 1.0);
@@ -14,8 +18,8 @@ const fragmentShader = `
 
   uniform vec2 uResolution;
   uniform float uTime;
-  uniform int uMaxSteps;
-  uniform int uFoldSteps;
+  #define MAX_STEPS ${MAX_STEPS}
+  #define FOLD_STEPS ${FOLD_STEPS}
   uniform float uKifsScale;
   uniform float uKifsOffset;
   uniform float uTextureScale;
@@ -27,6 +31,7 @@ const fragmentShader = `
   uniform float uLightSpeed;
   uniform float uAutoRotationSpeed;
   uniform float uZoom;
+  uniform vec3 uReflectionAxes[MAX_STEPS];
 
   mat2 rotate2D(float angle) {
     float s = sin(angle);
@@ -63,13 +68,28 @@ const fragmentShader = `
     float tStart = max(0.0, hitOuter.x);
     float tEnd = hitOuter.y;
 
-    float stepSize = (tEnd - tStart) / float(uMaxSteps);
+    float stepSize = (tEnd - tStart) / float(MAX_STEPS);
     float currentDistance = tStart;
 
     vec4 accumulatedColor = vec4(0.0);
 
-    for (int i = 0; i < 250; i++) {
-      if (i >= uMaxSteps) break;
+    // Inside radius inner + 0.05 the wall mask is at most 0.0073, below the 0.01 cut-off, so
+    // those steps add nothing: jump straight to the first step past that inner sphere.
+    vec2 hitInner = intersectSphere(localRayOrigin, localRayDirection, vec3(0.0), uInnerRadius + 0.05);
+
+    // Uniform-only rotations and fold scale, hoisted out of the loop
+    mat2 rotXY = rotate2D(uTime * 0.15 * uAutoRotationSpeed);
+    mat2 rotXZ = rotate2D(uTime * 0.10 * uAutoRotationSpeed);
+    float accumulatedScale = 0.1;
+    for (int k = 0; k < 2 * FOLD_STEPS; k++) accumulatedScale *= uKifsScale;
+
+    for (int i = 0; i < MAX_STEPS; i++) {
+      if (currentDistance > hitInner.x && currentDistance < hitInner.y) {
+        int j = int(ceil((hitInner.y - tStart) / stepSize));
+        i = j - 1;
+        currentDistance = tStart + float(j) * stepSize;
+        continue;
+      }
 
       vec3 localPos = localRayOrigin + localRayDirection * currentDistance;
       float distFromCenter = length(localPos);
@@ -80,31 +100,24 @@ const fragmentShader = `
       if (wallMask > 0.01) {
         vec3 currentPos = localPos * uTextureScale;
 
-        currentPos.xy *= rotate2D(uTime * 0.15 * uAutoRotationSpeed);
-        currentPos.xz *= rotate2D(uTime * 0.10 * uAutoRotationSpeed);
+        currentPos.xy *= rotXY;
+        currentPos.xz *= rotXZ;
 
         currentPos = abs(currentPos);
 
-        float timeVal = 2.6 + float(i) * 0.356;
-        vec3 reflectionAxis = normalize(tan(timeVal + vec3(2.5, 1.0, 0.0)));
-        currentPos = reflect(-currentPos, reflectionAxis) - vec3(-2.6, -1.0, 0.2);
-
-        float accumulatedScale = 0.1;
+        currentPos = reflect(-currentPos, uReflectionAxes[i]) - vec3(-2.6, -1.0, 0.2);
 
         if (currentPos.x < currentPos.z) {
           currentPos = currentPos.zyx;
         }
 
-        for (int k = 0; k < 16; k++) {
-          if (k >= uFoldSteps) break;
+        for (int k = 0; k < FOLD_STEPS; k++) {
           currentPos *= uKifsScale;
-          accumulatedScale *= uKifsScale;
           currentPos.y += uKifsOffset;
 
           if (currentPos.y > currentPos.z) currentPos = currentPos.xzy;
 
           currentPos *= uKifsScale;
-          accumulatedScale *= uKifsScale;
           currentPos.y += uKifsOffset;
 
           if (currentPos.x < currentPos.y) currentPos = currentPos.yxz;
@@ -134,8 +147,10 @@ const fragmentShader = `
 const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr }) => {
   let DPR = Math.min(dpr, 1.0) * 0.8;
 
-  const renderer = createRenderer(container, w, h, DPR, { antialias: false });
+  // One opaque fullscreen quad overwrites every pixel: no depth/stencil buffer and no clear needed
+  const renderer = createRenderer(container, w, h, DPR, { antialias: false, depth: false, stencil: false });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.autoClear = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
@@ -148,8 +163,6 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
   const BASE_LIGHT_SPEED = 5.5;
   const BASE_AUTO_SPIN = 1.0;
   const BASE_COLOR_BOOST = 3.0;
-  const MAX_STEPS = 148;
-  const FOLD_STEPS = 6;
   const SPHERE_RADIUS = 15.0;
   const INNER_RADIUS = 14.0;
   const SPHERE_CENTER_Z = -25.0;
@@ -158,11 +171,17 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
   const baseHSL = { h: 0, s: 0, l: 0 };
   baseColor.getHSL(baseHSL);
 
+  // The per-step fold axis depends only on the step index: normalize(tan(2.6 + 0.356 i + (2.5, 1, 0))).
+  // Computed once here instead of per pixel per step (float32 inputs as on the GPU).
+  const f32 = Math.fround;
+  const reflectionAxes = Array.from({ length: MAX_STEPS }, (_, i) => {
+    const t = f32(f32(2.6) + f32(i * f32(0.356)));
+    return new THREE.Vector3(Math.tan(f32(t + 2.5)), Math.tan(f32(t + 1.0)), Math.tan(t)).normalize();
+  });
+
   const uniforms = {
     uResolution: { value: new THREE.Vector2(w * DPR, h * DPR) },
     uTime: { value: 0.0 },
-    uMaxSteps: { value: MAX_STEPS },
-    uFoldSteps: { value: FOLD_STEPS },
     uKifsScale: { value: BASE_KIFS_SCALE },
     uKifsOffset: { value: BASE_KIFS_OFFSET },
     uTextureScale: { value: BASE_TEXTURE_SCALE },
@@ -174,6 +193,7 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
     uLightSpeed: { value: BASE_LIGHT_SPEED },
     uAutoRotationSpeed: { value: BASE_AUTO_SPIN },
     uZoom: { value: 1.0 },
+    uReflectionAxes: { value: reflectionAxes },
   };
 
   const material = new THREE.ShaderMaterial({
