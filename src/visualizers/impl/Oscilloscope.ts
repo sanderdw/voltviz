@@ -234,12 +234,12 @@ void main() {
 // Phosphors: the fluorescence colour (bright, short) and the afterglow (the long tail).
 
 type V3 = [number, number, number];
-interface Phosphor { name: string; fast: V3; slow: V3; grat: V3; weight: number }
+interface Phosphor { name: string; fast: V3; slow: V3; grat: V3 }
 const PHOSPHORS: Phosphor[] = [
-  { name: 'p31', fast: [0.3, 1.0, 0.42], slow: [0.1, 0.78, 0.2], grat: [0.5, 0.66, 0.56], weight: 6 },
-  { name: 'p7', fast: [0.55, 0.76, 1.0], slow: [0.68, 0.92, 0.16], grat: [0.5, 0.58, 0.68], weight: 1.5 },
-  { name: 'p11', fast: [0.22, 0.95, 0.88], slow: [0.06, 0.55, 0.66], grat: [0.46, 0.64, 0.66], weight: 1.5 },
-  { name: 'p3', fast: [1.0, 0.64, 0.16], slow: [0.92, 0.36, 0.04], grat: [0.68, 0.56, 0.42], weight: 1 },
+  { name: 'p31', fast: [0.3, 1.0, 0.42], slow: [0.1, 0.78, 0.2], grat: [0.5, 0.66, 0.56] },
+  { name: 'p7', fast: [0.55, 0.76, 1.0], slow: [0.68, 0.92, 0.16], grat: [0.5, 0.58, 0.68] },
+  { name: 'p11', fast: [0.22, 0.95, 0.88], slow: [0.06, 0.55, 0.66], grat: [0.46, 0.64, 0.66] },
+  { name: 'p3', fast: [1.0, 0.64, 0.16], slow: [0.92, 0.36, 0.04], grat: [0.68, 0.56, 0.42] },
 ];
 
 function hueRotate(c: V3, deg: number): V3 {
@@ -255,7 +255,6 @@ function hueRotate(c: V3, deg: number): V3 {
     Math.max(0, y - 1.106 * i2 + 1.703 * q2),
   ];
 }
-const mix3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 
 // ---------------------------------------------------------------------------------------------
 // Vector shapes: closed 4D paths (w = 0 for 3D shapes), resampled by arc length to NPTS points so
@@ -598,7 +597,8 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
 
   let mode = lockedMode >= 0 ? lockedMode : YT, modeTime = 0, beatsInMode = 0, barsInMode = 0, blank = 0;
   let ytVariant: (typeof YT_VARIANTS)[number] = 'bass', polarK = 2, xyVariant: 'ms' | 'phase' = 'phase';
-  let phFrom = lockedPh ?? PHOSPHORS[0], phTo = phFrom, phMix = 1;
+  // the tube stays P31 green (only ?phosphor= picks another); the hue setting tints it
+  const ph = lockedPh ?? PHOSPHORS[0];
   let pulse = 0, flash = 0, kickS = 0, snareS = 0, hatS = 0, bassS = 0, trebleS = 0, energyS = 0;
   let eFast = -1, eSlow = 0, eWarm = 0, drop = 0, dropArmed = true, lastCut = -1e9;
   let yaw = 0, pitch = 0, roll = 0, xw = 0, zw = 0, spin = 0, spinVel = 0, morph = 1;
@@ -614,18 +614,6 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
   };
   let sparkCount = 0, spawnAcc = 0;
 
-  function pickPhosphor(not: string): Phosphor {
-    const pool = PHOSPHORS.filter(p => p.name !== not);
-    let r = Math.random() * pool.reduce((s, p) => s + p.weight, 0);
-    for (const p of pool) { r -= p.weight; if (r <= 0) return p; }
-    return pool[0];
-  }
-  const phosphor = (): Phosphor => {
-    if (phMix >= 1) return phTo;
-    const t = phMix * phMix * (3 - 2 * phMix);
-    return { name: phTo.name, fast: mix3(phFrom.fast, phTo.fast, t), slow: mix3(phFrom.slow, phTo.slow, t), grat: mix3(phFrom.grat, phTo.grat, t), weight: 1 };
-  };
-
   function enterMode(idx: number, energetic: boolean) {
     mode = idx;
     modeTime = 0;
@@ -637,12 +625,6 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
     if (mode === POLAR) polarK = [1, 2, 3, 5][Math.floor(Math.random() * 4)];
     if (mode === VECTOR && lockedShape < 0) nextShape(true);
     if (mode === SPARKS) sparkCount = 0;
-    // now and then the tube is swapped for one with another phosphor
-    if (!lockedPh && !first && Math.random() < 0.3) {
-      phFrom = phosphor();
-      phTo = Math.random() < 0.5 ? PHOSPHORS[0] : pickPhosphor(phTo.name);
-      phMix = 0;
-    }
   }
 
   function nextShape(cut: boolean) {
@@ -661,9 +643,7 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
     enterMode(pool[Math.floor(Math.random() * pool.length)], energetic || !calm);
   }
 
-  let first = true;
   if (lockedMode >= 0) enterMode(lockedMode, false);
-  first = false;
   blank = 0;
 
   // --- audio -----------------------------------------------------------------------------------
@@ -1005,7 +985,6 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
   // --- per-frame uniforms ----------------------------------------------------------------------
   function writeUniforms(time: number, hue: number, dt: number, calm: boolean) {
     const f = uniformData;
-    const ph = phosphor();
     const persist = MODES[mode].persist * (calm ? 1.5 : 1);
     f.set([W, H, aspect, unit * H * 0.5], 0);
     f.set([hsx, hsy, 0.09, 0.045], 4);
@@ -1027,7 +1006,6 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
       modeTime += dt;
       tStepSince += dt;
       morph = Math.min(1, morph);
-      phMix = Math.min(1, phMix + dt / 0.9);
       if (lockedMode < 0 && modeTime > 32 / Math.max(0.3, speed)) cut(audio, time);
       const calm = audio.silent || audio.beat.confidence < 0.3 || energyS < 0.16;
 

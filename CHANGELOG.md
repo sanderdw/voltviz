@@ -4,6 +4,7 @@
 
 ### Changed
 - **Pulsar, Oscilloscope, Daybreak and Blob Tracker now render with WebGL2 instead of WebGPU**, so they work on plain-http pages (a self-hosted VoltViz or Home Assistant at an `http://` address), in Firefox and on browsers without WebGPU. They look the same: with the same seed and audio, Pulsar, Daybreak and Oscilloscope render pixel-identical frames to the WebGPU versions, and Blob Tracker differs only by the frame-to-frame jitter its tracker already had. They are also faster: less GPU time per frame in every scene measured (Blob Tracker about 4×), and less CPU time per frame. The picker no longer tags them "(WebGPU)".
+- **Oscilloscope stays phosphor green.** It no longer swaps to a blue, cyan or amber tube now and then on a mode change; the colour only changes with the hue setting (or `?phosphor=`).
 - **Fourteen heavy visualizers are faster and look the same.** The same frames render with less wasted work per pixel or per frame (skipped back faces, buildings and steps that cannot add anything, per-frame constants moved out of the shaders, one draw instead of hundreds, repainting only what changed). With the same seed and audio, every frame checked matches the old one to within a couple of colour levels on at most a few pixels. GPU + CPU time per frame at 1920×1080 on an Intel N-series laptop GPU:
 
   | Visualizer | Before | After |
