@@ -9,6 +9,8 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
+  { id: 'teslacoilclaude', name: 'Tesla Coil (Claude)', module: 'TeslaCoilClaude' },
+  { id: 'teslacoilgemini', name: 'Tesla Coil (Gemini)', module: 'TeslaCoilGemini' },
   { id: 'pulsar', name: 'Pulsar', module: 'Pulsar' },
   { id: 'oscilloscope', name: 'Oscilloscope', module: 'Oscilloscope' },
   { id: 'daybreak', name: 'Daybreak', module: 'Daybreak' },

@@ -30,6 +30,8 @@ const CAPTURE_PARAMS: Record<string, string> = {
   daybreak: '&scene=burst&palette=dawn',
   oscilloscope: '&mode=vector&shape=cube',
   pulsar: '&shot=pulsar&palette=mono',
+  teslacoilclaude: '&shot=stage&gas=nitrogen',
+  teslacoilgemini: '&scene=monolith&palette=nitrogen',
 };
 
 function writeFakeAudioWav(path: string): void {

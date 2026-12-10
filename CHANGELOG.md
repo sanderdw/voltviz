@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.38.0] - 2026-12-11
+
+### Added
+- **Tesla Coil (Claude)**: a concert for two coils in a dark hall with organ pipes and a wet stage (raw WebGL2). The left and right channel each drive a coil, a string of plasma between them carries the live waveform, and the beat strikes an earthed brass sphere. Seven shots change on the bar, among them a crown of streamers drawn from the spectrum, a Jacob's ladder that climbs with the tempo and a plasma globe for quiet music. A drop strikes the camera and burns a Lichtenberg figure into the picture. `?shot=` and `?gas=` hold a shot and a colour.
+- **Tesla Coil (Gemini)**: a studio-lit coil in a high-voltage lab (raw WebGL2), from the same brief. Kicks throw heavy bolts with copper sparks, snares thin side forks, hi-hats a crackle around the toroid. Six scenes, among them twin coils, a Faraday cage and a close-up. `?scene=` and `?palette=` hold a scene and a colour.
+
 ## [0.37.0] - 2026-12-08
 
 ### Changed
