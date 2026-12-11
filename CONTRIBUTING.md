@@ -28,7 +28,10 @@ npm run build
 - Keep the change focused; the PR template asks how you verified it.
 - New or changed visualizers: follow `.github/skills/adding-visualizer/SKILL.md`
   (`npm run new:viz`, and `npm run eval:live -- --ids <id>` must pass) and
-  `.github/docs/audio-reactivity-patterns.md`.
+  `.github/docs/audio-reactivity-patterns.md`. The quality bar is set by reference visualizers:
+  `.github/docs/2d-visualizers.md` (Oscilloscope, Blob Tracker, Laser Show, Kaleidoscope, Halftone
+  Pulse) and `.github/docs/3d-environments.md` (Tesla Coil, Kinetic Pin-Mirrors, Lamp Theatre)
+  describe what they have in common and how to reach it.
 
 ## Other scripts
 

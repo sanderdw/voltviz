@@ -68,7 +68,7 @@ Add `sendspin` to have the same link open the connect dialog: `/?sendspin=http:/
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `viz` | Visualizer id (e.g. `tunnel`, `polysphere`, `fractalorb`) | `halftonepulse` |
+| `viz` | Visualizer id (e.g. `tunnel`, `polysphere`, `fractalorb`) | `pinmirrors` |
 | `sensitivity` | Audio reactivity multiplier (0.1–3.0) | `1.0` |
 | `speed` | Animation speed multiplier (0.1–3.0) | `1.0` |
 | `hueShift` | Color shift in degrees (0–360) | `0` |

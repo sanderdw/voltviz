@@ -44,9 +44,9 @@ const RAW = '.cache/eval/live-raw';
 const ids = arg('ids', '') ? arg('ids', '').split(',') : visualizers.map(v => v.id);
 
 /** Visualizers whose effects are meant to hit on the beat (engine beat triggers). */
-export const BEAT_DRIVEN = new Set(['anunakisphere', 'cybercity', 'aurumleaf', 'fractalorb', 'razor1911', 'icons', 'yourlogo',
+export const BEAT_DRIVEN = new Set(['murmuration', 'lamptheatre', 'anunakisphere', 'cybercity', 'aurumleaf', 'fractalorb', 'razor1911', 'icons', 'yourlogo',
   'fireworksshow', 'defqonmainstage', 'mossball', 'msdefrag', 'disneydroneshow', 'halftonepulse', 'lasershow', 'kaleidoscope',
-  'blobtracker', 'daybreak', 'oscilloscope', 'pulsar', 'cymaticsclaude', 'cymaticsgemini', 'teslacoilclaude', 'teslacoilgemini', 'kintsugiclaude', 'kintsugigemini']);
+  'blobtracker', 'daybreak', 'oscilloscope', 'pulsar', 'cymatics', 'teslacoil', 'kintsugi', 'pinmirrors', 'caustics']);
 /** Visualizers that show nothing until the user uploads something (the harness uploads). */
 const UPLOADS: Record<string, string> = {
   yourlogo: 'src/images/GitHub_Invertocat_White.svg',

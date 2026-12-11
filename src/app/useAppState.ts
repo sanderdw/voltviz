@@ -22,7 +22,7 @@ const SHUFFLE_DEFAULT = 60;
 
 export const DEFAULT_SETTINGS: VisualizerSettings = { sensitivity: 1.0, speed: 1.0, hueShift: 0, scale: 1.0 };
 
-const DEFAULT_VISUALIZER: VisualizerType = 'halftonepulse';
+const DEFAULT_VISUALIZER: VisualizerType = 'pinmirrors';
 const DEFAULT_SKIN: SkinType = 'modern';
 const DEFAULT_TRANSITION: TransitionMode = 'crossfade';
 const SETTING_KEYS = ['sensitivity', 'speed', 'hueShift', 'scale'] as const satisfies readonly (keyof VisualizerSettings)[];

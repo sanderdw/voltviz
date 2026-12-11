@@ -1,6 +1,6 @@
 ---
 name: adding-visualizer
-description: 'Add or update VoltViz visualizers on the renderer-module architecture: scaffold with `npm run new:viz`, react to the shared AudioFrame (beats, onsets, bands, spectrum), map the four settings, and prove it works on real music with `npm run eval:live`. Use when creating a new visualizer or changing how an existing one looks or reacts to audio.'
+description: 'Add or update VoltViz visualizers on the renderer-module architecture: pick the renderer from the look (Canvas 2D for flat, graphic and image-based looks; raw WebGL2 or three.js for light on a screen; raw WebGL2 for a filmed 3D place), meet the quality bar of the reference visualizers (Oscilloscope, Blob Tracker, Laser Show, Kaleidoscope, Halftone Pulse; Tesla Coil, Kinetic Pin-Mirrors, Lamp Theatre), react to the shared AudioFrame (beats, onsets, bands, spectrum), map the four settings, and prove it works on real music with `npm run eval:live`. Use when creating a new visualizer or changing how an existing one looks or reacts to audio.'
 argument-hint: '[what the visualizer should look like / react to]'
 ---
 
@@ -11,17 +11,64 @@ Web Audio. The app gives it a container to draw into and, every animation frame,
 `AudioFrame` (beats, onsets, bands, spectrum, waveform) plus the user's settings. The audio
 engine, the render loop, resizing, DPR, crossfades and error isolation are all handled for you.
 
+## 0. The look first, then the renderer
+
+A new visualizer has to stand next to the best ones in the picker. Decide what it should look
+like; that picks the renderer. No renderer is the default, and the quality bar is the same for
+all of them.
+
+| The look | Renderer | Copy from | Guide |
+|---|---|---|---|
+| **Flat and graphic**: lines, grids, text, simple shapes, line art, or built from an image | Canvas 2D: `mountCanvas2D` (`lib/canvas2d.ts`) | Dutch Grid (lines, `fillText`, `shadowBlur`), PolySphere (a 3D-looking wireframe from plain 2D lines), Vinyl (album art: `drawImage`, rotation, blend modes, filters), Glitch Databend (`getImageData`/`putImageData`: real byte-level corruption) | `.github/docs/2d-visualizers.md` |
+| **Light on a screen**: glow, bloom, haze, refraction, per-pixel effects over the whole screen, thousands of particles or shapes | Raw WebGL2 (`startGL`, `lib/webgl2.ts`) or three.js (`lib/three.ts`) | Oscilloscope, Blob Tracker (raw WebGL2); Laser Show, Kaleidoscope, Halftone Pulse (three.js) | `.github/docs/2d-visualizers.md` |
+| **A place or an object you film**: depth, a moving camera, materials, a light you can point at | Raw WebGL2 | Tesla Coil, Kinetic Pin-Mirrors, Lamp Theatre; Cymatics and Kintsugi for simulation and state that adds up | `.github/docs/3d-environments.md` |
+
+**Canvas 2D is the right choice** for flat, vector and typographic looks (building crisp lines and
+text in WebGL is extra work and looks no better), for compositing images, and for CPU pixel tricks
+a shader cannot easily fake. The files stay small (the four above are 240-420 lines, against
+1,200-2,300 for a 3D reference), and there are no shaders, lost contexts or GPU budget to manage.
+Pass `{ hiDpi: true }` for line art and text, so it is sharp on HiDPI screens (as in Raw Audio).
+
+**Canvas 2D is the wrong choice** for glow, bloom, blur, refraction or lighting over the whole
+screen (`shadowBlur` is fine on a handful of strokes, slow on hundreds), for thousands of particles
+or instances (Murmuration), for real 3D, and for full-screen effects at high resolution: it runs on
+the CPU and gets heavy on 4K and HiDPI screens. A GPU visualizer can still use Canvas 2D for what it
+draws once or rarely and uploads as a texture: an atlas (Halftone Pulse, Lamp Theatre), a HUD (Blob
+Tracker).
+
+What the best ones share, whatever the renderer:
+
+- **One idea, built on how the real thing works**: a tube, a laser in haze, a print, a record, a
+  coil, a mirror on a spring, a shadow from a flame. Look it up; the details come from there.
+- **Every part of the music has its own job** (kick, snare, hats, bass, mids, melody), and the
+  look changes over a song: cuts on strong beats or bars, a drop that is an event, a calm look.
+- **Sharp at every size**: a HiDPI canvas, or line widths measured in device pixels in a shader.
+- **On the GPU, light in HDR**: added in a half-float target and tone-mapped once at the end, with
+  bloom from real energy, and a finishing pass at full resolution (curve, grain, vignette).
+- **URL parameters that hold a shot, mode or look**, for tuning and the thumbnail.
+
+Copy look and structure from the examples in the table. The plain templates below are only a
+starting point, and many older visualizers in the picker are not at this bar.
+
 ## 1. Scaffold (1 minute)
 
 ```bash
-npm run new:viz -- <id> "<Display Name>" [--template canvas2d|three|shader] [--beat]
+npm run new:viz -- <id> "<Display Name>" --template canvas2d|three|shader [--beat]
 # e.g.
 npm run new:viz -- starfield "Star Field" --template three --beat
 ```
 
-- `canvas2d` (default) — Canvas 2D; simplest, preferred unless you need 3D or shaders.
-- `three` — three.js scene with a mesh; `shader` — full-screen fragment shader (three.js).
+Always pass `--template`, picked from the table in section 0:
+
+- `canvas2d` — Canvas 2D, for a flat, graphic look.
+- `shader` — a full-screen fragment shader (three.js), for light on a screen.
+- `three` — a three.js scene with a mesh, for instanced shapes or simple geometry.
 - `--beat` — include the beat-reactive parts (a pulse on every beat).
+
+Raw WebGL2 (multi-pass, and every 3D environment) has no template: take the render setup of the
+closest example (its passes, targets, bloom and final pass) and build your idea on it. The
+templates give you a module that compiles, is registered and passes the checks; the look is
+yours to build.
 
 This creates `src/visualizers/impl/<Module>.ts` and adds
 `{ id, name, module }` to the top of `src/visualizers/registry.ts` (the single source of truth for ids,
@@ -52,8 +99,9 @@ export function Overlay({ api }: OverlayProps) { /* optional React UI (uploads),
   `AudioContext` — the host does all of that once for every layer.
 - Helpers: `lib/canvas2d.ts` (`mountCanvas2D`), `lib/three.ts` (`createRenderer`,
   `disposeObject`, `disposeRenderer`), `lib/audio.ts` (`avg`, `ema`, `binFor`, `beatHit`, `beatStrength`, `STRONG_BEAT`),
-  `lib/webgl2.ts` (`createGL`, `compilePrograms`, `createTarget`, `createPasses`, `glFallback`: raw WebGL2
-  multi-pass shaders, as in Pulsar and Daybreak).
+  `lib/webgl2.ts` (`startGL`, `createTarget`, `setSampling`, `deleteTarget`, `uploadCanvas`, `FS_IO`:
+  raw WebGL2 multi-pass shaders, as in Oscilloscope, Blob Tracker and every 3D reference; read its
+  conventions first), `lib/mesh.ts` (`Mesh`: lathe, sweep, tube and bevelled box, no assets).
 
 ## 3. Which audio field for which effect
 
@@ -127,6 +175,9 @@ The raw per-frame data is kept in `.cache/eval/live-raw/`, and `--reanalyze` rec
 verdict without a browser.
 
 Then:
+- go through the "Done when" list of your guide (`2d-visualizers.md` or `3d-environments.md`), and
+  look at it full screen next to the references: if it looks like a lesser version of them, it is
+  not done;
 - `npx playwright test tests/all-visualizers.spec.ts -g <id>` (mounts without errors);
 - `npm run capture:previews -- <id>` to create the picker thumbnail
   (`src/images/previews/<id>.jpg`; until then the picker shows a placeholder);

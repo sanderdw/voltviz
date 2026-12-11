@@ -1,5 +1,5 @@
 /**
- * Kintsugi (Claude): a glazed plate that breaks on the beat and is mended with gold (raw WebGL2).
+ * Kintsugi: a glazed plate that breaks on the beat and is mended with gold (raw WebGL2).
  *
  * The plate is a real partition into shards. It lives on the CPU as convex polygons; a hit splits
  * them with spokes and rings around the impact, so a new crack ends at an older one, as in real
@@ -751,7 +751,7 @@ const DUST = 260;
 const STAMPS = 4096;
 const CRACK_SPEED = 5.5;
 
-const KintsugiClaude: VisualizerFactory = async ({ container }) => {
+const Kintsugi: VisualizerFactory = async ({ container }) => {
   const app = await startGL(container, 'kintsugi', {
     glazeA: { fs: GLAZE_A_GLSL },
     glazeB: { fs: GLAZE_B_GLSL },
@@ -1585,4 +1585,4 @@ const KintsugiClaude: VisualizerFactory = async ({ container }) => {
   });
 };
 
-export default KintsugiClaude;
+export default Kintsugi;

@@ -1,5 +1,5 @@
 /**
- * Cymatics Sand Plate (Claude): 262,144 grains of sand on a plate that is being played
+ * Cymatics Sand Plate: 262,144 grains of sand on a plate that is being played
  * (raw WebGL2 + GLSL, no library).
  *
  * The figures are not drawn, they are solved: at start-up the vibration modes of four free plates
@@ -810,8 +810,8 @@ const NOTES = 48, LOWEST = 110;
 
 // ---------------------------------------------------------------------------------------------
 
-const CymaticsClaude: VisualizerFactory = async ({ container }) => {
-  const app = await startGL(container, 'cymatics-claude', {
+const Cymatics: VisualizerFactory = async ({ container }) => {
+  const app = await startGL(container, 'cymatics', {
     field: { fs: FIELD_FS, textures: ['figT'] },
     sim: { fs: SIM_FS, textures: ['sdfT', 'posT', 'velT', 'fieldT', 'heapT'] },
     splat: { vs: SPLAT_VS, fs: SPLAT_FS, textures: ['posT', 'velT'] },
@@ -1206,4 +1206,4 @@ const CymaticsClaude: VisualizerFactory = async ({ container }) => {
   });
 };
 
-export default CymaticsClaude;
+export default Cymatics;

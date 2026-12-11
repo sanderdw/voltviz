@@ -9,12 +9,13 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
-  { id: 'cymaticsclaude', name: 'Cymatics Sand Plate (Claude)', module: 'CymaticsClaude' },
-  { id: 'cymaticsgemini', name: 'Cymatics Sand Plate (Gemini)', module: 'CymaticsGemini' },
-  { id: 'kintsugiclaude', name: 'Kintsugi (Claude)', module: 'KintsugiClaude' },
-  { id: 'kintsugigemini', name: 'Kintsugi (Gemini)', module: 'KintsugiGemini' },
-  { id: 'teslacoilclaude', name: 'Tesla Coil (Claude)', module: 'TeslaCoilClaude' },
-  { id: 'teslacoilgemini', name: 'Tesla Coil (Gemini)', module: 'TeslaCoilGemini' },
+  { id: 'murmuration', name: 'Murmuration', module: 'Murmuration' },
+  { id: 'lamptheatre', name: 'Lamp Theatre', module: 'LampTheatre' },
+  { id: 'cymatics', name: 'Cymatics Sand Plate', module: 'Cymatics' },
+  { id: 'kintsugi', name: 'Kintsugi', module: 'Kintsugi' },
+  { id: 'caustics', name: 'Caustics Pool', module: 'Caustics' },
+  { id: 'pinmirrors', name: 'Kinetic Pin-Mirrors', module: 'PinMirrors' },
+  { id: 'teslacoil', name: 'Tesla Coil', module: 'TeslaCoil' },
   { id: 'pulsar', name: 'Pulsar', module: 'Pulsar' },
   { id: 'oscilloscope', name: 'Oscilloscope', module: 'Oscilloscope' },
   { id: 'daybreak', name: 'Daybreak', module: 'Daybreak' },
