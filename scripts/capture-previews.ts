@@ -20,6 +20,8 @@ const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'imag
 const PORT = Number(process.env.PREVIEW_PORT ?? 3100);
 const BASE_URL = process.env.PREVIEW_BASE_URL ?? `http://127.0.0.1:${PORT}`;
 const WARMUP_MS = 3500;
+/** Simulations that need longer to take shape (this browser renders in software, a few frames a second). */
+const LONG_WARMUP_MS: Record<string, number> = { murmuration: 9000, lamptheatre: 14_000, cymatics: 25000 };
 
 // Extra query params for visualizers that need tweaking to screenshot well.
 // cybermatrix: its bloom pass saturates to white under headless software GL;
@@ -27,9 +29,16 @@ const WARMUP_MS = 3500;
 const CAPTURE_PARAMS: Record<string, string> = {
   cybermatrix: '&sensitivity=0.01',
   blobtracker: '&scene=drift',
+  caustics: '&shot=top&figure=flower&look=neon',
+  cymatics: '&plate=violin&shot=top&figure=14',
   daybreak: '&scene=burst&palette=dawn',
+  murmuration: '&shot=wide&sky=rose&form=ribbon',
+  lamptheatre: '&act=palace&shot=stage&cast=4',
   oscilloscope: '&mode=vector&shape=cube',
+  pinmirrors: '&shot=stage&figure=ring&look=neon',
   pulsar: '&shot=pulsar&palette=mono',
+  kintsugi: '&damage=0.3&glaze=celadon',
+  teslacoil: '&shot=stage&gas=nitrogen',
 };
 
 function writeFakeAudioWav(path: string): void {
@@ -126,7 +135,7 @@ try {
     await page.goto(`${BASE_URL}/?viz=${id}${CAPTURE_PARAMS[id] ?? ''}`);
     await page.getByRole('button', { name: 'Microphone' }).click();
     await hideAppUi(page);
-    await page.waitForTimeout(WARMUP_MS);
+    await page.waitForTimeout(LONG_WARMUP_MS[id] ?? WARMUP_MS);
     // Guard against audio-capture flakes that bounce the app back to the landing page
     const heroVisible = await page.getByRole('heading', { name: 'Visualize Your Sound' })
       .isVisible().catch(() => false);

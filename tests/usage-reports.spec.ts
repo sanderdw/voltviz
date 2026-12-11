@@ -48,13 +48,13 @@ test.describe('VoltViz – usage reports', () => {
 
     await startMicrophone(page);
     await expect.poll(reports).toEqual([
-      { visualizer: 'halftonepulse', source: 'microphone', trigger: 'start', shuffle: false },
+      { visualizer: 'pinmirrors', source: 'microphone', trigger: 'start', shuffle: false },
     ]);
 
     await page.getByTestId('visualizer-picker-open').click();
     await page.getByTestId('viz-card-bars').click();
     await expect.poll(reports).toEqual([
-      { visualizer: 'halftonepulse', source: 'microphone', trigger: 'start', shuffle: false },
+      { visualizer: 'pinmirrors', source: 'microphone', trigger: 'start', shuffle: false },
       { visualizer: 'bars', source: 'microphone', trigger: 'select', shuffle: false },
     ]);
   });
