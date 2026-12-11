@@ -11,6 +11,8 @@ interface VisualizerEntry {
 export const visualizers = [
   { id: 'cymaticsclaude', name: 'Cymatics Sand Plate (Claude)', module: 'CymaticsClaude' },
   { id: 'cymaticsgemini', name: 'Cymatics Sand Plate (Gemini)', module: 'CymaticsGemini' },
+  { id: 'kintsugiclaude', name: 'Kintsugi (Claude)', module: 'KintsugiClaude' },
+  { id: 'kintsugigemini', name: 'Kintsugi (Gemini)', module: 'KintsugiGemini' },
   { id: 'teslacoilclaude', name: 'Tesla Coil (Claude)', module: 'TeslaCoilClaude' },
   { id: 'teslacoilgemini', name: 'Tesla Coil (Gemini)', module: 'TeslaCoilGemini' },
   { id: 'pulsar', name: 'Pulsar', module: 'Pulsar' },

@@ -34,6 +34,7 @@ const CAPTURE_PARAMS: Record<string, string> = {
   daybreak: '&scene=burst&palette=dawn',
   oscilloscope: '&mode=vector&shape=cube',
   pulsar: '&shot=pulsar&palette=mono',
+  kintsugiclaude: '&damage=0.3&glaze=celadon',
   teslacoilclaude: '&shot=stage&gas=nitrogen',
   teslacoilgemini: '&scene=monolith&palette=nitrogen',
 };
