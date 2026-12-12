@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.39.0] - 2026-12-12
+
+### Added
+- **Liquid Smoke**: smoke rings photographed edge-on in a thin sheet of coloured light, so every ring rolls up into two glowing spirals with dark eyes (raw WebGL2). The kick fires the next ring, copper and silver folds curl through each other, and on a drop a second train of rings is fired straight into the first and the collision throws a lace curtain of smoke across the screen. Quiet passages leave slow silver plumes. `?scene=` and `?palette=` hold one.
+
+### Changed
+- **Seven older visualizers are rebuilt from scratch** in raw WebGL2, with the same theme, as filmed scenes that play the track:
+  - **Tunnel**: a flight through a flooded concrete transit tunnel with arches of light, xenon strobes and ventilation fans. The kick runs down the light rings, the bass ripples the water that mirrors everything, and stereo waveforms run along the wall conduits. Six shots cut on the bar; `?shot=`, `?look=`, `?pattern=` and `?bend=`.
+  - **Circular**: a circular optical spectrometer. 128 quartz light rods in a machined ring on a dark plinth carry the spectrum, with falling peak caps and a phosphor waveform in the well at the centre; the kick sends shockwaves over the plinth. Five shots; `?shot=`, `?mode=`, `?palette=` and `?drop=1`.
+  - **Cosmic Particles**: a spiral galaxy of 262,144 stars with gas and dust, filmed through a space telescope. Kicks send density rings through the disk, the snare sets off a supernova, and a drop sends a second galaxy through it that pulls out tidal tails until the two merge. `?scene=encounter`, `?shot=`, `?look=` and `?seed=`.
+  - **Cyber Grid Canvas**: a pixel-mapped LED lattice on a stage wall where cyan data and a red intrusion fight over the wall along a frontier the bass pushes. The kick sends a square wavefront through the grid, and a drop is a one-beat blackout followed by a full white strobe. `?look=`, `?shot=`, `?palette=` and `?hold=1`.
+  - **Fluid Smoke**: a dark smoke studio with a real fluid simulation, lit by two visible spotlight cones in which dense smoke casts shadows, with thousands of specks riding the flow. Four flow rigs (one blows the smoke past a round post), five gel colours; quiet passages turn into incense ribbons. `?mode=`, `?palette=` and `?shot=`.
+  - **Disney Drone Show**: the Night Garden. Drones over a park lake grow seed leaves into an orchid and then a moth above a lit winter garden, a bead of amber light travels through the show, and on the kick the fill drops out and only the outline flashes. `?figure=`, `?shot=`, `?palette=`, `?drop=1` and `?rest=1`.
+  - **Cyber City**: a rain-soaked neon street canyon at night with curved billboards that show the live waveform, wet asphalt that mirrors the city, and a power-grid shockwave across the facades on the kick. Four looks and seven shots; `?look=`, `?shot=`, `?rain=` and `?scan=`.
+- **Defqon Mainstage** is rebuilt as an empty festival field at night facing a steel cathedral stage with a crown of LED blades around a round LED sun, lasers and moving heads in haze, flame cannons, CO2 and fireworks, all mirrored in the wet ground. No crowd any more. `?shot=`, `?palette=`, `?look=`, `?state=` and `?pyro=1`.
+
+### Removed
+- The **Psychedelic Skull** visualizer. Links to it now open the default visualizer.
+
+### Internal
+- Added `docs/explanation/design-lessons.md`: what the 0.38.0 and 0.39.0 redesigns taught us, from which version the owner picked when two models built the same visualizer. The docs index, the "Add a visualizer" guide and the visualizer skill link to it.
+
 ## [0.38.0] - 2026-12-11
 
 ### Added
