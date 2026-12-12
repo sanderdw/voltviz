@@ -3,9 +3,12 @@
 ## [0.39.0] - 2026-12-12
 
 ### Added
+- **Tuning Studio** lets you open a local track, loop a passage and compare detected kicks, snares, hi-hats, beats and accents on the waveform. Adjust the detector, correct markers and export events as CSV or save a tuning profile as JSON. Studio settings stay separate from the live visualizer. See the [walkthrough](https://github.com/sanderdw/voltviz/blob/v0.39.0/docs/tutorials/inspect-a-track.md).
 - **Liquid Smoke**: smoke rings photographed edge-on in a thin sheet of coloured light, so every ring rolls up into two glowing spirals with dark eyes (raw WebGL2). The kick fires the next ring, copper and silver folds curl through each other, and on a drop a second train of rings is fired straight into the first and the collision throws a lace curtain of smoke across the screen. Quiet passages leave slow silver plumes. `?scene=` and `?palette=` hold one.
 
 ### Changed
+- The audio engine uses less CPU for spectrum analysis, beat tracking and AI features. It sends fewer updates during silence and uses a smaller buffer for browsers that need the fallback audio processor.
+- The documentation now separates tutorials, how-to guides, reference and design explanations. The [documentation index](https://github.com/sanderdw/voltviz/blob/v0.39.0/docs/README.md) includes audio benchmarks and the interactive reports.
 - **Seven older visualizers are rebuilt from scratch** in raw WebGL2, with the same theme, as filmed scenes that play the track:
   - **Tunnel**: a flight through a flooded concrete transit tunnel with arches of light, xenon strobes and ventilation fans. The kick runs down the light rings, the bass ripples the water that mirrors everything, and stereo waveforms run along the wall conduits. Six shots cut on the bar; `?shot=`, `?look=`, `?pattern=` and `?bend=`.
   - **Circular**: a circular optical spectrometer. 128 quartz light rods in a machined ring on a dark plinth carry the spectrum, with falling peak caps and a phosphor waveform in the well at the centre; the kick sends shockwaves over the plinth. Five shots; `?shot=`, `?mode=`, `?palette=` and `?drop=1`.
@@ -16,10 +19,17 @@
   - **Cyber City**: a rain-soaked neon street canyon at night with curved billboards that show the live waveform, wet asphalt that mirrors the city, and a power-grid shockwave across the facades on the kick. Four looks and seven shots; `?look=`, `?shot=`, `?rain=` and `?scan=`.
 - **Defqon Mainstage** is rebuilt as an empty festival field at night facing a steel cathedral stage with a crown of LED blades around a round LED sun, lasers and moving heads in haze, flame cannons, CO2 and fireworks, all mirrored in the wet ground. No crowd any more. `?shot=`, `?palette=`, `?look=`, `?state=` and `?pyro=1`.
 
+### Fixed
+- Steady bass, soft chords and acoustic strums triggered too many kick effects. The detector now checks for a drum attack and keeps gentle rhythm separate from strong impacts. The Acoustic, chill, ballads setting applies stricter checks.
+- Enabling AI Beat Tracking during playback could shift the beat. Model windows now use the current audio timeline.
+- Crossfading into **Circular** could leave the old visualizer on screen for several seconds on slow GPUs. Circular now limits queued frames while continuing to process the music.
+- **Caustics Pool** and **Kinetic Pin-Mirrors** could freeze on a drop when the camera selection failed. Each drop now picks one camera and retains the current view if that camera is unavailable.
+
 ### Removed
 - The **Psychedelic Skull** visualizer. Links to it now open the default visualizer.
 
 ### Internal
+- Added a kick audit and an audio benchmark. The report generator now distinguishes the report build date from the measurement dates and flags missing results.
 - Added `docs/explanation/design-lessons.md`: what the 0.38.0 and 0.39.0 redesigns taught us, from which version the owner picked when two models built the same visualizer. The docs index, the "Add a visualizer" guide and the visualizer skill link to it.
 
 ## [0.38.0] - 2026-12-11
