@@ -94,6 +94,8 @@ test.describe('VoltViz – audio engine settings', () => {
     await page.getByTestId('viz-card-circular').click();
     await expect(page.getByTestId('viz-layer')).toHaveCount(2);
     await expect(page.getByTestId('viz-layer')).toHaveCount(1, { timeout: 5000 });
+    // A failed mount can also leave just one layer, with Bars still on screen.
+    await expect(page.getByTestId('viz-layer')).toHaveAttribute('data-viz', 'circular');
     // React StrictMode (dev) mounts effects twice: the first engine is discarded, never both alive
     const alive = await page.evaluate(() => (window as unknown as { __voltviz: { engine: { context: AudioContext } } }).__voltviz.engine.context.state);
     expect(alive).toBe('running');

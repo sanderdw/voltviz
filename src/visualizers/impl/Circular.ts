@@ -1358,6 +1358,9 @@ const Circular: VisualizerFactory = async ({ container }) => {
     bloomUp: Target[];
   }
   let targets: ScreenTargets | null = null;
+  let olderFrame: WebGLSync | null = null;
+  let latestFrame: WebGLSync | null = null;
+  let drawInterval = 0;
   let qualityIdx = 0;
   let slowFrames = 0;
   let cssW = 1280, cssH = 720, curDpr = 1;
@@ -1715,23 +1718,7 @@ const Circular: VisualizerFactory = async ({ container }) => {
     },
 
     frame({ audio, settings, dt, time }) {
-      if (!targets) buildScreenTargets();
-      const T = targets!;
       const stepDt = Math.min(dt, 1 / 24);
-      frameNum++;
-
-      // Adaptive quality guard for slow integrated GPUs
-      if (dt > 0.036 && qualityIdx < QUALITY.length - 1) {
-        slowFrames++;
-        if (slowFrames > 28) {
-          qualityIdx++;
-          slowFrames = 0;
-          buildScreenTargets();
-          return;
-        }
-      } else if (dt < 0.022 && slowFrames > 0) {
-        slowFrames--;
-      }
 
       const sens = clamp(settings.sensitivity, 0.1, 3.0);
       const speed = clamp(settings.speed, 0.1, 3.0);
@@ -1958,10 +1945,6 @@ const Circular: VisualizerFactory = async ({ container }) => {
         barData[o1 + 3] = barTwinkle[i];
       }
 
-      // Upload 128 x 2 bar-state texture
-      gl.bindTexture(gl.TEXTURE_2D, barTex);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, BARS, 2, gl.RGBA, gl.FLOAT, barData);
-
       // --- 3. Spawn & integrate 3D ballistic sparks from true rod tips ---
       if (hit && str > 0.22 && !audio.silent) {
         const count = Math.floor(6 + str * 14 * clamp(sens, 0.5, 1.5));
@@ -2014,6 +1997,33 @@ const Circular: VisualizerFactory = async ({ container }) => {
         activeSparks++;
       }
 
+      // Allow two frames in flight so CPU and GPU can overlap. Poll without blocking
+      // after the music updates: a deeper queue can stall the outgoing layer for seconds.
+      drawInterval += dt;
+      if (olderFrame) {
+        if (gl.clientWaitSync(olderFrame, 0, 0) === gl.TIMEOUT_EXPIRED) return;
+        gl.deleteSync(olderFrame);
+        olderFrame = null;
+      }
+
+      // Measure time between actual draws, including ticks skipped while the GPU was busy.
+      if (drawInterval > 0.036 && qualityIdx < QUALITY.length - 1) {
+        if (++slowFrames > 28) {
+          qualityIdx++;
+          slowFrames = 0;
+          buildScreenTargets();
+        }
+      } else if (drawInterval < 0.022 && slowFrames > 0) {
+        slowFrames--;
+      }
+      const phosphorDt = drawInterval;
+      drawInterval = 0;
+      frameNum++;
+      if (!targets) buildScreenTargets();
+      const T = targets!;
+      gl.bindTexture(gl.TEXTURE_2D, barTex);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, BARS, 2, gl.RGBA, gl.FLOAT, barData);
+
       // --- 4. Camera framing (portrait fitWidth + safe scale 0.5..3.0 + gentle handheld sway) ---
       const shot = SHOTS[shotName];
       const aspect = T.sceneT.w / T.sceneT.h;
@@ -2059,8 +2069,8 @@ const Circular: VisualizerFactory = async ({ container }) => {
       U[AT.mus2] = smoothSub; U[AT.mus2 + 1] = smoothMid; U[AT.mus2 + 2] = smoothHigh; U[AT.mus2 + 3] = smoothLevel;
       U[AT.fx] = snareAngle; U[AT.fx + 1] = dropCharge; U[AT.fx + 2] = dropFlash; U[AT.fx + 3] = quietMix;
 
-      U[AT.ph] = Math.exp(-stepDt / 0.022); // crisp fast phosphor fluorescence
-      U[AT.ph + 1] = Math.exp(-stepDt / 0.095); // tight warm phosphor afterglow
+      U[AT.ph] = Math.exp(-phosphorDt / 0.022); // crisp fast phosphor fluorescence
+      U[AT.ph + 1] = Math.exp(-phosphorDt / 0.095); // tight warm phosphor afterglow
       U[AT.ph + 2] = 0.32; // afterglow weight (keeps trace razor-sharp)
       U[AT.ph + 3] = 0.036; // film grain
 
@@ -2167,9 +2177,13 @@ const Circular: VisualizerFactory = async ({ container }) => {
       passes.use(prog.final);
       gl.uniform1f(prog.final.loc('uUseDof'), useDof ? 1.0 : 0.0);
       passes.draw(null, prog.final, [T.sceneT.tex, T.dofT.tex, T.bloomUp[0].tex, noiseTex]);
+      olderFrame = latestFrame;
+      latestFrame = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     },
 
     dispose() {
+      if (olderFrame) gl.deleteSync(olderFrame);
+      if (latestFrame) gl.deleteSync(latestFrame);
       freeScreenTargets();
       deleteTarget(gl, wellBeamT);
       deleteTarget(gl, wellAccA);
