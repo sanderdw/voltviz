@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ACCENT_GAP_S, ACCENT_MAX, Analyzer, type AnalyzerEvent } from '../../src/audio/core/Analyzer';
-import { FFT } from '../../src/audio/core/fft';
+import { FFT, RealFFT, hannWindow } from '../../src/audio/core/fft';
 import { LevelTracker } from '../../src/audio/core/levels';
 import { evaluateWindow, NeuralArbiter } from '../../src/audio/core/neuralArbiter';
 import { Resampler } from '../../src/audio/core/resampler';
@@ -25,21 +25,57 @@ function run(sections: Section[], sampleRate = 44100, seed = 1) {
 const after = (xs: number[], t0: number, t1 = Infinity) => xs.filter(x => x >= t0 && x < t1);
 
 describe('FFT', () => {
-  it('matches a direct DFT', () => {
-    const n = 64;
-    const fft = new FFT(n);
-    const re = new Float64Array(n), im = new Float64Array(n);
-    const x = Array.from({ length: n }, (_, i) => Math.sin(i * 0.3) + 0.5 * Math.cos(i * 1.7) + (i % 5) * 0.1);
-    x.forEach((v, i) => (re[i] = v));
-    fft.transform(re, im);
-    for (let k = 0; k < n; k++) {
-      let r = 0, j = 0;
-      for (let t = 0; t < n; t++) {
-        r += x[t] * Math.cos((-2 * Math.PI * k * t) / n);
-        j += x[t] * Math.sin((-2 * Math.PI * k * t) / n);
+  it('matches a direct DFT for even and odd powers of two and inverts exactly', () => {
+    for (const n of [8, 32, 64, 128]) {
+      const fft = new FFT(n);
+      const xRe = Float64Array.from({ length: n }, (_, i) => Math.sin(i * 0.3) + 0.5 * Math.cos(i * 1.7) + (i % 5) * 0.1);
+      const xIm = Float64Array.from({ length: n }, (_, i) => Math.cos(i * 0.4) - 0.25 * Math.sin(i * 1.1));
+      const re = Float64Array.from(xRe), im = Float64Array.from(xIm);
+      fft.transform(re, im);
+      for (let k = 0; k < n; k++) {
+        let r = 0, j = 0;
+        for (let t = 0; t < n; t++) {
+          const a = (-2 * Math.PI * k * t) / n;
+          const c = Math.cos(a), s = Math.sin(a);
+          r += xRe[t] * c - xIm[t] * s;
+          j += xRe[t] * s + xIm[t] * c;
+        }
+        expect(re[k]).toBeCloseTo(r, 9);
+        expect(im[k]).toBeCloseTo(j, 9);
       }
-      expect(re[k]).toBeCloseTo(r, 9);
-      expect(im[k]).toBeCloseTo(j, 9);
+      fft.inverse(re, im);
+      for (let i = 0; i < n; i++) {
+        expect(re[i]).toBeCloseTo(xRe[i], 9);
+        expect(im[i]).toBeCloseTo(xIm[i], 9);
+      }
+    }
+  });
+
+  it('RealFFT forward, windowed forward, and inverse match complex FFT', () => {
+    for (const n of [16, 64, 512, 1024]) {
+      const fft = new FFT(n);
+      const rfft = new RealFFT(n);
+      const x = Float64Array.from({ length: n }, (_, i) => Math.sin(i * 0.19) + 0.4 * Math.cos(i * 0.83) + ((i % 7) - 3) * 0.1);
+      const w = hannWindow(n);
+      const fRe = Float64Array.from(x), fIm = new Float64Array(n);
+      fft.transform(fRe, fIm);
+      const rRe = new Float64Array(n / 2 + 1), rIm = new Float64Array(n / 2 + 1);
+      rfft.forward(x, rRe, rIm);
+      for (let k = 0; k <= n / 2; k++) {
+        expect(rRe[k]).toBeCloseTo(fRe[k], 9);
+        expect(rIm[k]).toBeCloseTo(fIm[k], 9);
+      }
+      const inv = new Float64Array(n);
+      rfft.inverse(rRe, rIm, inv);
+      for (let i = 0; i < n; i++) expect(inv[i]).toBeCloseTo(x[i], 9);
+
+      const wRe = Float64Array.from(x, (v, i) => v * w[i]), wIm = new Float64Array(n);
+      fft.transform(wRe, wIm);
+      rfft.forwardWindowed(x, w, rRe, rIm);
+      for (let k = 0; k <= n / 2; k++) {
+        expect(rRe[k]).toBeCloseTo(wRe[k], 9);
+        expect(rIm[k]).toBeCloseTo(wIm[k], 9);
+      }
     }
   });
 });
@@ -357,7 +393,11 @@ describe('accents (the fallback without a confident tempo)', () => {
     const chill = accents(clicks, 'chill');
     expect(chill.accents.filter(e => chill.snares.has(e.time) && !chill.kicks.has(e.time)).length).toBeGreaterThan(3);
     const electronic = accents(clicks, 'electronic');
-    expect(electronic.accents.length).toBeGreaterThan(0);
-    for (const e of electronic.accents) expect(electronic.kicks.has(e.time)).toBe(true);
+    // A 2.5 kHz tick alone must never satisfy the kick-only fallback.
+    expect(electronic.kicks.size).toBe(0);
+    expect(electronic.accents).toHaveLength(0);
+    const drums = accents(scattered(30, { kick: true, click: true }), 'electronic');
+    expect(drums.accents.length).toBeGreaterThan(0);
+    for (const e of drums.accents) expect(drums.kicks.has(e.time)).toBe(true);
   });
 });

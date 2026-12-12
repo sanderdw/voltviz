@@ -233,7 +233,7 @@ const DutchGrid: VisualizerFactory = async ({ container }) => {
       });
 
       // Spawn particles
-      if (bass * sensitivity > 150 && Math.random() > 0.5) {
+      if (audio.onsets.kick.envelope > 0.25 && bass * sensitivity > 150 && Math.random() > 0.5) {
         // Return (Generation): Flow from minor to major
         const edgeIdx = Math.floor(Math.random() * edges.length);
         const edge = edges[edgeIdx];
@@ -283,7 +283,7 @@ const DutchGrid: VisualizerFactory = async ({ container }) => {
       }
 
       // Spawn sparks on heavy bass
-      if (bass * sensitivity > 170) {
+      if (audio.onsets.kick.envelope > 0.25 && bass * sensitivity > 170) {
         const numSparks = Math.floor((bass * sensitivity - 170) / 5);
         for (let i = 0; i < numSparks; i++) {
           const sourceNode = nodes[Math.floor(Math.random() * nodes.length)];

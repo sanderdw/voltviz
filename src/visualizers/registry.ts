@@ -9,6 +9,7 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
+  { id: 'liquidsmoke', name: 'Liquid Smoke', module: 'LiquidSmoke' },
   { id: 'murmuration', name: 'Murmuration', module: 'Murmuration' },
   { id: 'lamptheatre', name: 'Lamp Theatre', module: 'LampTheatre' },
   { id: 'cymatics', name: 'Cymatics Sand Plate', module: 'Cymatics' },
@@ -51,7 +52,6 @@ export const visualizers = [
   { id: 'defqonmainstage', name: 'Defqon Mainstage', module: 'DefqonMainstage' },
   { id: '3dequalizer', name: '3D Equalizer', module: 'ThreeDEqualizer' },
   { id: 'fluidsmoke', name: 'Fluid Smoke', module: 'FluidSmoke' },
-  { id: 'psychedelicskull', name: 'Psychedelic Skull', module: 'PsychedelicSkull' },
   { id: 'polysphere', name: 'Poly Sphere', module: 'PolySphere' },
   { id: 'bars', name: 'Bars', module: 'Bars' },
   { id: 'cybergridcanvas', name: 'Cyber Grid Canvas', module: 'CyberGridCanvas' },

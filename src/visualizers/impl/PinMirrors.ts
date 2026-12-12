@@ -20,6 +20,7 @@
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { Mesh, type P2, type V3 } from '../lib/mesh';
+import { pickDropShot } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, type Program, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -1204,7 +1205,7 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
     const beat = audio.beat.confidence >= 0.3 && audio.beat.period > 0 ? audio.beat.period : 0.5;
     focusLeft = clamp(beat * (audio.beat.divisor === 2 ? 2 : 4), 1.5, 2.6);
     blow(0, 0, 14, 1.6);
-    if (lockedShot < 0) enterShot(SHOTS.findIndex(s => s.name === (Math.random() < 0.5 ? 'stage' : 'plan')), false);
+    if (lockedShot < 0) enterShot(pickDropShot(SHOTS, ['stage', 'plan'], shotIdx), false);
   }
 
   /** It lets go: a ring of light runs out from the point. */

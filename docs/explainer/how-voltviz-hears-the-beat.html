@@ -209,9 +209,9 @@
 <div class="wrap">
 <header class="hero">
   <p class="wordmark">VoltViz<span> Music Visualizer</span></p>
-  <p class="eyebrow">The audio engine, explained</p>
+  <p class="eyebrow">Explanation · interactive simulation</p>
   <h1>How VoltViz hears the <span class="beatword" id="beatword">beat</span></h1>
-  <p class="lede">One engine listens to the music for every visualizer. It detects <b>onsets</b>, estimates the <b>tempo</b> and keeps a <b>beat grid</b>. A beat fires only when a kick or snare is <b>heard</b> on that grid, about 20 ms after the hit: nothing is predicted, and when the drums stop the beats stop. The screen below simulates the engine on a 130 BPM groove with a breakdown, a build-up and a drop.</p>
+  <p class="lede">A bass note can move a spectrum without triggering a kick. A kick can fall between beats. Follow the same synthetic groove through the diagrams to see why. The controls change a simulation, so you can explore the decisions without sharing audio.</p>
 
   <div class="console">
     <canvas class="scope" id="scope" role="img" aria-label="Scrolling view of the simulated engine: spectrogram, mid-band onset function with its adaptive threshold, the beat grid, and the beats fired on heard hits"></canvas>
@@ -245,22 +245,22 @@
   <p class="stage-label"><i style="background:var(--audio)"></i>The signal path</p>
   <h2>One engine feeds every visualizer</h2>
   <div class="prose">
-    <p>A session has one AudioContext. The source splits in two. The <b>analysis path</b> goes straight into an AudioWorklet on the audio thread, which finds onsets, tempo and beats. The <b>display path</b> goes through the Auto Gain stage into shared analysers that provide the spectra and waveforms visualizers draw.</p>
-    <p>Once per animation frame the engine packs everything into one <code>AudioFrame</code>. Every visualizer reads that frame, and none of them touch Web Audio. Before the rewrite, each visualizer built its own audio graph and guessed the beat in its own way.</p>
+    <p>One audio context handles a listening session. A branch carrying the original signal feeds the detector. A second branch supplies waveforms and spectra for drawing. Auto Gain changes this second branch.</p>
+    <p>Once per animation frame, the engine combines both branches into an <code>AudioFrame</code>. During a crossfade the outgoing and incoming visualizers see the same events. They can draw them in different ways.</p>
   </div>
   <div class="fig">
     <div class="map-scroll"><svg class="map" id="map" viewBox="0 0 1120 470" style="min-width:760px" role="img" aria-label="Signal flow: source to Auto Gain and display analysers, and to the AudioWorklet with onsets, tempo and the beat grid; the AI beat model in a Web Worker arbitrates the grid; everything meets in the AudioFrame that the visualizers read"></svg></div>
-    <p class="cap">Dots travel at the pace of the simulation: blue pulses are fired beats, violet ones are AI decisions. The Auto Gain wire lights up when the switch is on.</p>
+    <p class="cap">Blue dots show beats delivered to the renderer. Violet dots mark simulated neural decisions. Switch Auto Gain on and follow the illuminated path to the display.</p>
   </div>
 </section>
 
 <section class="stage" id="onsets">
   <p class="stage-label"><i style="background:var(--onset)"></i>Stage 1 · every 5.8 ms</p>
-  <h2>Onsets: what just started to sound</h2>
+  <h2>How the engine hears a new sound</h2>
   <div class="cols">
     <div class="prose">
-      <p>Every 5.8 ms the worklet takes a new hop of samples, runs a 1024-point FFT and splits the spectrum into quarter-octave bands. An <b>onset</b> is a sudden rise in energy, so the engine measures how much each band grew compared with 11.6 ms earlier. It measures on a log scale, which makes the result the same for quiet and loud input.</p>
-      <p>Three onset functions come out: <b>kick</b> (35–150 Hz, measured on the waveform because an FFT this size has only three bins down there), <b>mid</b> (150 Hz–6 kHz: kick clicks, claps, snares) and <b>hat</b> (6 kHz and up). A peak counts when it tops the median of the last half second by 1.5 to 2 mean deviations, so the threshold follows the music.</p>
+      <p>An onset is the start of a sound. About every 5.8 ms, the analyzer advances by one step, called a hop. A 1,024-point transform shows how energy changed across frequency bands. Comparing a band with nearby frequencies helps distinguish a new attack from a wavering note.</p>
+      <p>Bass between 35 and 150 Hz occupies very few transform bins, so filters also measure the waveform directly. The middle band captures claps, snares and the click of a kick. Higher frequencies pick up hats. In the live engine a bass peak still needs evidence of percussion, such as a sharp attack or a rapid drop in pitch.</p>
       <dl class="facts">
         <div><dt class="k">Analysis rate</dt><dd class="v">172 hops/s</dd></div>
         <div><dt class="k">Peak decision delay</dt><dd class="v">2 hops · 11.6 ms</dd></div>
@@ -270,36 +270,36 @@
     <figure class="fig dark" style="margin:0">
       <div class="figbar"><span class="chip live">Simulation</span><span class="cap">dashed: adaptive threshold</span></div>
       <canvas id="onsetCanvas" style="height:330px" role="img" aria-label="Three onset lanes, kick, mid and hat, scrolling, with thresholds and detected peaks"></canvas>
-      <p class="cap">In the drop a pickup hits 75 ms before every other beat. The kick lane (orange rings) fires on it; the mid lane stays on the beat. The pickup is heard, but it lies outside the beat grid, so it never fires a beat.</p>
+      <p class="cap">Watch the orange marks at the drop. A bass sound arrives 75 ms before alternate beats. The middle band keeps pointing to the drum that follows it. The simulation makes this extra sound easy to spot.</p>
     </figure>
   </div>
   <div class="cols flip">
     <div class="fig">
       <p class="stage-label" style="letter-spacing:.1em">Measured on the mix · which band points at the beat?</p>
       <div class="bands" id="bands"></div>
-      <p class="cap">Stretches of 16 beats in which a comb over that band's onsets chose the right beat phase, on the first 2-minute excerpt of the mix.</p>
+      <p class="cap">Each bar counts the share of 16-beat passages where the strongest repeating pattern in that band found the reference phase.</p>
     </div>
     <div class="prose">
-      <p>The mix is full of traps. Rolling basslines fill the gaps between kicks, a pickup lands just before the beat, and open hats sit on the off-beat. Measured on the real audio, only the mid band pointed at the beat every time.</p>
-      <p>So the <b>phase</b> of the beat grid comes from the mid band alone, and the tempo estimate also uses the broadband flux. Beats themselves fire on kick and snare onsets, but only on those that land on the grid.</p>
+      <p>A repeating pattern can have the correct speed and still land between beats. Rolling bass fills the gaps in this mix. Open hats emphasize the offbeat. A tracker that follows either sound can settle on the wrong position.</p>
+      <p>The middle band proved a better guide to beat position on this recording. Tempo estimation can use evidence from several bands because all of them carry information about repetition.</p>
     </div>
   </div>
 </section>
 
 <section class="stage" id="tempo">
   <p class="stage-label"><i style="background:var(--beat)"></i>Stage 2 · four times a second</p>
-  <h2>Tempo: how often does it repeat?</h2>
+  <h2>How often does the pattern repeat?</h2>
   <div class="cols flip">
     <figure class="fig dark" style="margin:0">
       <div class="figbar"><span class="chip live">Computed live from the simulated onsets</span><span class="cap num" id="tempoPick"></span></div>
       <div class="seg" id="tempoStyles" role="group" aria-label="Music style whose tempo prior is shown"></div>
       <canvas id="tempoCanvas" style="height:300px" role="img" aria-label="Tempo score from 50 to 230 BPM: the autocorrelation score, the tempo prior of the selected Music style and the chosen tempo"></canvas>
-      <p class="cap">Faint: the raw score. Solid: after the prior. Dotted curve: the prior of the selected Music style (none outside its range). The groove is a 130 BPM dance beat: the dance prior (Auto) picks 130, the ballad prior (Chill) the half tempo, 65. A prior decides between octaves, which is why the Music style matters.</p>
+      <p class="cap">The faint line shows the raw score. The dotted curve shows which tempos the selected style favors. The solid line combines them.</p>
     </figure>
     <div class="prose">
-      <p>Four times a second the engine compares the last 8 seconds of onsets with delayed copies of themselves (an autocorrelation). A delay that lines the onsets up again is a candidate beat period.</p>
-      <p>A candidate earns extra support when its 2×, 3× and 4× multiples line up too, and when something happens halfway between its beats. Dance music is ambiguous between 65, 130 and 260 BPM, so a gentle prior around 128 BPM breaks the tie. Other music has other habits: the <b>Music style</b> setting moves the prior, e.g. to 85 BPM for ballads or 170 BPM for hardcore.</p>
-      <p>A beat period must also repeat by itself: half-time drums with hits on every other beat only are tracked at the rate of the hits. Jumps to a 3:2 or 4:3 relative of a tempo followed with confidence need much stronger evidence, because dotted and syncopated rhythms repeat at exactly those ratios.</p>
+      <p>About four times a second the engine lines up the last eight seconds of attacks with delayed copies. Strong alignment at half a second suggests a 120 BPM rhythm. This comparison is called autocorrelation.</p>
+      <p>Repeated alignment at two, three and four times the delay adds support. A preference for certain tempos helps break ties between a pulse and its multiples. Change the style and watch which peak wins.</p>
+      <p>The original delay also needs support. Otherwise a pattern with drums on alternate beats could suggest a faster rhythm with empty beats in between. The engine asks for repeated evidence before making a large tempo change.</p>
       <dl class="facts">
         <div><dt class="k">Search range</dt><dd class="v" id="tsRange">60–200 BPM</dd></div>
         <div><dt class="k">Prior</dt><dd class="v" id="tsPrior">128 BPM, 0.7 octave wide</dd></div>
@@ -311,16 +311,16 @@
 
 <section class="stage" id="clock">
   <p class="stage-label"><i style="background:var(--beat)"></i>Stage 3 · the beat grid</p>
-  <h2>A beat is a hit you heard, on the grid</h2>
+  <h2>Why the flashes stop during a break</h2>
   <div class="cols">
     <div class="prose">
-      <p>The engine keeps a <b>beat grid</b>: a clock that runs at the tempo and checks the onsets around each of its beats, moving its phase a quarter of the error (a phase-locked loop). Four times a second a comb over the last 32 beats scores every possible phase. When the comb keeps disagreeing with the grid, the grid re-locks. A jump of half a beat, onto the off-beat, needs twice as much evidence, because off-beat hats and basslines are the classic trap.</p>
-      <p>The grid never fires anything itself. A beat fires when a <b>kick or snare is heard</b> within 50 ms of a grid beat, while the tempo is confident. <code>beat.isBeat</code> is true in the first frame after the analysis detected that hit, about 20 ms after it sounded. Hits between the beats, such as the pickup, a bassline note or an off-beat hat, are heard but ignored. When the drums stop, nothing fires: the engine doesn't make up beats to fill a breakdown. A hit also has to be at least 15% as strong as the recent beats, so faint onsets in a pad or a riser don't count.</p>
-      <p><b>Beat strength</b> says how hard the beats hit. The engine lines up the level of the kick band, the snare band and the whole signal around the last beats and measures how far it jumps on the beat. A full kick gives about 1, a build-up over a pumping pad or a soft thud a small value. Visualizers scale their beat effects by it, so a build-up pulses gently and the drop hits hard.</p>
-      <p>A new song resets the grid's caution. The engine notices one after half a second of silence, or when the sound and the tempo change together (a DJ mix keeps its tempo and is left alone); a Sendspin track change counts too. The comb and the tempo estimate then listen to the new song only, and the grid takes the new phase as soon as six beats of it are clear.</p>
+      <p>Imagine tapping at the right speed while listening for a place to start. That placement is the phase. The tracker nudges its grid toward nearby attacks and compares possible alignments over 32 beats. Moving to the offbeat takes stronger evidence because hats can make the wrong alignment sound convincing.</p>
+      <p>A grid can continue through a break. A visible beat needs a kick or a midrange attack close to a sufficiently confident pulse. The live analyzer also compares the attack with recent hits. The pickup falls outside the window, so the grid passes over it.</p>
+      <p>A hit carries a strength. A drum with a clear rise in energy can drive a large flash. A softer attack can move the same scene gently. When tempo confidence is low, a standout sound can still produce a weaker accent.</p>
+      <p>Old evidence can mislead the tracker after a song change. Silence, a coordinated change of sound and tempo, or a Sendspin track change can prompt the engine to start collecting fresh evidence.</p>
       <dl class="facts">
         <div><dt class="k">Hit window</dt><dd class="v">±50 ms around a grid beat</dd></div>
-        <div><dt class="k">Fires</dt><dd class="v">~16–25 ms after the hit · never ahead</dd></div>
+        <div><dt class="k">Fires</dt><dd class="v">after analysis · simulated delay</dd></div>
         <div><dt class="k">Between two beats</dt><dd class="v">at least 0.6 of a beat</dd></div>
         <div><dt class="k">Only while</dt><dd class="v">tempo confidence ≥ 0.3</dd></div>
         <div><dt class="k">Beat strength</dt><dd class="v">from the last 8 beats; the last 2 for a quick drop</dd></div>
@@ -334,7 +334,7 @@
       </figure>
       <figure class="fig dark" style="margin:0">
         <canvas id="predictCanvas" style="height:150px" role="img" aria-label="One beat of the grid with its hit window: the onsets heard over the last beats, and the beats fired on the ones inside the window, a moment later"></canvas>
-        <p class="cap">Top: every kick and mid onset of the last four beats, placed by its distance to the grid beat. Bottom: the beats that fired, only for the hits inside the window, about 20 ms after them.</p>
+        <p class="cap">The upper lane places each attack relative to the nearest grid point. The lower lane shows which ones produced a beat. The illustrated delay is approximate.</p>
       </figure>
     </div>
   </div>
@@ -346,11 +346,11 @@
   <div class="cols flip">
     <figure class="fig dark" style="margin:0">
       <svg class="pulse" viewBox="0 0 640 300" role="img" aria-label="Two eight-beat grids. House at 128 BPM has a kick on every beat and every beat flashes. Dubstep at 140 BPM has a kick on beat 1 and a snare on beat 3 of every four; only those beats flash, a 70 BPM pulse."><text class="title" x="0" y="34">House · 128 BPM · kick on every beat</text><text x="0" y="76">drums</text><text x="0" y="120">effects flash</text><line class="slot" x1="150" y1="50" x2="150" y2="132"/><circle class="kick" cx="150" cy="72" r="9"/><circle class="hat" cx="179" cy="72" r="3"/><circle class="fire" cx="150" cy="116" r="8"/><line class="slot" x1="208" y1="50" x2="208" y2="132"/><circle class="kick" cx="208" cy="72" r="9"/><rect class="snare" x="202" y="54" width="12" height="8" rx="2"/><circle class="hat" cx="237" cy="72" r="3"/><circle class="fire" cx="208" cy="116" r="8"/><line class="slot" x1="266" y1="50" x2="266" y2="132"/><circle class="kick" cx="266" cy="72" r="9"/><circle class="hat" cx="295" cy="72" r="3"/><circle class="fire" cx="266" cy="116" r="8"/><line class="slot" x1="324" y1="50" x2="324" y2="132"/><circle class="kick" cx="324" cy="72" r="9"/><rect class="snare" x="318" y="54" width="12" height="8" rx="2"/><circle class="hat" cx="353" cy="72" r="3"/><circle class="fire" cx="324" cy="116" r="8"/><line class="slot" x1="382" y1="50" x2="382" y2="132"/><circle class="kick" cx="382" cy="72" r="9"/><circle class="hat" cx="411" cy="72" r="3"/><circle class="fire" cx="382" cy="116" r="8"/><line class="slot" x1="440" y1="50" x2="440" y2="132"/><circle class="kick" cx="440" cy="72" r="9"/><rect class="snare" x="434" y="54" width="12" height="8" rx="2"/><circle class="hat" cx="469" cy="72" r="3"/><circle class="fire" cx="440" cy="116" r="8"/><line class="slot" x1="498" y1="50" x2="498" y2="132"/><circle class="kick" cx="498" cy="72" r="9"/><circle class="hat" cx="527" cy="72" r="3"/><circle class="fire" cx="498" cy="116" r="8"/><line class="slot" x1="556" y1="50" x2="556" y2="132"/><circle class="kick" cx="556" cy="72" r="9"/><rect class="snare" x="550" y="54" width="12" height="8" rx="2"/><circle class="hat" cx="585" cy="72" r="3"/><circle class="fire" cx="556" cy="116" r="8"/><text class="title" x="0" y="174">Dubstep · 140 BPM · kick on 1, snare on 3</text><text x="0" y="216">drums</text><text x="0" y="260">effects flash</text><line class="slot" x1="150" y1="190" x2="150" y2="272"/><circle class="kick" cx="150" cy="212" r="9"/><circle class="hat" cx="150" cy="228" r="3"/><circle class="hat" cx="179" cy="228" r="3"/><circle class="fire" cx="150" cy="256" r="8"/><line class="slot" x1="208" y1="190" x2="208" y2="272"/><circle class="hat" cx="208" cy="228" r="3"/><circle class="hat" cx="237" cy="228" r="3"/><circle class="skip" cx="208" cy="256" r="8"/><line class="slot" x1="266" y1="190" x2="266" y2="272"/><rect class="snare" x="258" y="206" width="16" height="12" rx="2"/><circle class="hat" cx="266" cy="228" r="3"/><circle class="hat" cx="295" cy="228" r="3"/><circle class="fire" cx="266" cy="256" r="8"/><line class="slot" x1="324" y1="190" x2="324" y2="272"/><circle class="hat" cx="324" cy="228" r="3"/><circle class="hat" cx="353" cy="228" r="3"/><circle class="skip" cx="324" cy="256" r="8"/><line class="slot" x1="382" y1="190" x2="382" y2="272"/><circle class="kick" cx="382" cy="212" r="9"/><circle class="hat" cx="382" cy="228" r="3"/><circle class="hat" cx="411" cy="228" r="3"/><circle class="fire" cx="382" cy="256" r="8"/><line class="slot" x1="440" y1="190" x2="440" y2="272"/><circle class="hat" cx="440" cy="228" r="3"/><circle class="hat" cx="469" cy="228" r="3"/><circle class="skip" cx="440" cy="256" r="8"/><line class="slot" x1="498" y1="190" x2="498" y2="272"/><rect class="snare" x="490" y="206" width="16" height="12" rx="2"/><circle class="hat" cx="498" cy="228" r="3"/><circle class="hat" cx="527" cy="228" r="3"/><circle class="fire" cx="498" cy="256" r="8"/><line class="slot" x1="556" y1="190" x2="556" y2="272"/><circle class="hat" cx="556" cy="228" r="3"/><circle class="hat" cx="585" cy="228" r="3"/><circle class="skip" cx="556" cy="256" r="8"/></svg>
-      <p class="cap">Orange: kick. Cyan: snare or clap. Grey: hi-hats. Blue: the beats on which effects flash; hollow: tracked beats that do not flash.</p>
+      <p class="cap">Orange marks kicks, cyan marks snares or claps, and grey marks hats. Blue marks the pulse a visual effect follows.</p>
     </figure>
     <div class="prose">
-      <p>The tempo says how fast the grid runs; the Music style decides what the effects follow on it. Most music flashes on every beat. Dubstep, trap and a lot of drum &amp; bass are written at 140 or 174 BPM but felt at half: a kick on 1, a snare on 3. With the <b>Dubstep, drum &amp; bass, trap</b> style the engine keeps tracking the steadier 140 BPM grid and fires every other beat, the ones with the kick and the snare.</p>
-      <p><b>Auto</b> makes no genre assumption. It keeps the dance-music prior and only goes half-time on unmistakable evidence: for about seven seconds nothing, and no kick, on every other beat. A DJ's half-time build-up therefore still flashes on every beat. When the effects run at double or half the speed you feel, pick a style; Settings shows what the engine follows right now.</p>
+      <p>A listener might tap at 70 BPM while the tracker follows a 140 BPM grid. Taking alternate beats gives two possible patterns. Accents help choose between them. The style controls when to make that choice.</p>
+      <p>Auto waits for sustained evidence before following alternate beats. A brief dance build-up can otherwise look like a permanent change. Compare the same pattern with the dubstep and rock settings.</p>
       <dl class="facts">
         <div><dt class="k">Styles</dt><dd class="v">Auto · House, techno, trance · Hardstyle, hardcore · Dubstep, DnB, trap · Hip-hop, rap, R&amp;B · Rock, pop, live band · Acoustic, chill, ballads</dd></div>
         <div><dt class="k">Half-time pulse</dt><dd class="v">Dubstep style: always above 110 BPM · rock: when the accents alternate · Auto and hip-hop: unmistakable evidence only</dd></div>
@@ -363,7 +363,7 @@
 
 <section class="stage" id="ai">
   <p class="stage-label"><i style="background:var(--ai)"></i>Stage 5 · Settings → AI Beat Tracking</p>
-  <h2>A neural network decides which beat</h2>
+  <h2>How a second estimate can correct the grid</h2>
   <div class="cols flip">
     <figure class="fig dark" style="margin:0">
       <div class="figbar">
@@ -374,8 +374,8 @@
       <div class="log" id="aiLog" aria-live="polite"></div>
     </figure>
     <div class="prose">
-      <p>The DSP grid keeps time within milliseconds, but it can settle confidently on the wrong element, such as the off-beat hats. Then the kicks fall outside its windows and the beats stop, or land on off-beat sounds. The network knows which element is the beat.</p>
-      <p>Every 5 seconds (every 2.5 s while it settles in) the worklet sends the last 10 seconds of audio, as a 128-band log-mel spectrogram at 50 frames per second, to <b>beat_this small0</b> (2.1 M parameters, MIT licence). The model runs in a Web Worker, on your device. The arbiter compares the beats it finds with the grid:</p>
+      <p>A steady clock can follow the hats while the listener follows the drums. A model trained on musical context gives the engine a second estimate of where the pulse belongs. The model can also be wrong.</p>
+      <p>With AI Beat Tracking enabled, a local worker runs <b>Beat This! small0</b> on a ten-second view of the music. The input describes 128 frequency bands 50 times a second. The engine usually requests a decision every five seconds, or every 2.5 seconds while settling. It compares each result with the grid.</p>
       <dl class="facts">
         <div><dt class="k">Same phase</dt><dd class="v">confirm, nudge ½ if &gt; 15 ms</dd></div>
         <div><dt class="k">Off by ≥ 13% of a beat</dt><dd class="v">shift the phase (two windows agree if the previous one confirmed it)</dd></div>
@@ -385,19 +385,19 @@
         <div><dt class="k">Downbeats</dt><dd class="v">which grid beat is the “1” of the bar; a change needs two windows</dd></div>
         <div><dt class="k">New song</dt><dd class="v">locks and bar forgotten; a window of the new song only after 4 s, then every 2.5 s</dd></div>
       </dl>
-      <p class="aside">It is off by default, in the app and on this page: the grid is left to the DSP comb, which in this groove falls onto the off-beat at the drop and only finds its way back after several bars. Switch it on to let the network put the grid back on the beat. In the app, off stops the model's worker, so the 9.9 MB model is not loaded and costs no CPU. If the model can't run, the engine falls back to DSP-only tracking.</p>
+      <p class="aside">Switch AI Beat Tracking on to see the scripted correction at the drop. The live app starts with AI off. It can keep tracking with digital signal processing alone if the model is unavailable.</p>
     </div>
   </div>
 </section>
 
 <section class="stage" id="agc">
   <p class="stage-label"><i style="background:var(--gain)"></i>Stage 6 · Settings → Auto Gain</p>
-  <h2>Auto Gain: loud looks from a quiet mic</h2>
+  <h2>Why Auto Gain changes the bars</h2>
   <div class="cols">
     <div class="prose">
-      <p>Visualizers draw the byte spectrum of an AnalyserNode, which maps −100…−30 dBFS onto 0…255. A microphone across the room delivers much less level than system audio, so the same song draws smaller bars.</p>
-      <p>With Auto Gain on, the engine tracks the loudness of the input and turns a gain stage in front of the display analysers towards a target of <b>−14 dBFS</b>. When the music gets louder the gain comes down within about half a second; when it gets quieter the gain climbs back over several seconds, so breakdowns keep their shape. During silence the gain is frozen and never amplifies the noise floor.</p>
-      <p>Beat detection sits before the gain and works on a log scale, so the switch never changes where beats fire. It is off by default, so every visualizer looks exactly as it was tuned until you turn it on.</p>
+      <p>A quiet microphone can make the bars look nearly flat even when the attacks are clear. A display analyzer maps a limited range of decibels into byte values, so the input level changes how much of the scale is used.</p>
+      <p>Auto Gain slowly adjusts the level reaching the display analyzer. It pauses during silence to avoid amplifying the gap. Compare the bars with the switch on and off.</p>
+      <p>The detector receives its samples before that adjustment. Raising the bars leaves a mistaken kick classification in place. To investigate a false kick, inspect the attack in Tuning Studio.</p>
       <dl class="facts">
         <div><dt class="k">Gain range</dt><dd class="v">−6 … +24 dB</dd></div>
         <div><dt class="k">Loudness follows</dt><dd class="v">up 0.4 s · down 3 s</dd></div>
@@ -417,7 +417,7 @@
           <div class="meter"><span class="k">Auto Gain</span><span class="v gain" id="m-gain">—</span></div>
           <div class="meter"><span class="k">Display level</span><span class="v" id="m-out">—</span></div>
         </div>
-        <p class="cap">The lamps under the bars are the fired beats. They do not change when you move the slider or flip the switch.</p>
+        <p class="cap">The lamps represent beat decisions. Their timing stays the same as the bars above them change height.</p>
       </div>
     </figure>
   </div>
@@ -432,32 +432,32 @@
       <pre class="inspector" id="inspector" aria-label="Live values of the AudioFrame"></pre>
     </figure>
     <div class="prose">
-      <p>A visualizer is a small module with a <code>frame()</code> function. It gets the same <code>AudioFrame</code> as every other layer, including both layers during a crossfade.</p>
+      <p>A renderer reads one shared <code>AudioFrame</code> each time it draws. The inspector shows the simulated values. An effect can combine a one-frame trigger with continuous motion and a fading envelope.</p>
       <pre class="code"><span class="c">// fire on the beat, as hard as it hits; glide on the phase</span>
 <span class="k">if</span> (audio.beat.isBeat) flash = audio.beat.strength;
 flash *= 0.9;
 ring.rotation = audio.beat.phase * Math.PI * 2;
 kickPulse = audio.onsets.kick.envelope;
 bars = audio.spectrum({ fftSize: 2048 });</pre>
-      <p class="aside"><code>isBeat</code> is true in the first frame after a beat of the pulse was heard, and <code>strength</code> (0–1) says how hard it hit. <code>phase</code> runs from 0 at the last heard beat to 1 one beat later, and stays at 1 when the beats stop. On a half-time pulse <code>bpm</code> is the pulse (70) and <code>tempo</code> the tracked tempo (140). Onset envelopes decay with a 150 ms time constant. <code>gain</code> reports what Auto Gain applies. With AI Beat Tracking on, <code>barBeat</code> counts from the network's downbeats (<code>barKnown</code>) and <code>downbeat</code> marks the “1”.</p>
+      <p class="aside"><code>isBeat</code> marks a delivered hit. <code>strength</code> controls its size. <code>phase</code> describes progress through the pulse. A kick envelope can change independently between beats.</p>
     </div>
   </div>
 </section>
 
 <section class="stage" id="proof">
-  <p class="stage-label"><i style="background:var(--truth)"></i>Measured, not simulated</p>
-  <h2>On a real DJ mix</h2>
+  <p class="stage-label"><i style="background:var(--truth)"></i>Historical measurement · 0.30.0</p>
+  <h2>A separate experiment on a DJ mix</h2>
   <div class="stats">
     <div class="stat"><span class="v">0.801</span><span class="k">beat F-measure of the heard beats over 13 two-minute excerpts, AI Beat Tracking off (1.0 = every beat within ±70 ms). The predicting beat clock of earlier builds scored 0.839, partly by also flashing through breaks</span></div>
-    <div class="stat"><span class="v">~20 ms</span><span class="k">from the hit to the frame in which the beat fires; the hit itself is placed within 4 ms (median) of the reference beat</span></div>
-    <div class="stat"><span class="v">0</span><span class="k">beats made up: with no kick or snare on the grid, nothing fires</span></div>
+    <div class="stat"><span class="v">~20 ms</span><span class="k">approximate emission delay in this experiment. Median hit timestamp error was within 4 ms of the reference beat</span></div>
+    <div class="stat"><span class="v">0</span><span class="k">beat triggers from the grid alone</span></div>
   </div>
-  <p class="cap">Preliminary, measured offline for 0.30.0 with AI Beat Tracking off. The full 0.30.0 report, with AI Beat Tracking, the genre and music-library sets and the visualizers in the running app, is still to be refreshed.</p>
+  <p class="cap">These preliminary 0.30.0 figures used heard hits with AI disabled. The <a href="../reports/audio-engine-report-0.30.0.html">earlier genre study</a> measured a predictive build. The two sets of figures use different event definitions.</p>
 </section>
 
 <footer>
-  <p>The screens on this page run a simulation of the engine's rules on a synthetic groove; the numbers above are measured on a DJ mix. Evidence and method: <code>docs/reports/audio-engine-report-0.30.0.html</code> (its numbers predate the heard beats and are pending a full refresh; the 0.23.0 report: <code>docs/reports/audio-engine-report.html</code>). Engine source: <code>src/audio/</code>.</p>
-  <p>VoltViz · github.com/sanderdw/voltviz</p>
+  <p>Read the <a href="../explanation/signal-path.md">signal path</a>, check <a href="../reference/reports/performance.md">host timing measurements</a> or <a href="../tutorials/inspect-a-track.md">listen to actual markers</a> in Tuning Studio.</p>
+  <p><a href="../README.md">VoltViz documentation</a> · <a href="https://github.com/sanderdw/voltviz">Source code</a></p>
 </footer>
 </div>
 <script>

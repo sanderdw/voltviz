@@ -125,18 +125,17 @@ const gRes = (set: Json | null, id: string, style: string, mode: string, sr = 44
   set?.excerpts.find((e: Json) => e.id === id)?.results.find((r: Json) => r.mode === mode && r.sampleRate === sr && r.style === style);
 const g023 = (id: string, mode: string) => gRes(genres023, id, 'default', mode);
 const gAuto = (id: string, mode: string) => gRes(genres, id, 'auto', mode);
-const gStyle = (e: Json, mode: string) => gRes(genres, e.id, e.style, mode);
+const gStyle = (e: Json, mode: string) => gRes(genres, e.id, e.style || 'default', mode);
 const pulseF = (r: Json | undefined) => r?.pulse?.fMeasure ?? null;
 const gLabel = (e: Json) => `${e.id.replace(/^genre-/, '').replace(/-a$/, ' A').replace(/-b$/, ' B')}`;
-const styleLabel = (id: string) => STYLE_PROFILES[id as StyleId]?.label ?? id;
+const styleLabel = (id: string) => STYLE_PROFILES[id as StyleId]?.label ?? id ?? '–';
 const meanOf = (xs: (number | null)[]) => mean(xs.filter((v): v is number => v !== null && Number.isFinite(v)));
 const genreRole = (role: string) => genreExcerpts.filter(e => e.role === role);
-const genreSongs = new Set(genreExcerpts.map(e => e.file ?? e.id.replace(/-[ab]$/, ''))).size;
 const styleAiF = meanOf(genreExcerpts.map(e => pulseF(gStyle(e, 'hybrid'))));
-const styleDspF = meanOf(genreExcerpts.map(e => pulseF(gStyle(e, 'dsp'))));
 const autoAiF = meanOf(genreExcerpts.map(e => pulseF(gAuto(e.id, 'hybrid'))));
 const old023AiF = meanOf(genreExcerpts.map(e => pulseF(g023(e.id, 'hybrid'))));
-const gatesPassed = genreExcerpts.filter(e => { const g = Object.values(e.gatesByStyle?.matching?.hybrid ?? {}); return g.length > 0 && g.every((v: any) => v.pass); }).length;
+const gates = genreExcerpts.map(e => Object.values<Json>(e.gatesByStyle?.matching?.hybrid ?? {})).filter(g => g.length);
+const gatesPassed = gates.filter(g => g.every(v => v.pass)).length;
 
 // Live QA (scripts/eval/live.ts): one excerpt, one segment per visualizer
 const liveResults: Json[] = liveAll?.results ?? [];
@@ -145,16 +144,18 @@ const liveSeg = liveResults.find(r => r.segment);
 const livePass = liveResults.filter(r => r.pass).length;
 const liveFirstPass = liveResults.filter(r => (r.rerun ? r.rerun.firstRun?.pass : r.pass)).length;
 const liveOffsets = liveResults.map(r => r.beat?.medianOffsetMs).filter((v: number) => Number.isFinite(v));
-const liveOffsetMedian = liveOffsets.length ? liveOffsets.toSorted((a, b) => a - b)[liveOffsets.length >> 1] : NaN;
+liveOffsets.sort((a, b) => a - b);
+const mid = Math.floor(liveOffsets.length / 2);
+const liveOffsetMedian = liveOffsets.length % 2 ? liveOffsets[mid] : (liveOffsets[mid - 1] + liveOffsets[mid]) / 2;
 
 function tiles(): string {
   const t = (value: string, label: string, sub: string) => `<div class="tile"><div class="tile-value">${value}</div><div class="tile-label">${label}</div><div class="tile-sub">${sub}</div></div>`;
   return `<div class="tiles">
-    ${t(f3(styleAiF), 'Pulse F-measure, matching style', `AI on · ${genreExcerpts.length} genre excerpts · gates passed on ${gatesPassed}/${genreExcerpts.length}`)}
-    ${t(f3(autoAiF), 'Pulse F-measure, Auto', 'AI on · same excerpts, default setting')}
-    ${t(f3(old023AiF), '0.23 engine', 'AI on · same excerpts')}
-    ${t(liveResults.length ? `${livePass}/${liveResults.length}` : '–', 'Visualizers pass live QA', liveResults.length ? `real app, real GPU, ${esc(liveExcerpt)} · first run ${liveFirstPass}/${liveResults.length}` : 'not run')}
-    ${t(Number.isFinite(liveOffsetMedian) ? `${f0(liveOffsetMedian)} ms` : '–', 'Live beat timing', 'median offset of fired beats vs reference')}
+    ${t(f3(styleAiF), 'Pulse F-measure, matching style', `AI on · ${genreExcerpts.length} genre excerpts · ${gates.length ? `gates passed on ${gatesPassed}/${gates.length} scored` : 'gates unavailable'}`)}
+    ${t(f3(autoAiF), 'Pulse F-measure, Auto', 'AI on · available Auto scores')}
+    ${t(f3(old023AiF), '0.23 engine', 'AI on · available baseline scores')}
+    ${t(liveResults.length ? `${livePass}/${liveResults.length}` : '–', 'Visualizers pass live QA', liveResults.length ? `${esc(liveExcerpt)} · first run ${liveFirstPass}/${liveResults.length}` : 'unavailable')}
+    ${t(Number.isFinite(liveOffsetMedian) ? `${f0(liveOffsetMedian)} ms` : '–', 'Live beat timing', 'median of per-renderer offsets')}
   </div>`;
 }
 
@@ -165,12 +166,12 @@ function architecture(): string {
     <text x="85" y="64">Microphone</text><text x="85" y="82">System audio</text><text x="85" y="100">Sendspin</text><text x="85" y="118" class="muted">?testAudio (dev)</text></g>
   <g class="box engine"><rect x="200" y="10" width="420" height="190" rx="8"/><text x="410" y="32" class="bt">AudioEngine · one AudioContext</text></g>
   <g class="box"><rect x="215" y="45" width="190" height="140" rx="6"/><text x="310" y="65" class="bt">AudioWorklet</text>
-    <text x="310" y="86">onset functions</text><text x="310" y="104">tempo (ACF + prior)</text><text x="310" y="122">predictive beat clock</text><text x="310" y="140">onsets · loudness</text><text x="310" y="158">log-mel frames</text><text x="310" y="176" class="muted">ScriptProcessor fallback</text></g>
+    <text x="310" y="86">onset functions</text><text x="310" y="104">tempo (ACF + prior)</text><text x="310" y="122">beat grid + heard hits</text><text x="310" y="140">onsets · loudness</text><text x="310" y="158">log-mel frames</text><text x="310" y="176" class="muted">ScriptProcessor fallback</text></g>
   <g class="box"><rect x="425" y="45" width="180" height="60" rx="6"/><text x="515" y="68" class="bt">Neural Worker</text><text x="515" y="88">beat_this small0 (ONNX)</text></g>
   <g class="box"><rect x="425" y="120" width="180" height="65" rx="6"/><text x="515" y="142" class="bt">Display path</text><text x="515" y="160">Auto Gain → analyser pool</text><text x="515" y="176" class="muted">(fftSize, smoothing)</text></g>
   <g class="box"><rect x="660" y="20" width="210" height="160" rx="8"/><text x="765" y="42" class="bt">VisualizerHost</text>
     <text x="765" y="64">one rAF loop</text><text x="765" y="82">resize · DPR · errors</text><text x="765" y="100">AudioFrame per frame</text><text x="765" y="118">beat · onsets · bands</text><text x="765" y="136">spectrum · waveform</text><text x="765" y="160" class="muted">dev probe (QA)</text></g>
-  <g class="box"><rect x="660" y="220" width="210" height="95" rx="8"/><text x="765" y="242" class="bt">56 renderer modules</text><text x="765" y="264">frame(audio, settings)</text><text x="765" y="282">resize · dispose</text><text x="765" y="300" class="muted">+ optional React overlay</text></g>
+  <g class="box"><rect x="660" y="220" width="210" height="95" rx="8"/><text x="765" y="242" class="bt">Renderer modules</text><text x="765" y="264">frame(audio, settings)</text><text x="765" y="282">resize · dispose</text><text x="765" y="300" class="muted">+ optional React overlay</text></g>
   <g class="box"><rect x="200" y="235" width="420" height="80" rx="8"/><text x="410" y="257" class="bt">React shell</text><text x="410" y="279">Header · Settings (Music style, Auto Gain, AI) · Sendspin bar</text><text x="410" y="297">picker · shuffle · crossfade stage · URL state</text></g>
   <path class="flow" d="M160,80 H213" marker-end="url(#arr)"/>
   <path class="flow" d="M405,75 H423" marker-end="url(#arr)"/><path class="flow" d="M425,95 H407" marker-end="url(#arr)"/>
@@ -201,16 +202,27 @@ function offsetHistogram(): string {
 
 function neuralSection(): string {
   const runs = genreExcerpts.map(e => gStyle(e, 'hybrid')).filter((r): r is Json => !!r?.neural);
-  if (!runs.length) return '<p class="muted">AI beat tracking evaluation not run.</p>';
+  if (!runs.length) return '<p class="muted">AI beat tracking evaluation unavailable.</p>';
+  // Archived runs store counts by kind. The current evaluator records individual decisions.
   const dec: Record<string, number> = {};
-  for (const r of runs) for (const [k, v] of Object.entries(r.neural?.decisions ?? {})) dec[k] = (dec[k] ?? 0) + (v as number);
-  const ms = mean(runs.map(r => r.neural?.avgMs).filter((v: number) => v > 0));
-  return `<p>Every ~5 s (2.5 s while settling) the network looks at the last 10 s and the arbiter decides:
-    <b>${dec.confirm ?? 0}</b> confirms (clock on the beat; the DSP may not jump phase for 12 s), <b>${dec.shift ?? 0}</b> metrical phase shifts,
-    <b>${dec.retime ?? 0}</b> octave re-timings and <b>${dec.none ?? 0}</b> abstentions (too few or inconsistent beats) over ${runs.length} genre excerpt runs (matching Music style, 44.1 kHz).
-    Inference averaged <b>${f0(ms)} ms</b> per 10 s window (WebAssembly, one thread, in Node; about 1 s in Chrome on this machine), in a Worker off the audio and render threads.</p>
-    ${parity ? `<p>Front-end parity with beat_this in Python (same audio, same model): log-mel mean absolute difference <b>${f3(parity.melMeanAbsDiff)}</b>
-    (mean level ${f2(parity.melMeanAbsRef)}), frame lag 0, and <b>${parity.peaksMatchedWithin1Frame}/${parity.pythonPeaks}</b> beat peaks identical within one 20 ms frame.</p>` : ''}`;
+  let totalMs = 0, windows = 0;
+  for (const { neural } of runs) {
+    if (Array.isArray(neural.decisions)) {
+      for (const { kind } of neural.decisions) dec[kind] = (dec[kind] ?? 0) + 1;
+    } else {
+      for (const [kind, count] of Object.entries(neural.decisions ?? {})) {
+        if (typeof count === 'number') dec[kind] = (dec[kind] ?? 0) + count;
+      }
+    }
+    if (neural.runs > 0 && Number.isFinite(neural.avgMs)) {
+      totalMs += neural.avgMs * neural.runs;
+      windows += neural.runs;
+    }
+  }
+  const ms = windows ? totalMs / windows : NaN;
+  return `<p>Across ${runs.length} hybrid runs the model recorded ${dec.confirm ?? 0} confirmations,
+    ${dec.shift ?? 0} phase shifts, ${dec.retime ?? 0} tempo changes and ${dec.none ?? 0} abstentions.
+    Mean reported inference time per window was ${f0(ms)} ms.</p>`;
 }
 
 function genreChart(mode: string, title: string): string {
@@ -225,31 +237,31 @@ function genreTable(): string {
   const rows = genreExcerpts.map(e => {
     const g = e.gatesByStyle?.matching?.hybrid ?? {};
     const fails = Object.entries(g).filter(([, v]: [string, any]) => !v.pass).map(([k]) => k);
-    const lv = (r: Json | undefined) => (r ? Math.max(r.levelChanges?.tempo ?? 0, r.levelChanges?.pulse ?? 0) : null);
+    const lv = (r: Json | undefined) => r?.levelChanges ? Math.max(r.levelChanges.tempo, r.levelChanges.pulse) : null;
     return `<tr><td>${esc(gLabel(e))}</td><td>${esc(e.role)}</td><td>${esc(styleLabel(e.style))}</td><td class="num">${e.expectedPulseBpm ?? 'either'}</td>
       <td class="num">${f3(pulseF(g023(e.id, 'dsp')))}</td><td class="num">${f3(pulseF(g023(e.id, 'hybrid')))}</td>
       <td class="num">${f3(pulseF(gAuto(e.id, 'dsp')))}</td><td class="num">${f3(pulseF(gAuto(e.id, 'hybrid')))}</td>
       <td class="num">${f3(pulseF(gStyle(e, 'dsp')))}</td><td class="num strong">${f3(pulseF(gStyle(e, 'hybrid')))}</td>
       <td class="num">${f3(gStyle(e, 'hybrid')?.trackingAmlt)}</td><td class="num">${lv(g023(e.id, 'hybrid')) ?? '–'} → ${lv(gStyle(e, 'hybrid')) ?? '–'}</td>
-      <td>${badge(!fails.length)}${fails.length ? ` <span class="muted small">${esc(fails.join(', '))}</span>` : ''}</td></tr>`;
+      <td>${Object.keys(g).length ? badge(!fails.length) : '–'}${fails.length ? ` <span class="muted small">${esc(fails.join(', '))}</span>` : ''}</td></tr>`;
   }).join('');
   return `<div class="scroll"><table><thead><tr><th>Excerpt</th><th>Role</th><th>Music style</th><th class="num">Pulse BPM</th>
     <th class="num">0.23 DSP</th><th class="num">0.23 AI</th><th class="num">Auto DSP</th><th class="num">Auto AI</th><th class="num">Style DSP</th><th class="num">Style AI</th>
-    <th class="num">Style AI AMLt</th><th class="num">Level changes (AI)</th><th>Gates (style, AI)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    <th class="num">Style AI AMLt</th><th class="num">Level changes (0.23 → style, AI)</th><th>Gates (style, AI)</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function liveGenreTable(): string {
-  if (!liveGenres.length) return '<p class="muted">Not run.</p>';
+  if (!liveGenres.length) return '<p class="muted">No excerpt results available.</p>';
   const rows = liveGenres.flatMap(run => (run.results ?? []).map((r: Json) => `<tr><td>${esc(gLabel({ id: run.excerpt }))}</td><td>${esc(styleLabel(run.style))}</td><td>${esc(r.id)}</td>
     <td>${badge(!!r.pass)}</td><td>${esc(r.why ?? (r.error ? 'error' : ''))}</td><td class="num">${f2(r.beat?.fMeasure)}</td><td class="num">${f0(r.beat?.medianOffsetMs)}</td>
     <td class="num">${f0(r.fpsClean)}</td><td class="num">${r.errors?.length ?? '–'}</td></tr>`)).join('');
   return `<div class="scroll"><table class="compact"><thead><tr><th>Excerpt</th><th>Music style</th><th>Visualizer</th><th>Result</th><th>Because</th>
     <th class="num">Fired-beat F</th><th class="num">Offset ms</th><th class="num">FPS</th><th class="num">Errors</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="muted">Same harness and rules as the live check above, AI on, ${liveGenres[0].seconds ?? 20} s after an ${liveGenres[0].warmup ?? 8} s warm-up; the fired beats are scored against the expected pulse (the half-time pulse for dubstep).</p>`;
+    <p class="muted">Each row records the named excerpt and style. The fired-beat score uses the expected pulse.</p>`;
 }
 
 function liveTable(): string {
-  if (!liveResults.length) return '<p class="muted">Live evaluation not run.</p>';
+  if (!liveResults.length) return '<p class="muted">Live evaluation unavailable.</p>';
   const lockCell = (l: Json) => (l ? `${f2(l.ratio)}${l.p < 0.05 ? '*' : ''}` : '–');
   const rows = liveResults.map(r => `<tr><td>${esc(r.id)}</td><td>${r.beatDriven ? 'beat' : 'continuous'}</td><td>${badge(!!r.pass)}</td><td>${esc(r.why ?? (r.error ? 'error' : ''))}${r.rerun ? `<br><span class="muted small">${r.rerun.seconds} s re-run · first ${r.rerun.firstRun?.seconds ?? 20} s: ${r.rerun.firstRun?.pass ? 'pass' : 'fail'}</span>` : ''}</td>
     <td class="num">${lockCell(r.lockMotion)}</td><td class="num">${lockCell(r.lockLum)}</td>
@@ -257,20 +269,38 @@ function liveTable(): string {
     <td class="num">${f2(r.beat?.fMeasure)}</td><td class="num">${f0(r.fpsClean)}</td><td class="num">${r.errors?.length ?? '–'}</td></tr>`).join('');
   return `<div class="scroll"><table class="compact"><thead><tr><th>Visualizer</th><th>Kind</th><th>Result</th><th>Because</th>
     <th class="num">Beat lock (motion) ×</th><th class="num">Beat lock (lum) ×</th><th class="num">Audio r</th><th>Strongest pair</th><th class="num">Fired-beat F</th><th class="num">FPS</th><th class="num">Errors</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="muted"><b>Beat lock</b>: modulation depth of the frame motion (or luminance) folded onto the reference beat grid, relative to grids in which every beat is independently jittered by up to half a period (1.00 = no locking; * = p &lt; 0.05, 200 draws). Phase-agnostic, so a smoothed or delayed reaction still counts.
-    <b>Audio r</b>: strongest correlation between a visual feature (luminance, motion) and an audio feature (level, bass, lit spectrum, kick envelope) in 250 ms bins; * = significant under a circular-shift permutation test that takes the same maximum over all 8 pairs.
-    Rules: beat-driven visualizers need beat lock ≥ 1.3×; continuous ones beat lock ≥ 1.1× or |r| ≥ 0.25 (both significant); all must render, move and log no errors.
-    <b>Fired-beat F</b> scores the frames in which the visualizer received <code>isBeat</code> against the reference (±70 ms); at low frame rates a frame simply lasts longer than the tolerance.
-    ${liveResults.some(r => r.rerun) ? 'Visualizers that failed the first run were measured again over a longer stretch of the same excerpt; both verdicts are shown.' : ''}
-    FPS measured with the probe's canvas read-back switched off. Renderer: ${esc(liveResults.find(r => r.renderer)?.renderer ?? 'n/a')}.</p>`;
+    <p class="muted">Beat lock compares motion or luminance with 200 jittered grids. A ratio of 1× indicates chance-level locking. Audio r is the strongest of eight correlations in 250 ms bins. Asterisks mark p &lt; 0.05. Beat-driven scenes require significant lock ≥ 1.3×. Continuous scenes require significant lock ≥ 1.1× or significant absolute correlation ≥ 0.25. All scenes must render, move and run without errors.</p>
+    <p class="muted">Fired-beat F uses ±70 ms. FPS excludes frame readback. Renderer · ${esc(liveResults.find(r => r.renderer)?.renderer ?? 'unknown')}</p>`;
 }
 
-const COUNT_WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
-const countWord = (n: number) => COUNT_WORDS[n] ?? String(n);
+function sourceTable(): string {
+  const sources: [string, Json | null][] = [
+    ['eval-genres.json', genres], ['eval-genres-v0.23.json', genres023], ['neural-parity.json', parity],
+    ['live-all.json', liveAll], ['live-deep.json', liveDeep], ['before-after.json', beforeAfter],
+    ['agc.json', agc], ['skill-proof.json', skillProof],
+    ...liveGenres.map((run): [string, Json] => [`Browser · ${run.excerpt}`, run]),
+  ];
+  const rows = sources.map(([label, run]) => `<tr><td>${esc(label)}</td><td>${run ? esc(run.generated ?? 'Undated') : 'Unavailable'}</td></tr>`);
+  return `<table><thead><tr><th>Input</th><th>Recorded date</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+
+function roleTable(): string {
+  const groups = [...new Set(genreExcerpts.map(e => e.role))].map(role => [role ?? 'Unspecified', genreRole(role)] as const);
+  const rows = [...groups, ['All excerpts', genreExcerpts] as const].map(([label, group]) => {
+    const scores = ['dsp', 'hybrid'].flatMap(mode => [
+      meanOf(group.map(e => pulseF(g023(e.id, mode)))),
+      meanOf(group.map(e => pulseF(gAuto(e.id, mode)))),
+      meanOf(group.map(e => pulseF(gStyle(e, mode)))),
+    ]);
+    return `<tr><td>${esc(label)}</td>${scores.map(v => `<td class="num">${f3(v)}</td>`).join('')}</tr>`;
+  });
+  return `<div class="scroll"><table><thead><tr><th>Role</th><th>0.23 DSP</th><th>Auto DSP</th><th>Style DSP</th>
+    <th>0.23 AI</th><th>Auto AI</th><th>Style AI</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+}
 
 function deepSection(): string {
   const res: Json[] = liveDeep?.results ?? [];
-  if (!res.length) return '<p class="muted">Deep evaluation not run.</p>';
+  if (!res.length) return '<p class="muted">Deep evaluation unavailable.</p>';
   const ids = [...new Set(res.map(r => r.id))];
   const segs = [...new Set(res.map(r => r.segment))];
   const clsFor = (seg: string) => ['s1', 's2', 's3'][segs.indexOf(seg)] ?? 's1';
@@ -312,12 +342,12 @@ function dumbbell(ids: string[], before: (number | null)[], after: (number | nul
     if (b !== null) s += `<circle class="dot s3" cx="${x(b)}" cy="${y}" r="5" data-tip="${esc(`${id} · before: ×${f2(b)}`)}"/>`;
     if (a !== null) s += `<circle class="dot s1" cx="${x(a)}" cy="${y}" r="5" data-tip="${esc(`${id} · after: ×${f2(a)}`)}"/>`;
   });
-  return s + '</svg>' + legend([{ name: 'Before (main)', cls: 's3' }, { name: 'After (this branch)', cls: 's1' }]);
+  return s + '</svg>' + legend([{ name: 'Before', cls: 's3' }, { name: 'After', cls: 's1' }]);
 }
 
 function beforeAfterSection(): string {
   const res: Json[] = beforeAfter?.results ?? [];
-  if (!res.length) return '<p class="muted">Before/after comparison not run.</p>';
+  if (!res.length) return '<p class="muted">Before/after comparison unavailable.</p>';
   const slices = [...new Set(res.map(r => r.slice))];
   return slices.map(sl => {
     const rs = res.filter(r => r.slice === sl);
@@ -332,7 +362,7 @@ function beforeAfterSection(): string {
 }
 
 function agcSection(): string {
-  if (!agc) return '<p class="muted">Auto Gain comparison not run.</p>';
+  if (!agc) return '<p class="muted">Auto Gain comparison unavailable.</p>';
   const rows = agc.results.map((r: Json) => `<tr><td>${esc(r.label)}</td><td class="num">${f3(r.meanLevel)}</td><td class="num">${f3(r.meanBass)}</td><td class="num">${f3(r.meanLum)}</td><td class="num">${f2(r.gainDb)}</td></tr>`).join('');
   return `<table><thead><tr><th>Condition</th><th class="num">Mean level (rms)</th><th class="num">Mean bass band</th><th class="num">Bars luminance</th><th class="num">Auto Gain (dB)</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
@@ -365,90 +395,53 @@ ul{color:var(--ink2);padding-left:20px}li{margin:4px 0}
 
 const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>VoltViz Audio Engine Report</title><style>${css}</style></head><body>
+<title>VoltViz · Audio evaluation reference · ${esc(version)}</title><style>${css}</style></head><body>
 <main>
-<p class="wordmark">VoltViz<span> Music Visualizer</span></p>
-<h1>Audio engine — evidence report, version ${esc(version)}</h1>
-<p class="muted">Earlier reports: ${PREVIOUS.map(p => `<a href="${p.file}">${p.version}</a> (${esc(p.note)})`).join(' · ')}.</p>
-<p class="muted">Generated ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC, built on commit <code>${commit}</code> · test material: ${genreExcerpts.length ? `${genreExcerpts.length} excerpts of ${genreSongs} songs` : 'excerpts of songs'} from the user's own music library across several genres (the audio is never committed; the manifest and the reference beats are) · rebuild with <code>npm run report</code>.</p>
+<p class="wordmark">VoltViz<span> / Reference</span></p>
+<h1>Audio evaluation results</h1>
+<p>Rendered ${new Date().toISOString()} with VoltViz ${esc(version)} at <code>${esc(commit)}</code>. This version identifies the report builder. Measurements can come from older builds. See <a href="#sources">input dates</a> before comparing results.</p>
+<nav aria-label="Report sections"><a href="#pulse">Pulse</a> · <a href="#timing">Timing</a> · <a href="#live">Visual response</a> · <a href="#sources">Sources and limits</a></nav>
+<p class="muted">A dash indicates missing data. Means include only recorded scores. Different columns can cover different excerpts.</p>
 ${tiles()}
-<div class="card"><p><b>Verdict.</b> ${genreExcerpts.length ? `With the matching Music style and AI beat tracking on, the engine follows the expected pulse with a mean F-measure of
-<b>${f3(styleAiF)}</b> over ${genreExcerpts.length} genre excerpts (Auto ${f3(autoAiF)}, the 0.23 engine ${f3(old023AiF)}; AI off ${f3(styleDspF)}). It passed every gate on ${gatesPassed} of ${genreExcerpts.length} excerpts; failures are listed below, not hidden.` : 'The offline beat evaluation has not been run.'}
-${liveResults.length ? `Live in the app on ${esc(liveExcerpt)}, fired beats land a median <b>${f0(liveOffsetMedian)} ms</b> from the reference and ${livePass} of ${liveResults.length} visualizers passed the live quality check${liveResults.some(r => r.rerun) ? ` (${liveFirstPass} in the first run; re-runs are marked in the table)` : ''}.` : ''}</p></div>
 
-<h2>1. Architecture</h2>
-<p>The audio engine and the visuals are now separate systems. Visualizers never touch Web Audio: they are plain renderer modules that receive one shared <code>AudioFrame</code> per animation frame (beats, onsets, bands, spectra, waveforms). The engine owns one AudioContext per session; the complete beat analysis runs on the audio thread at a fixed hop, independent of the render frame rate.</p>
-<div class="card">${architecture()}</div>
-<ul><li><b>Before:</b> 56 components each created their own AudioContext and analysers (two during a crossfade), with six different ad-hoc kick/beat detectors and no tempo tracking.</li>
-<li><b>After:</b> one engine, one analysis, predicted beats that fire in the frame they become audible, shared analysers keyed by FFT size/smoothing so every visualizer still reads exactly the data it was tuned on, Auto Gain and AI beat tracking as user toggles.</li></ul>
+<h2 id="pulse">Pulse accuracy at 44.1 kHz</h2>
+${genreExcerpts.length ? `<p>${genreExcerpts.length} recorded excerpts. F-measure combines precision and recall within ±70 ms of the chosen pulse. AMLt measures continuity and allows alternative metrical levels. Gate results use the matching style with AI enabled.</p>
+<div class="card"><h3>AI Beat Tracking enabled</h3>${genreChart('hybrid', 'Pulse F-measure with AI')}
+<h3>DSP only</h3>${genreChart('dsp', 'Pulse F-measure with DSP')}</div>
+<h3>Mean pulse F by evaluation role</h3>
+<p>Two halves of a song share the same recording. A weak check can reveal a problem within a song but cannot establish performance on independent music.</p>
+${roleTable()}
+<details open><summary>Scores and acceptance checks by excerpt</summary>${genreTable()}</details>` : '<p>Offline scores unavailable.</p>'}
 
-<h2>2. Ground truth</h2>
-<p>Reference beats come from two independent state-of-the-art offline trackers with unrelated architectures: <b>madmom</b> (RNN + DBN, primary) and <b>beat_this</b> (transformer, ISMIR 2024, cross-check). A 10-second window is scored only when both agree (F ≥ 0.9 at ±70 ms) <i>at any metrical level</i> (they disagree on 77 vs 154 BPM for parts of the rock song and on 70 vs 140 for parts of the dubstep). librosa was tried and rejected: it lost the beat after ~30 s.</p>
-<p>Each excerpt is streamed causally in 128-sample blocks — exactly as the AudioWorklet receives audio — at 44.1 and 48 kHz; scores cover the unambiguous windows after a ${genres?.warmupS ?? 5} s warm-up. F = F-measure at ±70 ms; AMLt = continuity allowing off-beat/double/half metrical levels.
-Kick-driven music has the hard cases: pickup hits just before the beat, rolling basslines that fill the off-beats and loud off-beat hats. Low-frequency onsets are fooled by the pickups and the band above 6 kHz by the hats; that is why the engine takes its beat phase from the 150 Hz – 6 kHz band.</p>
-
-<h2>3. Beat accuracy across genres: the Music style setting</h2>
-<p>The 0.23 engine was tuned on four-on-the-floor dance music (130–147 BPM, tempo-synced). On other music it made two kinds of mistakes: <b>wrong speed</b> (a 3:2 or 4:3 relative of the tempo, double/half flapping between the AI and the DSP clock, or flashing at 140 on dubstep that is felt at 70) and <b>lost beats</b> (confidence gates tuned on dance music that reject the beat of dense or soft music). The fix is a <b>Music style</b> setting, Auto by default, plus engine changes that help every style.</p>
-<ul>
-<li><b>Music style</b> (Settings, <code>?style=</code>): Auto · ${Object.values(STYLE_PROFILES).filter(p => p.id !== 'auto').map(p => esc(p.label)).join(' · ')}. A style sets the tempo range and prior (which metrical level wins a tie) and when effects follow the <b>half-time pulse</b>. Settings shows what the engine follows right now.</li>
-<li><b>Half-time pulse</b>: the tracker keeps its steadiest level (140 for dubstep) and fires every other beat, on the parity with the stronger accents (kick on 1, snare on 3). The Dubstep, drum &amp; bass, trap style always does this above 110 BPM; the rock style when the accents alternate; Auto and the hip-hop style only on unmistakable evidence (nothing, and no kick, on every other beat for ~7 s), so a DJ's half-time build-up still flashes on every beat.</li>
-<li><b>Tempo</b>: a beat period must repeat by itself (half-time drums are tracked at the rate of their hits); 4:3 jumps away from a tempo followed with confidence need the same evidence as 3:2 jumps; returning to a recently confident tempo is always allowed; a clock that its own estimate out-votes for 6 s without confidence may re-time.</li>
-<li><b>AI beat tracking</b>: after a confirm or re-time the DSP may not make a metrical tempo jump (octave, 3:2, 4:3) for 30 s (the phase lock stays 12 s) — this ended the 154 ↔ 77 BPM flapping on the rock song; the network may also re-time a clock stuck on a 4:3 relative or wandering without confidence, but only when the DSP's own tempo estimate does not back the clock (the network makes 4:3 errors too).</li>
-<li><b>Confidence</b>: for Auto and the genre styles the periodicity gates start lower (vocals and melody dilute the periodicity of an audible beat); the House, techno, trance style keeps the 0.23 gates. When no beat is confident, effects fall back to kick hits and, except for the dance styles, also to snare/strum hits.</li>
-</ul>
-<p><b>Test material.</b> ${genreExcerpts.length ? `${genreSongs} songs from the user's library (dubstep, hardcore, Dutch rap, two relaxing songs, a rock song), each split into a first half used for tuning and a second half evaluated afterwards (“weak check”: not independent, the same song). The audio is not distributed; the manifest and the reference beats are in the repository.` : 'not evaluated.'} References as in section 2. The expected pulse per excerpt is part of the manifest: the user's choice for dubstep is the half-time pulse (bar beats 1 and 3 from madmom's downbeats); for rap either level counts. Gates: pulse F ≥ 0.80 (0.70 for the ballads), continuity AMLt ≥ 0.90, |median offset| ≤ 20 ms, at most one tempo/pulse level change after 15 s.</p>
-${genreExcerpts.length ? `<div class="card"><h4>AI beat tracking on (hybrid)</h4>${genreChart('hybrid', 'Pulse F-measure per genre excerpt, AI on')}
-<h4>AI beat tracking off (DSP only)</h4>${genreChart('dsp', 'Pulse F-measure per genre excerpt, AI off')}</div>
-<details open><summary>Table</summary>${genreTable()}</details>
-<p class="muted">Dubstep B (the second half of the dubstep song) is not half-time: measured on the audio, its kick stays on bar beat 1 but the snare moves to beats 2 and 4. The half-time reference (bar beats 1 and 3, fixed in the manifest before this half was looked at) therefore does not apply there; with the Dubstep style the engine follows the snares on 2 and 4 (pulse F ${f3(gStyle(genreExcerpts.find(e => e.id === 'genre-dubstep-b') ?? {}, 'dsp')?.pulse?.alternatives?.find((a: Json) => a.name.includes('2+4'))?.fMeasure)} against that parity, AI off). The number is left as measured.</p>
-<p>Means over the tuning halves, AI on: 0.23 <b>${f3(meanOf(genreRole('tuning').map(e => pulseF(g023(e.id, 'hybrid')))))}</b>, Auto <b>${f3(meanOf(genreRole('tuning').map(e => pulseF(gAuto(e.id, 'hybrid')))))}</b>, matching style <b>${f3(meanOf(genreRole('tuning').map(e => pulseF(gStyle(e, 'hybrid')))))}</b>; weak-check halves: 0.23 <b>${f3(meanOf(genreRole('weak check').map(e => pulseF(g023(e.id, 'hybrid')))))}</b>, Auto <b>${f3(meanOf(genreRole('weak check').map(e => pulseF(gAuto(e.id, 'hybrid')))))}</b>, matching style <b>${f3(meanOf(genreRole('weak check').map(e => pulseF(gStyle(e, 'hybrid')))))}</b>.
-AI off: 0.23 ${f3(meanOf(genreExcerpts.map(e => pulseF(g023(e.id, 'dsp')))))}, Auto ${f3(meanOf(genreExcerpts.map(e => pulseF(gAuto(e.id, 'dsp')))))}, matching style ${f3(styleDspF)} (all excerpts).</p>` : '<p class="muted">Genre evaluation not run.</p>'}
-
-<h3>Timing of detected beats</h3>
-<div class="card">${offsetHistogram()}<p class="muted small">Signed offset of matched beats against the expected pulse (matching Music style, AI on, 44.1 kHz, all genre excerpts), 5 ms bins from −70 to +70 ms. The clock is predictive: beats are emitted at the predicted time, not one detection delay later.</p></div>
-
-<h3>AI beat tracking</h3>
+<h2 id="timing">Timing and model decisions</h2>
+<p>Signed offsets compare matched pulse timestamps with reference beats for the matching style with AI enabled at 44.1 kHz. A negative value means early. The distribution excludes unmatched events and display latency.</p>
+<div class="card">${offsetHistogram()}</div>
 ${neuralSection()}
+${parity ? `<p>Separate Python parity check · mean absolute log-mel difference ${f3(parity.melMeanAbsDiff)} at mean level ${f2(parity.melMeanAbsRef)}. Generated peaks matched ${f0(parity.peaksMatchedWithin1Frame)} of ${f0(parity.pythonPeaks)} reference peaks within one 20 ms frame.</p>` : ''}
 
-<h2>4. Visualizers in the running app</h2>
-<p>Each visualizer below was run in the real app (Chrome, real GPU, 1280 × 720) on ${liveSeg ? `the ${esc(liveSeg.segment)} section (from ${liveSeg.start} s) of ` : ''}${esc(liveExcerpt)} via the dev-only test source, with a probe that reads the rendered frame in the same task as the render. Measured: the beats the engine fired on screen against the reference, whether the picture changes on the beat, whether it follows the audio level, frame rate and console errors.</p>
+<h2 id="live">Visual response</h2>
+<h3>Renderer checks</h3>
+${liveResults.length ? `<p>Input · ${esc(liveExcerpt)}${liveSeg ? ` · ${esc(liveSeg.segment)}` : ''}. The score compares frames that received a beat with the reference. Frame rate affects delivery.</p>` : ''}
 ${liveTable()}
-
-<h3>Other genres, with the matching Music style</h3>
-<p>Four visualizers (Raw Audio, Dutch Grid, Poly Sphere, Halftone Pulse) played genre excerpts in the real app with the matching Music style.</p>
+<h3>Browser checks by excerpt</h3>
 ${liveGenreTable()}
-
-<h3>Deep dive: ${liveDeep?.results?.length ? `${countWord(new Set(liveDeep.results.map((r: Json) => r.id)).size)} beat-heavy visualizers, ${countWord(new Set(liveDeep.results.map((r: Json) => r.segment)).size)} sections of ${liveDeep.excerpt ? `the ${esc(gLabel({ id: liveDeep.excerpt }))} excerpt` : 'the excerpt'}` : 'beat-heavy visualizers'}</h3>
-<p>Curves: frame-to-frame motion folded onto the reference beats (0 = the beat, 0.5 = half-way), relative to its mean. A flat line at 1 means the picture ignores the beat; a peak means it moves on the beat. Snapshots were captured in the exact render frame in which a beat fired, and half-way between beats.</p>
+<h3>Motion through the beat cycle</h3>
+${liveDeep?.results?.length ? '<p>Each curve shows motion relative to its mean. Phase zero marks a reference beat and 0.5 marks the midpoint to the next beat.</p>' : ''}
 ${deepSection()}
-
-<h3>Before vs after</h3>
-<p>The deep-dive visualizers plus the slow and weakly reacting ones, in the old app (build of <code>main</code>) and the new app, fed the same audio through the Microphone path (Chrome fake capture) and measured by the same injected frame probe. Value: peak of the beat-aligned motion response (best 150 ms window between −100 and +250 ms, relative to the mean; 1.00 = none) and its lag.
-The fake-capture start is only known to within some tens of milliseconds, so the lags share an unknown common offset; only the difference between before and after is meaningful.
-Frame rates are identical before and after for the slow visualizers (their cost is their own drawing, e.g. large canvas shadow blurs), so low frame rates are not a regression.</p>
+<h3>Comparison between builds</h3>
+${beforeAfter?.results?.length ? '<p>Read the peak response together with its lag. Microphone capture can shift the time origin across runs.</p>' : ''}
 ${beforeAfterSection()}
-
 <h3>Auto Gain</h3>
-<p>Bars on the same excerpt at normal level and attenuated by 18 dB (a quiet microphone), with Auto Gain off and on.</p>
 ${agcSection()}
+${skillProof?.steps?.length ? `<h3>Scaffold fixture</h3><p><code>${esc(skillProof.command)}</code></p>
+<ul>${skillProof.steps.map((s: Json) => `<li>${esc(s.step)} · ${badge(s.ok)}</li>`).join('')}</ul>` : ''}
 
-<h2>5. The new-visualizer skill</h2>
-${skillProof ? `<p>${esc(skillProof.summary).replace(/`([^`]+)`/g, '<code>$1</code>')}</p>` : '<p class="muted">Not yet verified.</p>'}
-
-<h2>6. Known limitations</h2>
-<ul>
-<li>DSP-only mode (AI beat tracking off or unavailable) is clearly weaker (see the DSP columns): it can lock onto the off-beat or a pickup hit; the neural arbiter exists for exactly these cases.</li>
-<li>The network runs every ~5 s on a 10 s window; after a start or a hard cut the beat can take several seconds to become confident (the report's live runs start mid-song).</li>
-<li>With Auto, slow music (&lt; 90 BPM) may be tracked at double time and half-time dubstep flashes on every 140 BPM beat (dance-music prior; Auto only goes half-time on unmistakable evidence). The Music style setting fixes both: Acoustic, chill, ballads and Dubstep, drum &amp; bass, trap.</li>
-<li>Without AI beat tracking, soft and phase-ambiguous songs stay weak: on one relaxing song the two reference trackers themselves sit half a beat apart for the first minute, and the DSP clock follows the other one; the AI resolves it. Rap with sparse drums and dense vocals is the hardest material for both modes (see the table).</li>
-<li>The genre evaluation has one or two songs per genre, and its second halves are not independent of the tuning halves; treat the genre numbers as indicative.</li>
-<li>Frame rates depend on the GPU. On the integrated GPU used here several visualizers run below 30 fps in both the old and the new app (e.g. Sheet Music ~8, Fractal Orb ~9, Tunnel ~17, Cyber City ~19): their cost is their own drawing (large canvas shadow blurs, raymarched shaders). Replacing canvas <code>shadowBlur</code> with a cheaper glow would help a lot but changes the look, so it was left for a follow-up.</li>
-${liveResults.length > livePass ? `<li>${liveResults.length - livePass} visualizers do not meet the live criteria: ${liveResults.filter(r => !r.pass).map(r => esc(r.id)).join(', ')}. They render without errors, but within ${liveAll?.seconds ?? 20} s of music their picture either reacts in ways this measurement cannot resolve (random glitch triggers, slow block-by-block animation, few frames per second) or reacts weakly${beforeAfter ? '; the before/after measurements show the same behaviour in the old app' : ''}.</li>` : ''}
-<li>Some visualizers keep pre-existing quirks on purpose (unchanged look), e.g. audio-modulated speeds multiplied by elapsed time in AnunakiSphere, AuroraWaves, CyberCity, Shambhala and HexGlobe clouds.</li>
-</ul>
-
-<h2>7. Reproduce</h2>
-<p><code>npm run eval:prepare</code> (cuts the genre excerpts from <code>$VOLTVIZ_MUSIC_DIR</code>, default <code>~/Music</code>) · <code>uv run scripts/eval/reference.py …</code> (reference beats) · <code>npm run eval:beats</code> · <code>npm run test:unit</code> · <code>npm test</code> · <code>npm run eval:live</code> (dev server on :3101) · <code>npm run eval:before-after</code> · <code>npm run report</code>. Heavy jobs were run under a memory cap (<code>systemd-run --user --scope -p MemoryMax=…</code>).</p>
+<h2 id="sources">Sources and limits</h2>
+<p>These are saved inputs. Rendering this page performs no analysis. Compare scores only after checking the material, expected pulse, scoring rules and date of each input.</p>
+${sourceTable()}
+<details><summary>Current signal path</summary>${architecture()}</details>
+<p><a href="../reference/evaluation.md">Metric definitions</a> · <a href="../how-to/evaluate-music.md">Run an evaluation</a> · <a href="../explanation/signal-path.md">Signal path</a></p>
+<p>Historical studies · ${PREVIOUS.map(p => `<a href="${p.file}">${p.version}</a> (${esc(p.note)})`).join(' · ')}</p>
 </main>
 <div id="tip" role="tooltip"></div>
 <script>

@@ -18,13 +18,14 @@ declare class AudioWorkletProcessor {
 class VoltvizAnalysisProcessor extends AudioWorkletProcessor {
   private readonly core: AnalysisCore;
 
-  constructor(options: { processorOptions?: { neural?: boolean; style?: StyleId } }) {
+  constructor(options: { processorOptions?: { neural?: boolean; style?: StyleId; history?: boolean } }) {
     super(options);
     this.core = new AnalysisCore(
       sampleRate,
       (m, transfer) => this.port.postMessage(m, transfer ?? []),
       !!options.processorOptions?.neural,
       options.processorOptions?.style,
+      options.processorOptions?.history ?? true,
     );
     this.port.onmessage = (e: MessageEvent<EngineToHost>) => this.core.onMessage(e.data);
   }

@@ -421,7 +421,7 @@ const RawAudio: VisualizerFactory = ({ container }) => {
       if (beatHit(audio)) {
         hitStrength = beatStrength(audio);
         // an accent (no confident tempo) is a weaker hit by design: flash it at its strength
-        beatFlash = audio.beat.isBeat ? 1 : hitStrength;
+        beatFlash = hitStrength;
         beatSource = audio.beat.isBeat ? 'heard beat' : `accent ${fmt(hitStrength)} (no tempo)`;
         strengthFlash = hitStrength;
       } else {

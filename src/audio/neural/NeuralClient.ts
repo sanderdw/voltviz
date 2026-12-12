@@ -16,19 +16,31 @@ export class NeuralClient {
   private nextId = 1;
   private pending = new Map<number, (a: { beat: Float32Array; downbeat: Float32Array } | null) => void>();
 
+  constructor(private readonly onUnavailable: () => void, private readonly onReady?: () => void) {}
+
   start(): void {
-    if (this.worker || this.status === 'unsupported') return;
+    if (this.worker) return;
     if (typeof Worker === 'undefined' || typeof WebAssembly === 'undefined') {
       this.status = 'unsupported';
+      this.onUnavailable();
       return;
     }
     this.status = 'loading';
-    const worker = new Worker(new URL('./neural.worker.ts', import.meta.url), { type: 'module' });
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./neural.worker.ts', import.meta.url), { type: 'module' });
+    } catch (error) {
+      this.fail(String(error));
+      return;
+    }
     this.worker = worker;
     worker.onmessage = (e: MessageEvent) => {
+      if (this.worker !== worker) return;
       const m = e.data;
-      if (m.type === 'ready') this.status = 'ready';
-      else if (m.type === 'result') {
+      if (m.type === 'ready') {
+        this.status = 'ready';
+        this.onReady?.();
+      } else if (m.type === 'result') {
         this.lastMs = m.ms;
         this.busy = false;
         this.pending.get(m.id)?.({ beat: m.activation, downbeat: m.downbeat });
@@ -37,7 +49,9 @@ export class NeuralClient {
         this.fail(m.message);
       }
     };
-    worker.onerror = ev => this.fail(ev.message || 'worker error');
+    worker.onerror = ev => {
+      if (this.worker === worker) this.fail(ev.message || 'worker error');
+    };
     const modelUrl = new URL('models/beat_this_small0.onnx', document.baseURI).href;
     worker.postMessage({ type: 'init', modelUrl, wasmUrl: new URL(wasmUrl, document.baseURI).href });
   }
@@ -57,10 +71,9 @@ export class NeuralClient {
   private fail(message: string): void {
     console.warn('VoltViz: beat model unavailable, falling back to DSP-only beat tracking:', message);
     this.error = message;
+    this.stop();
     this.status = 'error';
-    this.busy = false;
-    for (const cb of this.pending.values()) cb(null);
-    this.pending.clear();
+    this.onUnavailable();
   }
 
   stop(): void {

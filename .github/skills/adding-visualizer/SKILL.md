@@ -15,13 +15,15 @@ engine, the render loop, resizing, DPR, crossfades and error isolation are all h
 
 A new visualizer has to stand next to the best ones in the picker. Decide what it should look
 like; that picks the renderer. No renderer is the default, and the quality bar is the same for
-all of them.
+all of them. Before you settle on the idea, read `docs/explanation/design-lessons.md`: what the
+owner picked when two models built the same visualizer (keep what the name promises, no people,
+when to keep the original).
 
 | The look | Renderer | Copy from | Guide |
 |---|---|---|---|
-| **Flat and graphic**: lines, grids, text, simple shapes, line art, or built from an image | Canvas 2D: `mountCanvas2D` (`lib/canvas2d.ts`) | Dutch Grid (lines, `fillText`, `shadowBlur`), PolySphere (a 3D-looking wireframe from plain 2D lines), Vinyl (album art: `drawImage`, rotation, blend modes, filters), Glitch Databend (`getImageData`/`putImageData`: real byte-level corruption) | `.github/docs/2d-visualizers.md` |
-| **Light on a screen**: glow, bloom, haze, refraction, per-pixel effects over the whole screen, thousands of particles or shapes | Raw WebGL2 (`startGL`, `lib/webgl2.ts`) or three.js (`lib/three.ts`) | Oscilloscope, Blob Tracker (raw WebGL2); Laser Show, Kaleidoscope, Halftone Pulse (three.js) | `.github/docs/2d-visualizers.md` |
-| **A place or an object you film**: depth, a moving camera, materials, a light you can point at | Raw WebGL2 | Tesla Coil, Kinetic Pin-Mirrors, Lamp Theatre; Cymatics and Kintsugi for simulation and state that adds up | `.github/docs/3d-environments.md` |
+| **Flat and graphic**: lines, grids, text, simple shapes, line art, or built from an image | Canvas 2D: `mountCanvas2D` (`lib/canvas2d.ts`) | Dutch Grid (lines, `fillText`, `shadowBlur`), PolySphere (a 3D-looking wireframe from plain 2D lines), Vinyl (album art: `drawImage`, rotation, blend modes, filters), Glitch Databend (`getImageData`/`putImageData`: real byte-level corruption) | `docs/how-to/2d-visualizers.md` |
+| **Light on a screen**: glow, bloom, haze, refraction, per-pixel effects over the whole screen, thousands of particles or shapes | Raw WebGL2 (`startGL`, `lib/webgl2.ts`) or three.js (`lib/three.ts`) | Oscilloscope, Blob Tracker (raw WebGL2); Laser Show, Kaleidoscope, Halftone Pulse (three.js) | `docs/how-to/2d-visualizers.md` |
+| **A place or an object you film**: depth, a moving camera, materials, a light you can point at | Raw WebGL2 | Tesla Coil, Kinetic Pin-Mirrors, Lamp Theatre; Cymatics and Kintsugi for simulation and state that adds up | `docs/how-to/3d-environments.md` |
 
 **Canvas 2D is the right choice** for flat, vector and typographic looks (building crisp lines and
 text in WebGL is extra work and looks no better), for compositing images, and for CPU pixel tricks
@@ -128,7 +130,7 @@ never write into them.
 
 1. **Never multiply an audio-modulated value by elapsed time.** Use a phase accumulator:
    `phase += dt * speed * (0.3 + level)` — the same kick has the same effect after 10 s and
-   after 10 minutes (see `.github/docs/audio-reactivity-patterns.md`).
+   after 10 minutes (see `docs/how-to/audio-reactivity-patterns.md`).
 2. **Use `dt`** for smoothing and decays (`x += (target - x) * Math.min(1, dt * 10)`,
    `pulse *= Math.exp(-dt / 0.15)`) so the look does not depend on the frame rate.
 3. **Trigger beat effects with `beatHit(audio)`**, not with your own threshold on the bass —

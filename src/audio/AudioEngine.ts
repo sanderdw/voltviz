@@ -13,7 +13,7 @@
 import type { AnalyzerEvent, AnalyzerState } from './core/Analyzer';
 import { DEFAULT_STYLE } from './core/styles';
 import { AnalyserPool } from './host/analyserPool';
-import type { HostToEngine } from './host/protocol';
+import type { HostToEngine, NeuralRequestMessage } from './host/protocol';
 import { createScriptProcessorHost, createWorkletHost, type AnalysisHost } from './host/scriptProcessorHost';
 import workletUrl from './host/analysis.worklet.ts?worker&url';
 import { NeuralClient } from './neural/NeuralClient';
@@ -21,6 +21,17 @@ import type { AudioFrame, AudioInput, Bands, BeatInfo, EngineOptions, OnsetInfo,
 
 const ONSET_TAU = 0.15;
 const HISTORY = 256;
+// An impulse this old has already decayed. Never replay a hidden tab's backlog.
+const EVENT_MAX_AGE = 0.25;
+
+/**
+ * Allow detected media-element events up to half a frame early to compensate
+ * for time between drawing and presentation. Actual display timing varies.
+ * Captured audio has already been heard and needs no presentation lead.
+ */
+export function frameEventLead(captured: boolean, dt: number): number {
+  return captured ? 0 : Math.min(Math.max(0, dt), 1 / 30) * 0.5;
+}
 
 type OnsetKind = 'kick' | 'snare' | 'hat';
 
@@ -32,7 +43,15 @@ export class AudioEngine {
   private readonly gainNode: GainNode;
   private readonly pool: AnalyserPool;
   private host: AnalysisHost | null = null;
-  private readonly neural = new NeuralClient();
+  private readonly neural = new NeuralClient(
+    () => {
+      this.pendingNeural = null;
+      this.host?.send({ type: 'neuralActive', active: false });
+    },
+    () => this.flushPendingNeural(),
+  );
+  private pendingNeural: NeuralRequestMessage | null = null;
+  private historyEnabled = false;
   private options: EngineOptions;
   private disposed = false;
 
@@ -100,13 +119,13 @@ export class AudioEngine {
     let host: AnalysisHost;
     if (this.context.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
       try {
-        host = await createWorkletHost(this.context, workletUrl, this.options.neural, this.style, onMessage);
+        host = await createWorkletHost(this.context, workletUrl, this.options.neural, this.style, onMessage, this.historyEnabled);
       } catch (err) {
         console.warn('VoltViz: AudioWorklet unavailable, using ScriptProcessor fallback', err);
-        host = createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage);
+        host = createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage, this.historyEnabled);
       }
     } else {
-      host = createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage);
+      host = createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage, this.historyEnabled);
     }
     if (this.disposed) {
       host.dispose();
@@ -123,6 +142,7 @@ export class AudioEngine {
 
   /** The source says a new song started (e.g. Sendspin track metadata): restart the beat search. */
   notifySongChange(): void {
+    this.pendingNeural = null;
     this.host?.send({ type: 'songChange' });
   }
 
@@ -133,13 +153,29 @@ export class AudioEngine {
 
   setOptions(options: Partial<EngineOptions>): void {
     const style = this.style;
+    const wasNeural = this.options.neural;
     this.options = { ...this.options, ...options };
     if (this.style !== style) this.host?.send({ type: 'style', style: this.style });
-    if (options.neural !== undefined) {
+    if (options.neural !== undefined && options.neural !== wasNeural) {
+      this.pendingNeural = null;
       this.host?.send({ type: 'neuralActive', active: options.neural });
       if (options.neural) this.neural.start();
       else this.neural.stop();
     }
+  }
+
+  private runNeuralRequest(m: NeuralRequestMessage): void {
+    this.neural.run(m.frames).then(out => {
+      if (out && this.options.neural && this.host && !this.disposed) {
+        this.host.send({ type: 'neuralResult', t0: m.t0, validFrom: m.validFrom, activation: out.beat, downbeat: out.downbeat });
+      }
+    });
+  }
+
+  private flushPendingNeural(): void {
+    const req = this.pendingNeural;
+    this.pendingNeural = null;
+    if (req && this.options.neural && !this.disposed && this.host) this.runNeuralRequest(req);
   }
 
   private onHostMessage(m: HostToEngine): void {
@@ -148,31 +184,45 @@ export class AudioEngine {
       this.state = m.state;
       this.ctxOffset = m.ctxOffset;
       this.latency = Math.max(0, this.context.currentTime - (m.state.time + m.ctxOffset));
-      for (const e of m.events) this.queue.push(e);
-      this.pushHistory(m.phase, m.kick, m.threshold, m.events);
+      for (const e of m.events) if (e.type !== 'beat') this.queue.push(e);
+      // rAF can stop while analysis keeps running. Bound the queue at the source.
+      if (this.queue.length > 128) this.queue.splice(0, this.queue.length - 128);
+      if (m.phase.length) this.pushHistory(m.phase, m.kick, m.threshold, m.events);
     } else if (m.type === 'neuralRequest') {
       if (!this.options.neural) return;
-      this.neural.run(m.frames).then(out => {
-        if (out && this.host && !this.disposed) {
-          this.host.send({ type: 'neuralResult', t0: m.t0, validFrom: m.validFrom, activation: out.beat, downbeat: out.downbeat });
-        }
-      });
+      if (this.neural.status === 'loading') {
+        this.pendingNeural = m;
+        return;
+      }
+      this.runNeuralRequest(m);
     } else if (m.type === 'error') {
       console.error('VoltViz audio engine:', m.message);
     }
   }
 
   private pushHistory(phase: Float32Array, kick: Float32Array, threshold: Float32Array, events: AnalyzerEvent[]): void {
-    const n = phase.length;
-    if (!n) return;
+    const len = phase.length;
+    if (!len) return;
     const h = this.hist;
-    const shift = (a: Float32Array | Uint8Array) => a.copyWithin(0, n);
-    shift(h.phase); shift(h.kick); shift(h.threshold); shift(h.beats);
-    h.phase.set(phase, HISTORY - n);
-    h.kick.set(kick, HISTORY - n);
-    h.threshold.set(threshold, HISTORY - n);
-    h.beats.fill(0, HISTORY - n);
-    if (events.some(e => e.type === 'hit')) h.beats[HISTORY - 1] = 1;
+    const n = Math.min(len, HISTORY);
+    const srcOff = len - n;
+    if (n < HISTORY) {
+      h.phase.copyWithin(0, n);
+      h.kick.copyWithin(0, n);
+      h.threshold.copyWithin(0, n);
+      h.beats.copyWithin(0, n);
+    }
+    const dst = HISTORY - n;
+    h.phase.set(srcOff ? phase.subarray(srcOff) : phase, dst);
+    h.kick.set(srcOff ? kick.subarray(srcOff) : kick, dst);
+    h.threshold.set(srcOff ? threshold.subarray(srcOff) : threshold, dst);
+    h.beats.fill(0, dst);
+    for (let i = 0; i < events.length; i++) {
+      if (events[i].type === 'hit') {
+        h.beats[HISTORY - 1] = 1;
+        break;
+      }
+    }
   }
 
   /**
@@ -214,20 +264,28 @@ export class AudioEngine {
     // --- beats and onsets ------------------------------------------------------------------
     // Everything the analysis heard, in the first frame in which it is audible: onsets, and
     // hits (a kick or snare on the beat grid), which fire the beat. Nothing is predicted.
-    const keep: AnalyzerEvent[] = [];
+    let keep = 0;
+    let hitStrength = 0;
     let isBeat = false;
     let hitBar = -1;
     let accent = 0;
-    for (const o of Object.values(this.onsetState)) o.fresh = false;
-    for (const e of this.queue) {
+    const frameLead = frameEventLead(this.captured, dt);
+    const deliverUntil = ctxNow + frameLead;
+    this.onsetState.kick.fresh = false;
+    this.onsetState.snare.fresh = false;
+    this.onsetState.hat.fresh = false;
+    for (let i = 0; i < this.queue.length; i++) {
+      const e = this.queue[i];
       const at = e.time + this.ctxOffset;
-      if (at > ctxNow) {
-        keep.push(e);
+      if (at < ctxNow - EVENT_MAX_AGE) continue;
+      if (at > deliverUntil) {
+        if (at < ctxNow + 2) this.queue[keep++] = e;
         continue;
       }
       if (e.type === 'hit') {
         isBeat = true;
         hitBar = e.bar;
+        hitStrength = e.strength;
         this.lastBeatAt = at;
         this.beatConfidence = e.confidence;
       } else if (e.type === 'accent') {
@@ -239,8 +297,7 @@ export class AudioEngine {
         o.fresh = true;
       }
     }
-    // drop stale events (e.g. after a tab was hidden)
-    this.queue = keep.filter(e => e.time + this.ctxOffset < ctxNow + 2);
+    this.queue.length = keep;
 
     // The pulse is what beat effects follow: every tracked beat, or every other one on a
     // half-time pulse. period/bpm describe the pulse; tempo is the tracked tempo; phase runs
@@ -265,7 +322,7 @@ export class AudioEngine {
       tempo: st?.bpm ?? 0,
       divisor,
       confidence: isBeat ? this.beatConfidence : st && !st.silent ? st.confidence : 0,
-      strength: st && !st.silent ? st.beatStrength : 0,
+      strength: isBeat ? hitStrength : st && !st.silent ? st.beatStrength : 0,
       accent: isBeat ? 0 : accent,
       phase,
       sinceBeat,
@@ -275,7 +332,8 @@ export class AudioEngine {
     const onset = (k: OnsetKind): OnsetInfo => {
       const o = this.onsetState[k];
       const since = Math.max(0, ctxNow - o.at);
-      return { hit: o.fresh, since, envelope: Number.isFinite(o.at) ? Math.exp(-since / ONSET_TAU) : 0, strength: o.strength };
+      const amplitude = k === 'kick' ? Math.min(1, o.strength) : 1;
+      return { hit: o.fresh, since, envelope: amplitude * Math.exp(-since / ONSET_TAU), strength: o.strength };
     };
 
     const pool = this.pool;
@@ -320,7 +378,13 @@ export class AudioEngine {
         neural: engine.options.neural ? engine.neural.status : 'off',
         neuralMs: engine.neural.lastMs,
         latency: engine.latency,
-        history: engine.hist,
+        get history() {
+          if (!engine.historyEnabled) {
+            engine.historyEnabled = true;
+            engine.host?.send({ type: 'history', enabled: true });
+          }
+          return engine.hist;
+        },
       },
     };
     this.cached = frame;
@@ -331,6 +395,7 @@ export class AudioEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pendingNeural = null;
     this.neural.stop();
     this.host?.dispose();
     this.pool.dispose();
@@ -349,17 +414,38 @@ const BAND_RANGES: [keyof Bands, number, number][] = [
   ['treble', 6000, 16000],
 ];
 
+let cachedRate = 0, cachedBins = 0;
+const cachedBandBounds = new Int32Array(BAND_RANGES.length * 2);
+const cachedBandScales = new Float64Array(BAND_RANGES.length);
+
 function computeBands(spec: Uint8Array, sampleRate: number): Bands {
-  const binHz = sampleRate / (spec.length * 2);
-  const out = { sub: 0, bass: 0, lowMid: 0, mid: 0, highMid: 0, treble: 0 };
-  for (const [name, lo, hi] of BAND_RANGES) {
-    const a = Math.max(0, Math.floor(lo / binHz));
-    const b = Math.min(spec.length, Math.max(a + 1, Math.floor(hi / binHz)));
-    let s = 0;
-    for (let i = a; i < b; i++) s += spec[i];
-    out[name] = s / (b - a) / 255;
+  if (sampleRate !== cachedRate || spec.length !== cachedBins) {
+    cachedRate = sampleRate;
+    cachedBins = spec.length;
+    const binHz = sampleRate / (spec.length * 2);
+    for (let k = 0; k < BAND_RANGES.length; k++) {
+      const a = Math.max(0, Math.floor(BAND_RANGES[k][1] / binHz));
+      const b = Math.min(spec.length, Math.max(a + 1, Math.floor(BAND_RANGES[k][2] / binHz)));
+      cachedBandBounds[k * 2] = a;
+      cachedBandBounds[k * 2 + 1] = b;
+      cachedBandScales[k] = b > a ? 1 / ((b - a) * 255) : 0;
+    }
   }
-  return out;
+  let s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0;
+  for (let i = cachedBandBounds[0], e = cachedBandBounds[1]; i < e; i++) s0 += spec[i];
+  for (let i = cachedBandBounds[2], e = cachedBandBounds[3]; i < e; i++) s1 += spec[i];
+  for (let i = cachedBandBounds[4], e = cachedBandBounds[5]; i < e; i++) s2 += spec[i];
+  for (let i = cachedBandBounds[6], e = cachedBandBounds[7]; i < e; i++) s3 += spec[i];
+  for (let i = cachedBandBounds[8], e = cachedBandBounds[9]; i < e; i++) s4 += spec[i];
+  for (let i = cachedBandBounds[10], e = cachedBandBounds[11]; i < e; i++) s5 += spec[i];
+  return {
+    sub: s0 * cachedBandScales[0],
+    bass: s1 * cachedBandScales[1],
+    lowMid: s2 * cachedBandScales[2],
+    mid: s3 * cachedBandScales[3],
+    highMid: s4 * cachedBandScales[4],
+    treble: s5 * cachedBandScales[5],
+  };
 }
 
 const EMPTY_STATE: AnalyzerState = {

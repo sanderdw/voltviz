@@ -1,5 +1,3 @@
-import { FrameHistory } from './ring.ts';
-
 export interface PeakPickerOptions {
   /** Frames per second of the input function. */
   frameRate: number;
@@ -16,13 +14,44 @@ export interface PeakPickerOptions {
   minIntervalS?: number;
 }
 
+/** In-place quickselect: places the k-th smallest value of `a[0..n-1]` at `a[k]`. */
+function quickselect(a: Float64Array, n: number, k: number): number {
+  let left = 0;
+  let right = n - 1;
+  while (left < right) {
+    const mid = (left + right) >> 1;
+    // Median-of-three pivot
+    let aL = a[left], aM = a[mid], aR = a[right];
+    if (aM < aL) { a[left] = aM; a[mid] = aL; const t = aL; aL = aM; aM = t; }
+    if (aR < aL) { a[left] = aR; a[right] = aL; const t = aL; aL = aR; aR = t; }
+    if (aR < aM) { a[mid] = aR; a[right] = aM; aM = aR; }
+    const pivot = aM;
+    let i = left;
+    let j = right;
+    while (i <= j) {
+      while (a[i] < pivot) i++;
+      while (a[j] > pivot) j--;
+      if (i <= j) {
+        const t = a[i]; a[i] = a[j]; a[j] = t;
+        i++;
+        j--;
+      }
+    }
+    if (j < k) left = i;
+    if (k < i) right = j;
+  }
+  return a[k];
+}
+
 /**
  * Causal adaptive-threshold peak picker. A frame is a peak when it is the local maximum of
  * [c - lookbehind, c + lookahead] and exceeds a robust (median + MAD) threshold of the
  * preceding window, so it adapts to the material without any level normalization.
  */
 export class PeakPicker {
-  private readonly hist: FrameHistory;
+  private readonly data: Float64Array;
+  private readonly mask: number;
+  private count = 0;
   private readonly win: number;
   private readonly k: number;
   private readonly delta: number;
@@ -41,33 +70,56 @@ export class PeakPicker {
     this.lookahead = o.lookahead ?? 2;
     this.lookbehind = o.lookbehind ?? 3;
     this.minInterval = Math.round((o.minIntervalS ?? 0.08) * o.frameRate);
-    this.hist = new FrameHistory(this.win + this.lookahead + this.lookbehind + 4);
+    let size = 1;
+    const cap = this.win + this.lookahead + this.lookbehind + 4;
+    while (size < cap) size <<= 1;
+    this.data = new Float64Array(size);
+    this.mask = size - 1;
     this.scratch = new Float64Array(this.win);
   }
 
   /**
    * Push the value of the newest frame. Returns the strength (> 0) when the frame
    * `lookahead` frames back is a peak, otherwise 0. The peak frame index is
-   * `hist.count - 1 - lookahead` at the time of the call.
+   * `count - 1 - lookahead` at the time of the call.
    */
-  push(v: number): number {
-    this.hist.push(v);
-    const c = this.hist.count - 1 - this.lookahead;
-    if (c < this.win) return 0;
-    const vc = this.hist.at(c);
+  push(v: number, eligible = true): number {
+    const data = this.data;
+    const mask = this.mask;
+    data[this.count & mask] = v;
+    this.count++;
+    const c = this.count - 1 - this.lookahead;
+    const win = this.win;
+    if (c < win) return 0;
+    const vc = data[c & mask];
     for (let i = c - this.lookbehind; i <= c + this.lookahead; i++) {
-      if (i !== c && this.hist.at(i) > vc) return 0;
+      if (i !== c && data[i & mask] > vc) return 0;
     }
-    // robust threshold over the window before the candidate
+    // Robust threshold over the window before the candidate.
     const s = this.scratch;
-    for (let i = 0; i < this.win; i++) s[i] = this.hist.at(c - this.win + i);
-    s.sort();
-    const med = s[this.win >> 1];
+    const start = c - win;
+    let nonZero = false;
+    for (let i = 0; i < win; i++) {
+      const x = data[(start + i) & mask];
+      s[i] = x;
+      if (x !== 0) nonZero = true;
+    }
+    if (!nonZero) {
+      this.threshold = this.delta;
+      if (!eligible || vc <= this.threshold || c - this.lastPeak < this.minInterval) return 0;
+      this.lastPeak = c;
+      return (vc - this.threshold) / (this.threshold + 1e-9);
+    }
+    const med = quickselect(s, win, win >> 1);
     let mad = 0;
-    for (let i = 0; i < this.win; i++) mad += Math.abs(s[i] - med);
-    mad /= this.win;
+    for (let i = 0; i < win; i++) {
+      const d = s[i] - med;
+      mad += d < 0 ? -d : d;
+    }
+    mad /= win;
     this.threshold = med + this.k * mad + this.delta;
-    if (vc <= this.threshold || c - this.lastPeak < this.minInterval) return 0;
+    // Rejected candidates still inform the noise floor, but never consume the cooldown.
+    if (!eligible || vc <= this.threshold || c - this.lastPeak < this.minInterval) return 0;
     this.lastPeak = c;
     return (vc - this.threshold) / (this.threshold + 1e-9);
   }

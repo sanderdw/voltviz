@@ -21,6 +21,7 @@
  */
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
+import { pickDropShot } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -839,7 +840,7 @@ const Caustics: VisualizerFactory = async ({ container }) => {
     wild = 1;
     front.r = 99;
     nextLook(0, 0, WAVE_SPEED);
-    if (lockedShot < 0) enterShot(SHOTS.findIndex(s => s.name === ['top', 'tilt', 'under'][Math.floor(rnd(0, 3))]));
+    if (lockedShot < 0) enterShot(pickDropShot(SHOTS, ['top', 'tilt', 'under'], shotIdx));
     nextFigure(false);
     // the old drawing is gone at once, the new one waits for the wave to pass
     oldLens = 0;

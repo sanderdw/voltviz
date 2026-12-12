@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music in motion · VoltViz concept gallery</title>
+<style>
+  :root { color-scheme: dark; --ink: #f5f4ed; --dim: #b6b8b2; --line: #353734; --accent: #bdff71; }
+  * { box-sizing: border-box }
+  body { margin: 0; background: #10110f; color: var(--ink); font: 16px/1.5 system-ui, sans-serif }
+  main { width: min(94%, 1490px); margin: auto; padding: 32px 0 }
+  h1, h2, p, figure { margin: 0 }
+  .meta, h3, summary { font: 600 12px/1.4 ui-monospace, monospace; letter-spacing: .09em; text-transform: uppercase }
+  .mast, nav, .tools, footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap }
+  .mast { border-bottom: 1px solid var(--line); padding-bottom: 17px }
+  .brand { display: flex; align-items: center; gap: 9px; font-size: 19px; font-weight: 750; letter-spacing: -.05em }
+  svg, .num, h3, summary { color: var(--accent) }
+  .mast .meta, p, footer, .count { color: var(--dim) }
+  header { display: grid; grid-template-columns: 1.65fr 1fr; gap: 30px; align-items: end; padding: 52px 0 42px }
+  h1 { font-size: clamp(52px, 7.25vw, 115px); line-height: .96; letter-spacing: -.075em; font-weight: 560 }
+  h1 i { font: italic 1.1em/.85 Georgia, serif; color: var(--accent); letter-spacing: -.07em }
+  header p { max-width: 46ch; text-wrap: pretty; font-size: clamp(16px,1.3vw,19px) }
+  nav { padding: 18px 0 24px; border-top: 1px solid var(--line) }
+  .filters { display: flex; flex-wrap: wrap; gap: 6px }
+  button, summary { cursor: pointer }
+  button { color: inherit; background: none; font: inherit; border: 0; padding: 0 }
+  button:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px }
+  nav button, .tools button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 30px; font-size: 14px; font-weight: 550 }
+  nav button:hover, .tools button:hover { border-color: var(--accent) }
+  button[aria-pressed=true] { color: #10110f; background: var(--accent); border-color: var(--accent) }
+  section { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 42px 22px }
+  article { position: relative; border-bottom: 1px solid var(--line); padding-bottom: 22px }
+  img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; background: #20221e }
+  article img { border-radius: 5px }
+  article .meta { display: flex; gap: 10px; align-items: center; margin: 18px 0 6px; color: var(--dim) }
+  .num::after { content: ' /'; color: #71736c }
+  h2 { font-size: clamp(25px,2.1vw,36px); letter-spacing: -.045em; line-height: 1.12; font-weight: 590 }
+  h2 button { text-align: left; display: flex; width: 100%; justify-content: space-between; gap: 8px }
+  h2 button::after { content: '↗'; font-size: .82em; font-weight: 400; color: var(--accent) }
+  h2 button::before { content: ''; position: absolute; inset: 0 }
+  article:hover h2 { color: var(--accent) }
+  article p { max-width: 50ch; margin-top: 10px; text-wrap: pretty }
+  footer { margin-top: 34px; font-size: 14px }
+  dialog { width: min(1200px,96%); max-height: 92dvh; border: 1px solid var(--line); border-radius: 10px; padding: 0; background: #181a17; color: inherit }
+  dialog::backdrop { background: #050605e6 }
+  body:has(dialog[open]) { overflow: hidden }
+  .tools { position: sticky; top: 0; background: #181a17; padding: 12px 20px; border-bottom: 1px solid var(--line) }
+  .tools div { display: flex; gap: 8px }
+  .spread { display: grid; grid-template-columns: 1.4fr 1fr; gap: 26px; padding: 24px }
+  .spread img { border-radius: 4px }
+  figcaption { margin-top: 16px; color: var(--dim) }
+  .copy h2 { font-size: clamp(32px,3vw,48px) }
+  h3 { margin: 20px 0 6px }
+  details { margin-top: 20px; border-top: 1px solid var(--line); padding-top: 16px }
+  details p { margin-top: 12px; font-size: 14px; white-space: pre-line }
+  @media(max-width: 1020px) {
+    section { grid-template-columns: repeat(2,minmax(0,1fr)) }
+    header, .spread { grid-template-columns: 1fr; gap: 18px }
+    header p { max-width: 60ch }
+    dialog { width: min(740px,96%) }
+  }
+  @media(max-width: 640px) {
+    main { padding: 18px 0; width: 91% }
+    header { padding: 32px 0 24px }
+    h1 { font-size: 11.5vw }
+    section { grid-template-columns: 1fr; gap: 27px }
+    .mast .meta, .count, .tools .meta { font-size: 10px }
+    .tools, .spread { padding: 14px }
+    .tools button, nav button { padding: 8px 12px }
+    .tools { gap: 4px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="mast">
+    <div class="brand"><svg width="26" height="23" viewBox="0 0 26 23" aria-hidden="true"><path d="M2 9v5m5-9v13m6-16v19m6-15v11m5-9v6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>VoltViz</div>
+    <div class="meta">Concept gallery &nbsp; / &nbsp; 12 studies</div>
+  </div>
+  <header>
+    <h1>Music in <i>motion</i></h1>
+    <p>What would a late snare look like in wool? What could a moment of silence reveal? Open a still to see how the music would set it in motion.</p>
+  </header>
+  <nav aria-label="Filter by musical feature">
+    <div class="filters">
+      <button aria-pressed="true">All</button>
+      <button aria-pressed="false">Rhythm</button>
+      <button aria-pressed="false">Dynamics</button>
+      <button aria-pressed="false">Stereo</button>
+      <button aria-pressed="false">Spectrum</button>
+      <button aria-pressed="false">Memory</button>
+    </div>
+    <span class="count meta" aria-live="polite">12 of 12</span>
+  </nav>
+  <section aria-label="Visualizer concepts">
+    <article data-feature="Rhythm" data-seed="Invent a new kind of weaving where syncopation makes a physical mistake in the fabric, and the mistake is the beautiful part. Tactile wool, startling vermilion and ultramarine on flax, extreme close view, rhythmic diagonal tension.">
+      <img src="art/01.webp" alt="Red and blue wool lifts into loops above a tight diagonal weave.">
+      <div class="meta"><span class="num">01</span>Rhythm</div>
+      <h2><button aria-haspopup="dialog">Loose Timing</button></h2>
+      <p>A straight beat weaves a flat stripe. A late snare leaves a loop you could snag a finger on.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>As the cloth advances, kicks lay blue yarn and snares lay red. The farther a hit falls from the nearest straight eighth note, the more slack it leaves. Without a steady pulse, use hit strength for slack.</p>
+        <h3>As the track unfolds</h3>
+        <p>A swung groove grows a raised seam. When the groove straightens out, the seam travels away intact.</p>
+        <h3>First prototype</h3>
+        <p>Store one row of stitch heights per eighth note. Draw only the raised loops as curves above a woven texture.</p>
+        <h3>Try it with</h3>
+        <p>Swung house</p>
+      </template>
+    </article>
+    <article data-feature="Rhythm" data-seed="Impossible architecture that can only be traversed during a particular rhythm. Invent a precise transformation that momentarily connects two places. Monumental sun-bleached concrete, sharp shadow, wedge of saturated cyan sky, tiny solitary red traveller for scale. Wide, graphic architectural photography.">
+      <img src="art/02.webp" alt="A tiny red traveller pauses at the junction of massive concrete walkways.">
+      <div class="meta"><span class="num">02</span>Rhythm</div>
+      <h2><button aria-haspopup="dialog">Crossing on One</button></h2>
+      <p>Concrete stairs swing into place for one beat, just long enough for a traveller to cross.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Each beat swings two staircases toward each other. On the first beat of the bar they lock. A strong kick sends the figure across, while a weak one leaves them waiting.</p>
+        <h3>As the track unfolds</h3>
+        <p>A missed crossing changes the destination. When the music returns, the traveller may emerge high above the route you expected.</p>
+        <h3>First prototype</h3>
+        <p>Hinge three reusable flights around fixed landings. Track the traveller by landing and only change routes at a lock.</p>
+        <h3>Try it with</h3>
+        <p>Minimal techno</p>
+      </template>
+    </article>
+    <article data-feature="Memory" data-seed="A submerged, transparent life form that remembers the recent drum pattern in the internal organs it grows. Give it a strange, instantly recognizable anatomy and a way to shed its history. Beautiful macro dark-field microscopy, pale chartreuse and iridescent lilac against pitch black.">
+      <img src="art/03.webp" alt="A transparent segmented creature trails fragments of green and violet membrane.">
+      <div class="meta"><span class="num">03</span>Memory</div>
+      <h2><button aria-haspopup="dialog">Glass Larva</button></h2>
+      <p>A translucent animal grows one segment per beat. Read it from head to tail to see the last two bars.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Kicks inflate lime sacs, snares grow paired fins and hi-hats add tiny cilia. Empty beats leave clear joints. The newest segment forms behind the head.</p>
+        <h3>As the track unfolds</h3>
+        <p>After eight beats, each old segment peels away. A repeating break gives the creature a stable anatomy until a fill changes its shape.</p>
+        <h3>First prototype</h3>
+        <p>Keep eight small records of drum hits. Draw the body as overlapping translucent lobes along a swimming spine.</p>
+        <h3>Try it with</h3>
+        <p>Jungle</p>
+      </template>
+    </article>
+    <article data-feature="Stereo" data-seed="An audacious two-ink sports print comes alive. A single sprinting animal and the thing chasing it are printed in different passes, driven by stereo difference. Invent a playful connection between the two. Side view, maximal sense of speed, acid yellow, ink black and hot pink on warm newsprint. Rough misregistration.">
+      <img src="art/04.webp" alt="A yellow clockwork dog races a hot pink greyhound across a grainy print.">
+      <div class="meta"><span class="num">04</span>Stereo</div>
+      <h2><button aria-haspopup="dialog">Carbon Copy</button></h2>
+      <p>A wind-up hound chases a pink greyhound. As the mix narrows, their printed silhouettes line up.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Beat phase drives the stride. Differences between the left and right channels pull the dogs apart. At mono, the yellow gears fit inside the pink dog like an X-ray.</p>
+        <h3>As the track unfolds</h3>
+        <p>Each snare kicks the mechanical dog a stride forward. For a mono source, those short leaps separate the two prints before the springs reel them back together.</p>
+        <h3>First prototype</h3>
+        <p>Animate two matching sets of jointed silhouettes. Use the energy of the channel difference relative to the full signal for the gap.</p>
+        <h3>Try it with</h3>
+        <p>Stereo funk</p>
+      </template>
+    </article>
+    <article data-feature="Dynamics" data-seed="Design a mechanical weather system. A gorgeous miniature Dutch landscape inside the workings of a machine, individually moving parts generate a storm using the music. Dramatic raking sunlight from one side, tilt-shift photography, storm blue, copper, a rich green low horizon.">
+      <img src="art/05.webp" alt="Gears lower copper storm clouds over windmills, fields and canals.">
+      <div class="meta"><span class="num">05</span>Dynamics</div>
+      <h2><button aria-haspopup="dialog">Polderworks</button></h2>
+      <p>A tiny Dutch landscape has a mechanical sky. The bass winds it up and the drums let the weather loose.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Low notes wind a flywheel that lowers metal clouds. Hi-hats drop rows of silver rain rods. A snare unfolds a brass lightning bolt toward the nearest windmill.</p>
+        <h3>As the track unfolds</h3>
+        <p>A long bassline stores enough energy to flood the fields. In a breakdown, the windmills slowly pump the land dry.</p>
+        <h3>First prototype</h3>
+        <p>Use hinged rods and sliding cloud plates. A single water height can flood a relief map and leave the raised dikes exposed.</p>
+        <h3>Try it with</h3>
+        <p>Dub techno</p>
+      </template>
+    </article>
+    <article data-feature="Dynamics" data-seed="A visualizer where silence is the main performer. Negative space must form a startling recognizable figure as music drops out. Invent a material and a reversible process. Expressive hand-painted black ink, one decisive red mark, traditional wide landscape on ivory rice paper, extreme economy.">
+      <img src="art/06.webp" alt="A white crane with a red crown emerges from the unpainted paper between black pine branches.">
+      <div class="meta"><span class="num">06</span>Dynamics</div>
+      <h2><button aria-haspopup="dialog">The White Between</button></h2>
+      <p>The quieter the music gets, the more of a white crane you can see between the brushstrokes.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Loud passages push wet ink inward. As the level falls below its recent average, the ink recedes around the shape of a wing. A real pause reveals the entire bird.</p>
+        <h3>As the track unfolds</h3>
+        <p>On the next accent the crane takes one wingbeat and dissolves into a different stand of pines. The red crown is the last mark to disappear.</p>
+        <h3>First prototype</h3>
+        <p>Blend a spreading ink texture with a series of hand-drawn crane masks. Measure quiet relative to the last few seconds so soft tracks still have contrast.</p>
+        <h3>Try it with</h3>
+        <p>Solo piano</p>
+      </template>
+    </article>
+    <article data-feature="Dynamics" data-seed="A playful stop-motion kitchen physics experiment where sounds of different durations give a single soft material entirely different behaviors. Catch a satisfying split second just after a strong hit. Candy colours, hard flash shadows on a seamless peach studio set. A sophisticated surreal still life.">
+      <img src="art/07.webp" alt="Brass rollers stretch pink taffy into a loop above pastel sweets.">
+      <div class="meta"><span class="num">07</span>Dynamics</div>
+      <h2><button aria-haspopup="dialog">Taffy Works</button></h2>
+      <p>Hold a note and the machine pulls a long ribbon of taffy. Play it staccato and out come little sweets.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Sustained midrange energy keeps the rollers feeding a soft ribbon. A sudden attack pinches it off. A kick stamps the cut end flat, making the free end curl into the air.</p>
+        <h3>As the track unfolds</h3>
+        <p>A long passage piles up in soft folds until its own weight tips the tray. The next phrase starts on a clean belt.</p>
+        <h3>First prototype</h3>
+        <p>Track the ribbon with a short chain of connected points and draw a strip along them. Step the motion at twelve poses per second for a handmade quality.</p>
+        <h3>Try it with</h3>
+        <p>Staccato synth pop</p>
+      </template>
+    </article>
+    <article data-feature="Memory" data-seed="Invent a new long-exposure photographic process in which different time slices of one moving train coexist in a way that visibly preserves the last several beats. Intense nocturnal cinematic atmosphere, sodium amber and rain-slick blue, strong vanishing point, evocative analog film.">
+      <img src="art/08.webp" alt="Overlapping amber train windows stretch into the distance beside rain-slick tracks.">
+      <div class="meta"><span class="num">08</span>Memory</div>
+      <h2><button aria-haspopup="dialog">Night Exposure</button></h2>
+      <p>One night train carries four moments at once. Each beat leaves an exposure behind on the tracks.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Freeze the train’s position on each beat. Let the strength of the hit decide how opaque that exposure stays. Between hits, the live train rolls on at a steady speed.</p>
+        <h3>As the track unfolds</h3>
+        <p>Regular beats space the ghost windows evenly. A half-time turn suddenly opens gaps twice as wide, and a pause lets the real train slip out of the picture.</p>
+        <h3>First prototype</h3>
+        <p>Save four positions and exposure weights. Redraw only the train at those offsets over a single wet platform scene.</p>
+        <h3>Try it with</h3>
+        <p>Half-time drum and bass</p>
+      </template>
+    </article>
+    <article data-feature="Rhythm" data-seed="Invent a kinetic sculpture on a salt flat. Use perspective so many unrelated fragments align into one surprising recognizable image only at the right instant of the bar. Show the instant just before alignment, with the subject readable. Real cast shadows, oxblood red lacquer, chalk white ground, pale blue sky, surreal monumental outdoor art.">
+      <img src="art/09.webp" alt="Red steel fragments on a salt flat line up into a human face and an outstretched hand.">
+      <div class="meta"><span class="num">09</span>Rhythm</div>
+      <h2><button aria-haspopup="dialog">In Passing</button></h2>
+      <p>Once a bar, a field of metal scraps becomes a face looking into an open palm.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>The camera glides sideways with beat phase. On the first beat it crosses the one point where the pieces align. A strong hit holds the view a fraction longer.</p>
+        <h3>As the track unfolds</h3>
+        <p>On the next pass, the palm closes around the face. In sparse passages, the camera lingers among the separate pieces and their long shadows.</p>
+        <h3>First prototype</h3>
+        <p>Project a portrait onto panels at different depths from one fixed viewpoint. Move the lens away from that point to let parallax break the illusion.</p>
+        <h3>Try it with</h3>
+        <p>Progressive house</p>
+      </template>
+    </article>
+    <article data-feature="Spectrum" data-seed="Imagine a living cutaway of a volcano that erupts DOWN into the earth. Devise a system of branching conduits controlled by the spectrum that permanently transforms the strata. Bold textured geological woodblock print, incandescent orange against charcoal black, a sliver of pale sky at the top. No labels.">
+      <img src="art/10.webp" alt="Orange lava branches downward through black woodcut layers beneath a crater.">
+      <div class="meta"><span class="num">10</span>Spectrum</div>
+      <h2><button aria-haspopup="dialog">Downpour of Fire</button></h2>
+      <p>A volcano erupts downward. Each register of the music feeds a different depth of rock.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>Sub-bass bores a central shaft. Midrange peaks open side chambers. Treble sends hairline tributaries back up through the layers.</p>
+        <h3>As the track unfolds</h3>
+        <p>As the music thins out, lava cools into dark ridges. When the bass returns it follows the old channels until a blocked vein forces a new route.</p>
+        <h3>First prototype</h3>
+        <p>Use a small grid of heat and hardness. Move heat toward soft neighbours and retain a raised edge where it cools. Scroll down as the lowest branch advances.</p>
+        <h3>Try it with</h3>
+        <p>Bass music</p>
+      </template>
+    </article>
+    <article data-feature="Stereo" data-seed="A delicate paper theatre for two instruments that answer each other. Invent a story conveyed entirely through hinged cut-paper silhouettes, where a new fold completely changes the reading of the previous scene. Physical layered coloured paper, high contrast, deep forest greens and glowing golden backlight, magical and intimate.">
+      <img src="art/11.webp" alt="A folded paper bridge separates a stag and a small bird in a backlit forest.">
+      <div class="meta"><span class="num">11</span>Stereo</div>
+      <h2><button aria-haspopup="dialog">The Reply</button></h2>
+      <p>A paper stag calls from one bank. Only an answer from the bird can unfold the bridge.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>A stronger left channel bows the stag’s head. A rightward reply lifts the bird’s wings. Each exchange opens one pleat between them. In mono, low and high notes take the two roles.</p>
+        <h3>As the track unfolds</h3>
+        <p>After four exchanges the stag can cross. The bridge folds up behind it into a fan of tail feathers, and the two performers trade sides.</p>
+        <h3>First prototype</h3>
+        <p>Drive the silhouettes with a few pivot points. Count changes of the dominant side, ignoring small fluctuations, and rotate linked paper panels in alternating directions.</p>
+        <h3>Try it with</h3>
+        <p>Call-and-response jazz</p>
+      </template>
+    </article>
+    <article data-feature="Spectrum" data-seed="Use the strange optics of a single iridescent soap film as a natural computer. Invent a way for a sustained tone and a short percussive sound to compete for control of its surface. Make their boundary the protagonist. Edge-to-edge extreme macro, liquid metal colours, elegant broad contours, crisp black voids, no round bubble.">
+      <img src="art/12.webp" alt="Smooth iridescent bands meet finely rippled soap film across a narrow black seam.">
+      <div class="meta"><span class="num">12</span>Spectrum</div>
+      <h2><button aria-haspopup="dialog">Surface Tension</button></h2>
+      <p>A held tone smooths a sheet of soap film. Percussion eats into it from the other side.</p>
+      <template>
+        <h3>What drives it</h3>
+        <p>A persistent spectral peak pulls the colours into wide stripes. Each hi-hat sends fine ripples across the opposite shore. Where the two fronts meet, the film thins to black.</p>
+        <h3>As the track unfolds</h3>
+        <p>If one side dominates for a whole phrase, the seam reaches the edge and the film tears. A fresh sheet pulls across from the winning side.</p>
+        <h3>First prototype</h3>
+        <p>Compare peak frequencies across frames to estimate sustain. Feed both forces into a small thickness map, then sample a thin-film colour ramp.</p>
+        <h3>Try it with</h3>
+        <p>Ambient percussion</p>
+      </template>
+    </article>
+  </section>
+  <footer>
+    <span>Concept stills by <code>gemini-nano-banana-3</code></span>
+    <span>Motion and build notes are proposals for VoltViz.</span>
+  </footer>
+</main>
+<dialog aria-labelledby="name">
+  <div class="tools">
+    <span class="meta" id="position"></span>
+    <div>
+      <button id="prev" aria-label="Previous concept">←</button>
+      <button id="next" aria-label="Next concept">→</button>
+      <button id="close">Close</button>
+    </div>
+  </div>
+  <div class="spread">
+    <figure>
+      <img id="still" alt="">
+      <figcaption></figcaption>
+    </figure>
+    <div class="copy">
+      <h2 id="name"></h2>
+      <div id="notes"></div>
+      <details>
+        <summary>Original Gemini prompt</summary>
+        <p id="prompt"></p>
+      </details>
+    </div>
+  </div>
+</dialog>
+<script>
+  const brief = "Act as the inventor and art director of a novel music visualizer for a browser running raw WebGL2. Invent one original visual instrument in the territory below, and generate ONE beautiful cinematic widescreen still showing it at its most legible musical moment. It must suggest a real causal mechanism by which the music constructs or changes the scene. We can measure kick, snare, hi-hat onsets, beat phase, amplitude, 6 energy bands, FFT peaks, stereo width, silence, and remember recent bars. Use two or three of these. Make it compelling after a minute. Avoid the entire genre of spectrum bars, audio waves, music symbols, neon tunnels, glowing orbs, generic particle swirls, lasers, cracked ceramic, sand plates, flocks and dance stages. A striking single composition, one immediately readable silhouette or gesture, expressive art direction at thumbnail scale, no border, no UI, no caption or lettering in the artwork. Show only the full-bleed visualization, never a screen, venue, gallery, or audience. In separate response text outside the image, give a short evocative name and 2 or 3 sentences on the mechanism and what a listener sees change over time.\nCreative territory: ";
+  const cards = [...document.querySelectorAll('article')];
+  const filters = [...document.querySelectorAll('nav button')];
+  const dialog = document.querySelector('dialog');
+  const get = id => document.getElementById(id);
+  let visible = cards;
+  let current = 0;
+
+  for (const filter of filters) {
+    filter.onclick = () => {
+      for (const button of filters) button.setAttribute('aria-pressed', button === filter);
+      for (const card of cards) card.hidden = filter !== filters[0] && card.dataset.feature !== filter.textContent;
+      visible = cards.filter(card => !card.hidden);
+      document.querySelector('.count').textContent = visible.length + ' of ' + cards.length;
+    };
+  }
+
+  function show(index) {
+    current = (index + visible.length) % visible.length;
+    const card = visible[current];
+    const image = card.querySelector('img');
+    get('still').src = image.src;
+    get('still').alt = image.alt;
+    get('position').textContent = card.dataset.feature + ' / ' + (current + 1) + ' of ' + visible.length;
+    get('name').textContent = card.querySelector('button').textContent;
+    dialog.querySelector('figcaption').textContent = card.querySelector('p').textContent;
+    get('notes').replaceChildren(card.querySelector('template').content.cloneNode(true));
+    get('prompt').textContent = brief + card.dataset.seed;
+    dialog.querySelector('details').open = false;
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+  for (const card of cards) card.querySelector('button').onclick = () => show(visible.indexOf(card));
+  get('prev').onclick = () => show(current - 1);
+  get('next').onclick = () => show(current + 1);
+  get('close').onclick = () => dialog.close();
+  dialog.onkeydown = event => {
+    if (event.key === 'ArrowLeft') show(current - 1);
+    if (event.key === 'ArrowRight') show(current + 1);
+  };
+</script>
+</body>
+</html>

@@ -104,7 +104,7 @@ export const STYLE_PROFILES: Record<StyleId, StyleProfile> = {
   chill: {
     id: 'chill',
     label: 'Acoustic, chill, ballads',
-    description: 'Slow and soft music; also reacts to strums and piano hits.',
+    description: 'Gentle pulses on strums and piano notes. Only clear drum attacks trigger kicks.',
     tempo: { minBpm: 50, maxBpm: 140, priorBpm: 85, priorOctaves: 0.7 },
     pulse: { mode: 'every', maxBpm: Infinity },
     fallback: 'accent',

@@ -38,6 +38,7 @@ export class LevelTracker {
   private started = false;
   private quietFrames = 0;
   private readonly silentAfter: number;
+  private gainDb = 0;
 
   constructor(o: LevelOptions) {
     const coef = (seconds: number) => 1 - Math.exp(-1 / (seconds * o.frameRate));
@@ -54,13 +55,13 @@ export class LevelTracker {
 
   update(rms: number, peak: number): void {
     this.rms = rms;
-    this.peak = Math.max(peak, this.peak * this.peakDecay);
-    const db = toDb(rms);
+    this.peak = peak > this.peak * this.peakDecay ? peak : this.peak * this.peakDecay;
+    const db = rms <= 1e-9 ? -180 : toDb(rms);
     if (db <= this.silenceDb) {
       // Pause / silence: freeze loudness and gain (never amplify noise floors or pauses),
       // and report silence after a short hold.
       this.quietFrames++;
-      this.silent = this.quietFrames >= this.silentAfter;
+      this.silent = !this.started || this.quietFrames >= this.silentAfter;
       return;
     }
     this.quietFrames = 0;
@@ -72,7 +73,7 @@ export class LevelTracker {
     const c = db > this.loudnessDb ? this.attack : this.release;
     this.loudnessDb += (db - this.loudnessDb) * c;
     const wantDb = Math.min(this.maxGainDb, Math.max(this.minGainDb, this.targetDb - this.loudnessDb));
-    const curDb = toDb(this.gain);
-    this.gain = Math.pow(10, (curDb + (wantDb - curDb) * this.gainCoef) / 20);
+    this.gainDb += (wantDb - this.gainDb) * this.gainCoef;
+    this.gain = Math.pow(10, this.gainDb / 20);
   }
 }

@@ -1,4 +1,4 @@
-import { FFT, hannWindow } from './fft.ts';
+import { RealFFT, hannWindow } from './fft.ts';
 import { Resampler } from './resampler.ts';
 
 /**
@@ -67,81 +67,163 @@ export class MelFrontend {
   readonly capacity: number;
   /** Absolute index of the next mel frame; frame i is centred at time i / MODEL_FPS. */
   frames = 0;
-  private resetAt = 0;
 
   private readonly resampler: Resampler | null;
-  private readonly fft = new FFT(N_FFT);
+  private readonly fft = new RealFFT(N_FFT);
   private readonly window = hannWindow(N_FFT);
-  private readonly re = new Float64Array(N_FFT);
-  private readonly im = new Float64Array(N_FFT);
-  private readonly mel = melFilterbank();
+  private readonly frameBuf = new Float64Array(N_FFT);
+  private readonly re = new Float64Array(N_FFT / 2 + 1);
+  private readonly im = new Float64Array(N_FFT / 2 + 1);
+  private readonly mag = new Float64Array(N_FFT / 2 + 1);
+  private readonly melStart: Int32Array;
+  private readonly melLen: Int32Array;
+  private readonly melOffset: Int32Array;
+  private readonly melWeights: Float64Array;
+  private readonly melMinBin: number;
+  private readonly melMaxBin: number;
   private readonly ring: Float32Array; // capacity x N_MELS
   // resampled audio history (enough for one frame plus the reflect padding at the start)
   private readonly audio = new Float64Array(8192);
+  private readonly resampBuf = new Float64Array(2048);
+  private readonly resampChunkIn: number;
   private audioCount = 0;
-  private readonly emitFn: (v: number) => void;
+  private lastNonZero = -1;
 
   constructor(inputRate: number, capacityFrames = 600) {
     this.capacity = capacityFrames;
     this.ring = new Float32Array(capacityFrames * N_MELS);
     this.resampler = inputRate === MODEL_SR ? null : new Resampler(inputRate, MODEL_SR);
-    this.emitFn = v => this.pushModelRate(v);
+    this.resampChunkIn = Math.max(1, Math.floor((this.resampBuf.length - 8) * (inputRate / MODEL_SR)));
+    const fb = melFilterbank();
+    this.melStart = fb.start;
+    this.melLen = new Int32Array(N_MELS);
+    this.melOffset = new Int32Array(N_MELS);
+    let total = 0;
+    let minBin = N_FFT / 2;
+    let maxBin = 0;
+    for (let m = 0; m < N_MELS; m++) {
+      const len = fb.weights[m].length;
+      this.melLen[m] = len;
+      this.melOffset[m] = total;
+      total += len;
+      if (len > 0) {
+        const s = fb.start[m];
+        if (s < minBin) minBin = s;
+        if (s + len - 1 > maxBin) maxBin = s + len - 1;
+      }
+    }
+    this.melMinBin = minBin;
+    this.melMaxBin = maxBin;
+    const scale = 1000 / Math.sqrt(N_FFT);
+    this.melWeights = new Float64Array(total);
+    for (let m = 0; m < N_MELS; m++) {
+      const ws = fb.weights[m];
+      const off = this.melOffset[m];
+      for (let j = 0; j < ws.length; j++) this.melWeights[off + j] = ws[j] * scale;
+    }
   }
 
-  /** Forget the retained frames (after a pause); frame numbering continues. */
+  /** Begin a new contiguous segment. No samples from before a pause may leak in. */
   reset(): void {
-    this.ring.fill(0);
-    this.resetAt = this.frames;
+    this.frames = this.audioCount = 0;
+    this.lastNonZero = -1;
+    this.resampler?.reset();
+    this.audio.fill(0);
+    // latestPadded only reads rows overwritten since the reset.
   }
 
-  /** Absolute index of the oldest frame computed since the last reset. */
-  get firstAvailableFrame(): number {
-    return this.resetAt;
-  }
-
-  /** Frames available since the last reset. */
-  private get available(): number {
-    return this.frames - this.resetAt;
-  }
-
-  push(input: ArrayLike<number>, length: number = input.length): void {
-    if (this.resampler) this.resampler.push(input, length, this.emitFn);
-    else for (let i = 0; i < length; i++) this.pushModelRate(input[i]);
-  }
-
-  private sample(i: number): number {
-    // reflect padding before the start of the stream (torch.stft center=True, pad_mode reflect)
-    if (i < 0) i = -i;
-    return this.audio[i & 8191];
-  }
-
-  private pushModelRate(v: number): void {
-    this.audio[this.audioCount & 8191] = v;
-    this.audioCount++;
-    // frame f is centred at sample f*HOP and needs samples up to f*HOP + N_FFT/2 - 1
-    while (this.frames * HOP + N_FFT / 2 <= this.audioCount) this.computeFrame(this.frames++);
+  push(input: ArrayLike<number>, length: number = input.length, offset = 0): void {
+    const audio = this.audio;
+    if (this.resampler) {
+      const resamp = this.resampler;
+      const out = this.resampBuf;
+      const chunkIn = this.resampChunkIn;
+      for (let pos = 0; pos < length; pos += chunkIn) {
+        const take = Math.min(chunkIn, length - pos);
+        const n = resamp.pushTo(input, take, out, offset + pos);
+        const cnt = this.audioCount;
+        let lastNZ = this.lastNonZero;
+        for (let i = 0; i < n; i++) {
+          const v = out[i];
+          audio[(cnt + i) & 8191] = v;
+          if (v !== 0) lastNZ = cnt + i;
+        }
+        this.lastNonZero = lastNZ;
+        this.audioCount = cnt + n;
+        while (this.frames * HOP + N_FFT / 2 <= this.audioCount) this.computeFrame(this.frames++);
+      }
+      return;
+    }
+    for (let pos = 0; pos < length; pos += 2048) {
+      const take = Math.min(2048, length - pos);
+      const cnt = this.audioCount;
+      const src = offset + pos;
+      let lastNZ = this.lastNonZero;
+      for (let i = 0; i < take; i++) {
+        const v = input[src + i];
+        audio[(cnt + i) & 8191] = v;
+        if (v !== 0) lastNZ = cnt + i;
+      }
+      this.lastNonZero = lastNZ;
+      this.audioCount = cnt + take;
+      while (this.frames * HOP + N_FFT / 2 <= this.audioCount) this.computeFrame(this.frames++);
+    }
   }
 
   private computeFrame(f: number): void {
-    const c = f * HOP - N_FFT / 2;
-    const re = this.re, im = this.im, w = this.window;
-    for (let i = 0; i < N_FFT; i++) {
-      re[i] = this.sample(c + i) * w[i];
-      im[i] = 0;
-    }
-    this.fft.transform(re, im);
-    const norm = 1 / Math.sqrt(N_FFT);
     const out = (f % this.capacity) * N_MELS;
-    const { start, weights } = this.mel;
-    for (let m = 0; m < N_MELS; m++) {
-      const ws = weights[m];
-      const s = start[m];
-      let acc = 0;
-      for (let j = 0; j < ws.length; j++) {
-        const k = s + j;
-        acc += ws[j] * Math.sqrt(re[k] * re[k] + im[k] * im[k]) * norm;
+    const c = f * HOP - N_FFT / 2;
+    if (this.lastNonZero < 0 || (c >= 0 && this.lastNonZero < c)) {
+      this.ring.fill(0, out, out + N_MELS);
+      return;
+    }
+    const audio = this.audio;
+    const frameBuf = this.frameBuf;
+    if (c >= 0) {
+      const start = c & 8191;
+      if (start + N_FFT <= 8192) {
+        for (let i = 0; i < N_FFT; i++) frameBuf[i] = audio[start + i];
+      } else {
+        for (let i = 0; i < N_FFT; i++) frameBuf[i] = audio[(c + i) & 8191];
       }
-      this.ring[out + m] = Math.log1p(1000 * acc);
+    } else {
+      // reflect padding before the start of the stream (torch.stft center=True, pad_mode reflect)
+      for (let i = 0; i < N_FFT; i++) {
+        const idx = c + i;
+        frameBuf[i] = audio[(idx < 0 ? -idx : idx) & 8191];
+      }
+    }
+    const re = this.re, im = this.im;
+    this.fft.forwardWindowed(frameBuf, this.window, re, im);
+    const mag = this.mag;
+    const maxBin = this.melMaxBin;
+    for (let k = this.melMinBin; k <= maxBin; k++) {
+      const rk = re[k], ik = im[k];
+      mag[k] = Math.sqrt(rk * rk + ik * ik);
+    }
+    const ring = this.ring;
+    const melStart = this.melStart;
+    const melLen = this.melLen;
+    const melOffset = this.melOffset;
+    const melWeights = this.melWeights;
+    for (let m = 0; m < N_MELS; m++) {
+      const s = melStart[m];
+      const len = melLen[m];
+      const off = melOffset[m];
+      let acc = 0;
+      for (let j = 0; j < len; j++) acc += melWeights[off + j] * mag[s + j];
+      ring[out + m] = Math.log1p(acc);
+    }
+  }
+
+  private copyRows(first: number, count: number, dstRow: number, out: Float32Array): void {
+    if (count <= 0) return;
+    const startRow = first % this.capacity;
+    const firstPart = Math.min(count, this.capacity - startRow);
+    out.set(this.ring.subarray(startRow * N_MELS, (startRow + firstPart) * N_MELS), dstRow * N_MELS);
+    const rem = count - firstPart;
+    if (rem > 0) {
+      out.set(this.ring.subarray(0, rem * N_MELS), (dstRow + firstPart) * N_MELS);
     }
   }
 
@@ -151,14 +233,11 @@ export class MelFrontend {
    * row, which is negative when padded.
    */
   latestPadded(n: number, out: Float32Array): number {
-    const have = Math.min(this.available, n, this.capacity);
+    const have = Math.min(this.frames, n, this.capacity);
     const pad = n - have;
     out.fill(0, 0, pad * N_MELS);
     const first = this.frames - have;
-    for (let i = 0; i < have; i++) {
-      const src = ((first + i) % this.capacity) * N_MELS;
-      out.set(this.ring.subarray(src, src + N_MELS), (pad + i) * N_MELS);
-    }
+    this.copyRows(first, have, pad, out);
     return first - pad;
   }
 
@@ -169,10 +248,7 @@ export class MelFrontend {
   latest(n: number, out: Float32Array): number {
     if (this.frames < n || n > this.capacity) return -1;
     const first = this.frames - n;
-    for (let i = 0; i < n; i++) {
-      const src = ((first + i) % this.capacity) * N_MELS;
-      out.set(this.ring.subarray(src, src + N_MELS), i * N_MELS);
-    }
+    this.copyRows(first, n, 0, out);
     return first;
   }
 }
