@@ -1,28 +1,40 @@
-// Posters from the promo stills (.cache/promo/stills/, written by the edit stage):
-//   images/voltviz-poster.png  1920x1080: wordmark + a mosaic of all 17 promo visualizers
+// Posters from the promo stills (.cache/promo/stills/, written by the edit stage), falling back to
+// the picker previews (src/images/previews/, `npm run capture:previews`) for visualizers without one:
+//   images/voltviz-poster.png  1920x1080: wordmark + a mosaic of the POSTER_IDS visualizers
 //   images/banner.png          1087x172: the existing wordmark banner over a strip of stills
 // The OG image is `npm run make:og-image`, which prefers these stills too.
 import { chromium } from 'playwright';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ACCENT, BG, FONT_STACK, PURPLE, dataUri } from '../lib/brand.ts';
-import { PATHS } from './paths.ts';
-import { SHOTS, labelOf } from './shots.ts';
+import { PATHS, ROOT } from './paths.ts';
+import { labelOf } from './shots.ts';
+
+const PREVIEWS = join(ROOT, 'src', 'images', 'previews');
 
 /** The big tile of the poster. */
-const HERO = 'lasershow';
+const HERO = 'teslacoil';
+/** The other 16 tiles, left to right, top to bottom. */
+const POSTER_IDS = [
+  'pinmirrors', 'caustics', 'cymatics',
+  'kintsugi', 'lamptheatre', 'murmuration',
+  'cybercity', 'disneydroneshow', 'defqonmainstage', 'cosmicparticles', 'circular',
+  'tunnel', 'lasershow', 'kaleidoscope', 'oscilloscope', 'vumeter',
+];
 /** Stills behind the banner text, left to right. */
 const BANNER_IDS = ['pulsar', 'kaleidoscope', 'lasershow', 'milkdrop', 'oscilloscope', 'polysphere', 'sungalizer', 'glitchdatabend'];
 
 const still = (id: string) => {
   const p = join(PATHS.stills, `${id}.png`);
-  if (!existsSync(p)) throw new Error(`No still for ${id}: run \`npm run promo -- edit\` first`);
-  return dataUri(p, 'image/png');
+  if (existsSync(p)) return dataUri(p, 'image/png');
+  const preview = join(PREVIEWS, `${id}.jpg`);
+  if (existsSync(preview)) return dataUri(preview, 'image/jpeg');
+  throw new Error(`No still or preview for ${id}: run \`npm run promo -- edit\` or \`npm run capture:previews\` first`);
 };
 
 function posterHtml(): string {
   // 5 x 4 grid: the hero spans 2 x 2, the other 16 fill the remaining cells
-  const others = SHOTS.map(s => s.id).filter(id => id !== HERO);
+  const others = POSTER_IDS;
   const tile = (id: string, hero = false) => {
     const { name, tag } = labelOf(id);
     return `<div class="tile${hero ? ' hero' : ''}"><img src="${still(id)}" alt="">

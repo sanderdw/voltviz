@@ -42,7 +42,7 @@ Ten of the original 20 strum hits came through the midrange path. A change to th
 
 ## Recordings and known limits
 
-The four relaxation excerpts total about 358 seconds. At 48 kHz the old detector fired 2,776 times. The revised detector fired 225 times in Auto and 26 in Chill. On one 74-second excerpt the studio showed 20 kicks in Auto and four in Chill. Only listening or drum annotations can establish which were genuine. A gentle rhythm can still produce Beat or Accent markers.
+The four relaxation excerpts total about 358 seconds. At 48 kHz the old detector fired 2,776 times. The revised detector fired 225 times in Auto and 26 in Chill. On one 74-second excerpt the detector produced 20 kicks in Auto and four in Chill. Only listening or drum annotations can establish which were genuine. A gentle rhythm can still produce Beat or Accent markers.
 
 At 210 BPM the mixed signal exposed missed kicks. The stricter Chill preset can also suppress genuine drums in dense music. The 128 BPM results apply to the stated patterns and rates.
 

@@ -8,8 +8,6 @@ Turn music from your microphone, system audio or a [Music Assistant](https://mus
 
 Open [voltviz.com](https://voltviz.com) and choose **Microphone** or **System Audio**. To start with music already playing, open the [demo server](https://voltviz.com/?sendspin=https://sendspin-demo.voltviz.com) and click **Connect**.
 
-Open [Tuning Studio](https://voltviz.com/studio/) to inspect and tune detections on a local audio file. Standalone Docker images serve it at `/studio/`. The Home Assistant app contains only the visualizer.
-
 For Home Assistant, [add the VoltViz App repository](https://github.com/sanderdw/hassio-addons) and install the app.
 
 [![Add the VoltViz repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsanderdw%2Fhassio-addons)
@@ -24,7 +22,7 @@ docker run --rm -p 8080:80 ghcr.io/sanderdw/voltviz:latest
 
 ## Visualizers
 
-Choose from more than 50 visualizers, including particle fields, festival stages, retro screens, shaders and artwork displays. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
+Choose from more than 50 visualizers, from filmed 3D scenes such as Tesla Coil, Kinetic Pin-Mirrors and Cymatics Sand Plate to particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
 
 ## How to connect Music Assistant
 
@@ -36,7 +34,7 @@ Choose a visualizer, adjust the settings and copy the address. [See example link
 
 ## Troubleshooting
 
-[Resolve playback, browser permission and GPU issues](docs/how-to/playback.md#troubleshoot-playback-and-graphics) or [investigate unexpected kicks in Tuning Studio](docs/how-to/tune-detections.md).
+[Resolve playback, browser permission and GPU issues](docs/how-to/playback.md#troubleshoot-playback-and-graphics).
 
 ## Reference
 
@@ -54,7 +52,7 @@ Choose a visualizer, adjust the settings and copy the address. [See example link
 
 ## How it works
 
-The audio engine analyzes sound locally and shares its timing and spectrum with the active visualizer. [Follow a sample to the screen](docs/explanation/signal-path.md) or [inspect a waveform](docs/tutorials/inspect-a-track.md).
+The audio engine analyzes sound locally and shares its timing and spectrum with the active visualizer. [Follow a sample to the screen](docs/explanation/signal-path.md) or [watch the animated walkthrough](docs/explainer/how-voltviz-hears-the-beat.html).
 
 ## Further reading
 

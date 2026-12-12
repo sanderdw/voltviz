@@ -19,6 +19,4 @@ Enabling AI at 7.25 seconds once caused a model window to end at 4.00 seconds wh
 
 The [neural client](../../src/audio/neural/NeuralClient.ts) allows one inference at a time. If the worker fails, the engine stops preparing model inputs and continues with DSP. The [live engine](../../src/audio/AudioEngine.ts) also shares one audio context across visualizers, so a crossfade can draw two layers without restarting beat tracking.
 
-The studio faces a similar problem when a slider moves during analysis. It sends the samples to a worker once, delays repeated requests briefly and ignores superseded results. The **Original** pass stays available for comparison. Playback updates the clock and timeline independently of the settings form and event list.
-
 The [paired measurements](../reference/reports/performance.md) show which stages changed. For a delayed effect, [measure each stage separately](../how-to/check-audio.md#investigate-a-delayed-visual-response).

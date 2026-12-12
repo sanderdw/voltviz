@@ -1,56 +1,34 @@
 # Changelog
 
-## [0.39.0] - 2026-12-12
+## [0.39.1] - Unreleased
+
+Everything new since 0.37.0, combining the 0.38.0 and 0.39.0 releases.
 
 ### Added
-- [**Tuning Studio**](https://voltviz.com/studio/) is available on voltviz.com and in standalone Docker images at `/studio/`. The Home Assistant app excludes it. Studio lets you open a local track, loop a passage and compare detected kicks, snares, hi-hats, beats and accents on the waveform. Each lane lights up during playback and shows detection strength. Switch between Original and Tuned to compare the defaults with your settings. Adjust the detector, correct markers and export events as CSV or save a tuning profile as JSON. Studio settings stay separate from the live visualizer. See the [walkthrough](https://github.com/sanderdw/voltviz/blob/v0.39.0/docs/tutorials/inspect-a-track.md).
-- **Liquid Smoke**: smoke rings photographed edge-on in a thin sheet of coloured light, so every ring rolls up into two glowing spirals with dark eyes (raw WebGL2). The kick fires the next ring, copper and silver folds curl through each other, and on a drop a second train of rings is fired straight into the first and the collision throws a lace curtain of smoke across the screen. Quiet passages leave slow silver plumes. `?scene=` and `?palette=` hold one.
+- **Eight new visualizers**, each a filmed 3D scene that plays the track:
+  - **Tesla Coil**: two coils in a concert hall play the left and right channel. Kicks strike to earth and a drop blows the fuses.
+  - **Kinetic Pin-Mirrors**: a wall of 5,152 sprung mirrors that draws rings, stars, the spectrum or the waveform with light.
+  - **Cymatics Sand Plate**: sand forms the vibration patterns of a played plate of brass, lacquer, glass or a violin top.
+  - **Kintsugi**: a glazed plate breaks on the beat and is mended with gold.
+  - **Caustics Pool**: the music shapes water, and the refracted light draws mandalas, flowers and the spectrum on the floor.
+  - **Murmuration**: 65,536 starlings over a Dutch polder at dusk, flying the shape of the last ten seconds of the song.
+  - **Lamp Theatre**: a shadow puppet stage lit by a single flame, where the puppets play the track.
+  - **Liquid Smoke**: smoke rings in a sheet of coloured light. On a drop a second train of rings collides with the first.
 
 ### Changed
-- The audio engine uses less CPU for spectrum analysis, beat tracking and AI features. It sends fewer updates during silence and uses a smaller buffer for browsers that need the fallback audio processor.
-- The documentation now separates tutorials, how-to guides, reference and design explanations. The [documentation index](https://github.com/sanderdw/voltviz/blob/v0.39.0/docs/README.md) includes audio benchmarks and the interactive reports.
-- **Seven older visualizers are rebuilt from scratch** in raw WebGL2, with the same theme, as filmed scenes that play the track:
-  - **Tunnel**: a flight through a flooded concrete transit tunnel with arches of light, xenon strobes and ventilation fans. The kick runs down the light rings, the bass ripples the water that mirrors everything, and stereo waveforms run along the wall conduits. Six shots cut on the bar; `?shot=`, `?look=`, `?pattern=` and `?bend=`.
-  - **Circular**: a circular optical spectrometer. 128 quartz light rods in a machined ring on a dark plinth carry the spectrum, with falling peak caps and a phosphor waveform in the well at the centre; the kick sends shockwaves over the plinth. Five shots; `?shot=`, `?mode=`, `?palette=` and `?drop=1`.
-  - **Cosmic Particles**: a spiral galaxy of 262,144 stars with gas and dust, filmed through a space telescope. Kicks send density rings through the disk, the snare sets off a supernova, and a drop sends a second galaxy through it that pulls out tidal tails until the two merge. `?scene=encounter`, `?shot=`, `?look=` and `?seed=`.
-  - **Cyber Grid Canvas**: a pixel-mapped LED lattice on a stage wall where cyan data and a red intrusion fight over the wall along a frontier the bass pushes. The kick sends a square wavefront through the grid, and a drop is a one-beat blackout followed by a full white strobe. `?look=`, `?shot=`, `?palette=` and `?hold=1`.
-  - **Fluid Smoke**: a dark smoke studio with a real fluid simulation, lit by two visible spotlight cones in which dense smoke casts shadows, with thousands of specks riding the flow. Four flow rigs (one blows the smoke past a round post), five gel colours; quiet passages turn into incense ribbons. `?mode=`, `?palette=` and `?shot=`.
-  - **Disney Drone Show**: the Night Garden. Drones over a park lake grow seed leaves into an orchid and then a moth above a lit winter garden, a bead of amber light travels through the show, and on the kick the fill drops out and only the outline flashes. `?figure=`, `?shot=`, `?palette=`, `?drop=1` and `?rest=1`.
-  - **Cyber City**: a rain-soaked neon street canyon at night with curved billboards that show the live waveform, wet asphalt that mirrors the city, and a power-grid shockwave across the facades on the kick. Four looks and seven shots; `?look=`, `?shot=`, `?rain=` and `?scan=`.
-- **Defqon Mainstage** is rebuilt as an empty festival field at night facing a steel cathedral stage with a crown of LED blades around a round LED sun, lasers and moving heads in haze, flame cannons, CO2 and fireworks, all mirrored in the wet ground. No crowd any more. `?shot=`, `?palette=`, `?look=`, `?state=` and `?pyro=1`.
+- **Kinetic Pin-Mirrors** is the new default visualizer.
+- **Tunnel**, **Circular**, **Cosmic Particles**, **Cyber Grid Canvas**, **Fluid Smoke**, **Disney Drone Show**, **Cyber City** and **Defqon Mainstage** are rebuilt from scratch as filmed scenes with their own camera shots and drops. Defqon Mainstage no longer has a crowd.
+- Most new and rebuilt scenes accept URL parameters such as `?shot=`, `?look=` or `?palette=` to hold one camera or look.
+- The audio engine uses less CPU, and less during silence.
 
 ### Fixed
-- Steady bass, soft chords and acoustic strums triggered too many kick effects. The detector now checks for a drum attack and keeps gentle rhythm separate from strong impacts. The Acoustic, chill, ballads setting applies stricter checks.
-- Enabling AI Beat Tracking during playback could shift the beat. Model windows now use the current audio timeline.
-- Crossfading into **Circular** could leave the old visualizer on screen for several seconds on slow GPUs. Circular now limits queued frames while continuing to process the music.
-- **Caustics Pool** and **Kinetic Pin-Mirrors** could freeze on a drop when the camera selection failed. Each drop now picks one camera and retains the current view if that camera is unavailable.
+- Steady bass, soft chords and acoustic strums no longer trigger kick effects as often. The **Acoustic, chill, ballads** style is stricter still.
+- Turning on AI Beat Tracking during playback no longer shifts the beat.
+- Crossfading into **Circular** no longer leaves the old visualizer on screen on slow GPUs.
+- **Caustics Pool** and **Kinetic Pin-Mirrors** no longer freeze on a drop.
 
 ### Removed
-- The **Psychedelic Skull** visualizer. Links to it now open the default visualizer.
-
-### Internal
-- Added a kick audit and an audio benchmark. The report generator now distinguishes the report build date from the measurement dates and flags missing results.
-- Added `docs/explanation/design-lessons.md`: what the 0.38.0 and 0.39.0 redesigns taught us, from which version the owner picked when two models built the same visualizer. The docs index, the "Add a visualizer" guide and the visualizer skill link to it.
-
-## [0.38.0] - 2026-12-11
-
-### Added
-- **Cymatics Sand Plate**: 262,144 simulated grains of sand on a plate that is being played (raw WebGL2). The figures are the solved vibration modes of real free plates (Ritz's method): a brass square, a black lacquer disc, a glass hexagon on a light table and the spruce top of a violin. The pitch picks the figure and the bar switches it, kick and snare send a ring through the plate that throws the sand up, and a drop empties the plate in slow motion and puts the lights out, so that only the moving sand glows. `?plate=`, `?shot=`, `?figure=` and `?dark=1` hold a plate, a camera, a figure and the dark.
-- **Kintsugi**: a glazed plate that breaks on the beat and is mended with gold (raw WebGL2). Every hit cuts real shards out of the plate, gold flows after the crack, the snare flashes through the seams, the hi-hat lets crazing creep through the glaze and the bass tips the loose shards. Lost shards come back as solid gold or as a piece of another pot. When the plate is full, the song changes or the music stops, fresh glaze pours over it. `?damage=0..1` starts with a mended plate, `?glaze=celadon|ink|oxblood` holds a glaze.
-- **Caustics Pool**: light that is really refracted by simulated water (raw WebGL2). The music shapes the water, and the water draws with light. Ridges and standing waves in the surface work as lenses, so the floor shows mandalas that snap into focus on the beat, flowers, spirals, the spectrum as rings and the waveform with its past behind it. The kick drops into the water, the snare chops it, hi-hats are rain, and left and right send waves from their own edge. A drop is one huge splash in slow motion whose wave carries the next colours outwards. Seven shots above and below the surface, seven drawings, six looks; `?shot=`, `?figure=`, `?look=` and `?drop=1`.
-- **Murmuration**: 65,536 starlings over a Dutch polder at dusk that move as one animal and hear the music (raw WebGL2, flocking on the GPU). The flock flies along a path that is written while the music plays, so its body is the last ten seconds of the song: the tune lifts and bends it, loudness widens it, bass pulls it into a dark, tight mass. Each bird keeps the speed of its neighbours and its distance in the crowd; dark folds and light veils come from the sheet itself. A kick is a falcon strike that runs through the flock as a wave, the snare splits it, hi-hats make the edges flutter, a drop blows it up into a ball that swirls back into shape while the evening jumps ahead. The flock grows with the arrangement, and in silence it funnels down into the reeds. Six moments from the last sun to moonlight and dawn, a mill, ditches and flooded fields that mirror the birds, six shots; `?shot=`, `?sky=` and `?form=` hold one.
-- **Lamp Theatre**: a shadow puppet stage lit by a single flame where the puppets play the track (raw WebGL2). Jointed puppets of cut and dyed leather between a lamp and a cloth. The shadows are really projected from the flame, so a puppet at the cloth is sharp and one near the lamp is huge and soft. A hare drums the kick, an elephant strikes the gong, a fox plays the lute, a dancer moves to the beat, a crane and a dragon fly. The cast grows with the arrangement, a drop sends all of them towards the lamp and changes the set, and in silence only a moth circles the flame. Four sets, eight shots; `?act=`, `?shot=` and `?cast=1..5`.
-- **Kinetic Pin-Mirrors**: a wall of 5,152 mirrors on springs that draws with light in the dark (raw WebGL2). Every mirror throws its own patch of light, at the angle it really has. Together they draw a ring, a star, the live spectrum or the waveform on a floor of black glass, or aim at the lens and blaze. Two colours flow across the wall. The kick strikes it from behind and the wave runs through mirrors and drawing alike, the snare snaps the rows like a venetian blind, and on a drop all light meets in one point before it runs out as a ring. Nine shots, fourteen drawings, six looks; `?shot=`, `?figure=`, `?look=` and `?focus=1` hold one.
-- **Tesla Coil**: a concert for two coils in a hall with an organ (raw WebGL2). The concert hall is a real model with an organ, balconies and a chandelier, lit by the lightning itself: physically based materials, bolts that are reflected in polished chrome and brass, shadows through the haze, a wet stage that mirrors everything, depth of field and temporal antialiasing. Two coils play the left and right channel, the string between them is the live waveform, and every kick takes its current for a strike to earth with a burst of sparks. Nine shots change on the bar. A drop strikes the lens and blows the fuses, so that for a moment only the lightning lights the hall. `?shot=` and `?gas=` hold a shot and a colour.
-
-### Changed
-- **Kinetic Pin-Mirrors** is now the default visualizer (was Halftone Pulse).
-
-### Internal
-- Updated dependencies: Playwright 1.66.0, Vite 8.4.2, lucide-react 1.90.0, knip 6.55.0 and @types/node 26.6.12.
-- Added `.github/docs/3d-environments.md`: the quality bar for 3D visualizers, with Tesla Coil, Kinetic Pin-Mirrors and Lamp Theatre as references and Cymatics Sand Plate and Kintsugi for simulation and state that adds up (techniques, camera, music mapping, measured GPU cost, pitfalls).
-- Added `.github/docs/2d-visualizers.md`: the quality bar for 2D visualizers, with Oscilloscope, Blob Tracker, Laser Show, Kaleidoscope and Halftone Pulse as references for light on a screen, and Dutch Grid, Poly Sphere, Vinyl and Glitch Databend as Canvas 2D examples for flat, graphic looks.
-- The visualizer skill starts with the look: it picks the renderer from it (Canvas 2D, raw WebGL2 or three.js, or a 3D environment) instead of defaulting to one, names the examples to copy for each, and lists the current `lib/webgl2.ts` helpers. The VS Code agent file that repeated the skill was removed.
+- The **Psychedelic Skull** visualizer. Links to it open the default visualizer.
 
 ## [0.37.0] - 2026-12-08
 

@@ -9,4 +9,4 @@ You can do this exercise with the published tables alone. You will determine whe
 3. Find the steady 55 Hz tone. It has zero grid hits. A visualizer that listened to raw kicks could still react 142 times. You have found a failure that a grid-only test would miss.
 4. Return to the [revised detector results](../reference/reports/percussion.md#detection-checks). The mixed control now has 41 matches and no extras. Read the 210 BPM result too. It shows where the detector still misses drums.
 
-You can now read the two counts independently. On music without labeled drum attacks, use [the studio](inspect-a-track.md) to listen before calling a change an improvement.
+You can now read the two counts independently. On music without labeled drum attacks, listen to the passage before calling a change an improvement.

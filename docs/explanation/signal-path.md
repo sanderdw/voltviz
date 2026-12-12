@@ -18,6 +18,6 @@ The tempo estimator periodically compares recent onset patterns with delayed cop
 
 A grid keeps time through gaps. A visible hit needs evidence near a pulse. A break can therefore leave the grid running while the large flashes stop. A weaker accent can move a scene before the tempo settles. Each renderer sees one frame containing the same decisions, even when two scenes overlap.
 
-The [animated walkthrough](../explainer/how-voltviz-hears-the-beat.html) simulates this sequence with a generated groove. Play the groove, change the music style and toggle Auto Gain. Its diagrams illustrate the decisions. For measurements on a file, use [Tuning Studio](../tutorials/inspect-a-track.md).
+The [animated walkthrough](../explainer/how-voltviz-hears-the-beat.html) simulates this sequence with a generated groove. Play the groove, change the music style and toggle Auto Gain. Its diagrams illustrate the decisions. For measurements, see the [audio reports](../README.md#audio-reports).
 
 [What a frame contains](../reference/audio.md) · [Why bass and beats disagree](detection.md) · [Timing and latency](latency.md)

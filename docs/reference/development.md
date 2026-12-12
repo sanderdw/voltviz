@@ -15,7 +15,6 @@ Paths are relative to the repository root.
 | `src/visualizers/impl/`, `lib/`, `runtime/` | Renderer modules, reusable drawing and audio helpers, shared frame loop, resize and QA probe |
 | `src/visualizers/registry.ts` | IDs, names and picker order |
 | `src/app/`, `src/skins.ts` | React shell, picker, settings, Sendspin, URL state and skin styles |
-| `src/studio/`, `studio/index.html` | Separate tuning client, waveform, player and analysis worker |
 | `src/data/`, `src/images/` | Map data, previews and icons |
 | `tests/`, `tests/unit/`, `tests/fixtures/` | Playwright, Vitest and reference annotations |
 | `scripts/eval/`, `scripts/report/` | Evaluation tools and HTML report builder |
@@ -28,8 +27,8 @@ The app owns the visualizer host. Visualizers consume audio types and frame data
 
 | Command | Result |
 | --- | --- |
-| `npm run dev` | Main app on port 3000 and studio under `/studio/` |
-| `npm run build`, `npm run build:studio` | Main site in `dist/`, then the separate studio in `dist/studio/` |
+| `npm run dev` | Main app on port 3000 |
+| `npm run build` | Main site in `dist/` |
 | `npm run preview`, `npm run clean` | Serve the built site or remove `dist/`, respectively |
 | `npm run lint`, `npm run knip` | Type check and unused-code check |
 | `npm run test:unit`, `npm test` | Unit and browser tests. Playwright uses port 3100 by default. |
@@ -52,7 +51,7 @@ The [CI workflow](../../.github/workflows/ci.yml) checks the source before build
 | Push to any other branch, pull request from a fork | Build only |
 | Manual run | Same as a push to the selected branch |
 
-The default Docker target, `web`, serves VoltViz at `/` and Tuning Studio at `/studio/`. The Home Assistant add-on uses the `visualizer` target, published separately as `<version>-ha` for releases and `<version>-rc-ha` for release candidates. This target contains no Studio files. To test it locally, use `docker build --target visualizer -t voltviz-ha .`.
+The default Docker target, `web`, serves VoltViz at `/`. The Home Assistant add-on uses the `visualizer` target, published separately as `<version>-ha` for releases and `<version>-rc-ha` for release candidates. To test it locally, use `docker build --target visualizer -t voltviz-ha .`.
 
 Each version tag is immutable. A version publishes only when the corresponding Git tag does not yet exist.
 

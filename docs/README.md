@@ -1,6 +1,6 @@
 # VoltViz documentation
 
-**New to VoltViz?** [Play a track](tutorials/first-session.md). **Investigating a false kick?** [Listen to the exact passage](how-to/tune-detections.md). **Looking for measurements?** [Go to the audio reports](#audio-reports).
+**New to VoltViz?** [Play a track](tutorials/first-session.md). **Investigating a false kick?** [See why bass, kicks and beats disagree](explanation/detection.md). **Looking for measurements?** [Go to the audio reports](#audio-reports).
 
 This guide follows [Diátaxis](https://diataxis.fr/). Choose a tutorial to try something for the first time, a how-to guide to complete a task, reference to look up a fact, or explanation to understand a design decision.
 
@@ -11,15 +11,13 @@ This guide follows [Diátaxis](https://diataxis.fr/). Choose a tutorial to try s
 | Start here | What you will see |
 | --- | --- |
 | [Play a track and save your first visualizer](tutorials/first-session.md) | Two visualizers respond to one source. |
-| [Hear the drums disappear and return](tutorials/inspect-a-track.md) | The waveform continues through a four-second gap in the Kick lane. |
 | [Read a beat score](tutorials/read-a-report.md) | A detector can find every labeled kick and still flash too often. |
 
 ## How-to guides
 
-**Playback and tuning**
+**Playback and audio**
 
 - [Connect Music Assistant, capture sound, share a link or troubleshoot playback](how-to/playback.md)
-- [Tune detections, correct markers and export a profile](how-to/tune-detections.md)
 - [Check kick accuracy, processing cost and latency](how-to/check-audio.md)
 - [Evaluate your music and build a report](how-to/evaluate-music.md)
 
@@ -35,7 +33,7 @@ This guide follows [Diátaxis](https://diataxis.fr/). Choose a tutorial to try s
 ## Reference
 
 - [Settings, URL parameters, controls, requirements and privacy](reference/settings.md)
-- [Audio events, timing and tuning controls](reference/audio.md)
+- [Audio events and timing](reference/audio.md)
 - [Renderer examples and signal mappings](reference/renderers.md)
 - [GPU measurements for three scenes](reference/gpu.md)
 - [Repository layout, commands and container tags](reference/development.md)

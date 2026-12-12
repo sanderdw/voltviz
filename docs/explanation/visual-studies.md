@@ -14,4 +14,4 @@ The [second gallery](../concepts/second-set.html) lets you compare the same idea
 
 The [third gallery](../concepts/third-set.html) explores effects such as swing, ducking and changes between song sections. At 84, 118 and 160 BPM, watch which movements need a precise attack and which need a longer musical phrase.
 
-The timing in these studies is simulated. To examine actual detections, [listen to the markers in Tuning Studio](../tutorials/inspect-a-track.md). For examples from the shipped visualizers, see the [renderer reference](../reference/renderers.md).
+The timing in these studies is simulated. For examples from the shipped visualizers, see the [renderer reference](../reference/renderers.md).
