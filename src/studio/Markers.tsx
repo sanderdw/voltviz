@@ -12,12 +12,12 @@ interface Props {
   undo: () => void;
   count: number;
   busy: boolean;
-  original: boolean;
+  readOnly: boolean;
 }
 
 const rows = 6;
-export function Markers({ events, position, duration, edit, undo, count, selected, select, original, busy }: Props) {
-  const disabled = original || busy;
+export function Markers({ events, position, duration, edit, undo, count, selected, select, readOnly, busy }: Props) {
+  const disabled = readOnly || busy;
   const [filter, setFilter] = useState('all');
   const [page, setPage] = useState(0);
   const [draft, setDraft] = useState<Edit>({});

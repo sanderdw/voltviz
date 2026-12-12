@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export type Region = [number, number];
 
@@ -23,11 +23,17 @@ export function usePlayer(audio: AudioBuffer) {
       source.current = null;
     }
   }
-  const position = useCallback(() => {
-    if (!source.current || !ctx.current) return paused.current;
+  // Keep the first audible time with the playhead. A seek or loop must not
+  // light up a marker that was just before the start of the new passage.
+  const playhead = useCallback(() => {
+    if (!source.current || !ctx.current) return { time: paused.current, from: paused.current };
     const t = ctx.current.currentTime - start.current;
-    return loop && t >= loop[1] ? loop[0] + (t - loop[0]) % (loop[1] - loop[0]) : Math.min(t, audio.duration);
+    if (loop && t >= loop[1]) {
+      return { time: loop[0] + (t - loop[0]) % (loop[1] - loop[0]), from: loop[0] };
+    }
+    return { time: Math.min(t, audio.duration), from: paused.current };
   }, [loop, audio]);
+  const position = useCallback(() => playhead().time, [playhead]);
   function play(at: number, repeat = loop) {
     stop();
     const context = ctx.current ??= new AudioContext();
@@ -45,6 +51,7 @@ export function usePlayer(audio: AudioBuffer) {
       [node.loopStart, node.loopEnd] = repeat;
       if (at < repeat[0] || at >= repeat[1]) at = repeat[0];
     } else if (at >= audio.duration) at = 0;
+    paused.current = at;
     source.current = node;
     start.current = context.currentTime - at;
     node.onended = () => {
@@ -90,7 +97,7 @@ export function usePlayer(audio: AudioBuffer) {
   }, [audio]);
   useEffect(() => () => { stop(); void ctx.current?.close(); }, []);
   return {
-    time, position, playing, toggle, seek, loop, repeat, volume,
+    time, position, playhead, playing, toggle, seek, loop, repeat, volume,
     adjust(v: number) {
       if (gain.current) gain.current.gain.value = v;
       setVolume(v);
@@ -100,17 +107,17 @@ export function usePlayer(audio: AudioBuffer) {
 
 // Only the playhead and the transport need a frame clock. Leave the event
 // table and tuning form alone throughout playback.
-export function usePlaybackTime({ playing, time, position }: ReturnType<typeof usePlayer>) {
-  const [clock, setClock] = useState(time);
-  useEffect(() => {
+export function usePlayhead({ playing, time, playhead }: ReturnType<typeof usePlayer>) {
+  const [clock, setClock] = useState(playhead);
+  useLayoutEffect(() => {
     if (!playing) return;
     let frame = 0;
     const tick = () => {
-      setClock(position());
+      setClock(playhead());
       frame = requestAnimationFrame(tick);
     };
     tick();
     return () => cancelAnimationFrame(frame);
-  }, [playing, position]);
-  return playing ? clock : time;
+  }, [playing, playhead, time]);
+  return playing ? clock : { time, from: time };
 }

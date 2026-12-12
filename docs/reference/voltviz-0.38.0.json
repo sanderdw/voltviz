@@ -1,0 +1,10 @@
+{
+  "style": "auto",
+  "percussionGate": false,
+  "kick": 1,
+  "snare": 1,
+  "hat": 1,
+  "bassShare": 0.08,
+  "kickGapMs": 100,
+  "beatConfidence": 0.3
+}

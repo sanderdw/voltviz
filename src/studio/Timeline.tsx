@@ -1,8 +1,8 @@
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { AudioLines, EyeOff, Maximize, Minus, Plus, Repeat2, ScanLine } from 'lucide-react';
 import { envelope } from './audio';
-import { kinds, lanes, timecode, type Lane, type Marker } from './model';
-import { usePlaybackTime, type usePlayer, type Region } from './usePlayer';
+import { kinds, lanePulse, lanes, markerLevel, timecode, type Comparison, type Lane, type Marker } from './model';
+import { usePlayhead, type usePlayer, type Region } from './usePlayer';
 
 type Player = ReturnType<typeof usePlayer>;
 interface Props {
@@ -11,9 +11,9 @@ interface Props {
   player: Player;
   selected?: Marker;
   onSelect: (marker: Marker) => void;
-  original: boolean;
+  comparison: Comparison;
   progress?: number;
-  onCompare: (original: boolean) => void;
+  onCompare: (comparison: Comparison) => void;
 }
 
 interface WaveProps {
@@ -104,10 +104,10 @@ const Strip = memo(function Strip({ type, points, start, span, selected, onSelec
       ctx.scale(dpr, dpr);
       for (const p of visible) {
         const x = Math.round((p.time - start) / span * w);
-        const intensity = Math.min(1, type === 'hit' ? p.strength : type === 'accent' ? p.strength / 0.45 : p.strength / 4);
-        const size = 8 + Math.round((h - 19) * Math.sqrt(intensity));
+        const level = markerLevel(p);
+        const size = 8 + Math.round((h - 19) * level);
         ctx.fillStyle = lanes[type].color;
-        ctx.globalAlpha = 0.5 + intensity * 0.5;
+        ctx.globalAlpha = 0.5 + level * level * 0.5;
         ctx.fillRect(x - 1.5, (h - size) / 2, 3, size);
         ctx.globalAlpha = 1;
         if (p.manual) ctx.fillRect(x - 3, 2, 6, 3);
@@ -148,7 +148,7 @@ const Strip = memo(function Strip({ type, points, start, span, selected, onSelec
     }} />;
 });
 
-export function Timeline({ audio, events, player, selected, onSelect, original, onCompare, progress }: Props) {
+export function Timeline({ audio, events, player, selected, onSelect, comparison, onCompare, progress }: Props) {
   const { duration } = audio;
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState(0);
@@ -160,7 +160,9 @@ export function Timeline({ audio, events, player, selected, onSelect, original, 
   const start = Math.max(0, Math.min(offset, duration - span));
   const split = useMemo(() => kinds.map(type => events.filter(e => e.type === type)), [events]);
   const pos = (t: number) => (t - start) / span * 100;
-  const time = usePlaybackTime(player);
+  const { time, from } = usePlayhead(player);
+  const pulses = split.map((points, i) => player.playing && progress === undefined && !hidden.includes(kinds[i])
+    ? lanePulse(points, time, from) : undefined);
   const x = pos(time);
   const maxZoom = Math.max(1, duration / Math.min(1, duration));
   function magnify(total: number) {
@@ -184,8 +186,8 @@ export function Timeline({ audio, events, player, selected, onSelect, original, 
     <div className="section-title">
       <h2>Detection timeline</h2>
       <div className="switch" aria-label="Compare detection settings">
-        <button aria-pressed={original} onClick={() => onCompare(true)}>Original</button>
-        <button aria-pressed={!original} onClick={() => onCompare(false)}>Tuned</button>
+        <button aria-pressed={comparison === 'Original'} title="Current defaults" onClick={() => onCompare('Original')}>Original</button>
+        <button aria-pressed={comparison === 'Tuned'} title="Your settings and edits" onClick={() => onCompare('Tuned')}>Tuned</button>
       </div>
       <div className="zoom">
         <button title="Zoom out" aria-label="Zoom out" disabled={zoom <= 1} onClick={() => magnify(zoom / 2)}><Minus /></button>
@@ -205,12 +207,20 @@ export function Timeline({ audio, events, player, selected, onSelect, original, 
             {kinds.map(k => <option key={k} value={k}>{lanes[k].label}</option>)}
           </select>
         </div>
-        {kinds.map((kind, i) => <button key={kind} aria-pressed={!hidden.includes(kind)}
-          title={(hidden.includes(kind) ? 'Show ' : 'Hide ') + lanes[kind].label}
-          onClick={() => setHidden(hidden.includes(kind) ? hidden.filter(k => k !== kind) : [...hidden, kind])}>
-          {hidden.includes(kind) ? <EyeOff size={12} /> : <i style={{ backgroundColor: lanes[kind].color }} />}
-          {lanes[kind].label} <small>{split[i].length}</small>
-        </button>)}
+        {kinds.map((kind, i) => {
+          const pulse = pulses[i];
+          const visible = !hidden.includes(kind);
+          const { label, color } = lanes[kind];
+          return <button key={kind} aria-pressed={visible} data-active={!!pulse}
+            style={{ '--lane-color': color, '--glow': pulse?.glow ?? 0 } as CSSProperties}
+            title={(visible ? 'Hide ' : 'Show ') + label}
+            onClick={() => setHidden(visible ? [...hidden, kind] : hidden.filter(k => k !== kind))}>
+            {visible ? <i aria-hidden="true" /> : <EyeOff size={12} />}
+            {label} <small>{split[i].length}</small>
+            {pulse && <span className="hit-meter" aria-hidden="true"
+              style={{ '--peak': Math.max(1, Math.round(markerLevel(pulse.marker) * 12)) } as CSSProperties} />}
+          </button>;
+        })}
       </div>
       <div className="plot" ref={gutter}>
         <div className="ruler">{Array.from({ length: 9 }, (_, i) =>
@@ -237,7 +247,10 @@ export function Timeline({ audio, events, player, selected, onSelect, original, 
           {!hidden.includes(type) && <Strip type={type} points={split[i]} start={start} span={span}
             selected={selected} onSelect={onSelect} seek={player.seek} />}
         </div>)}
-        {x >= 0 && x <= 100 && <div className="playhead" style={{ left: x + '%' }} />}
+        {x >= 0 && x <= 100 && <div className="playhead" aria-hidden="true" style={{ left: x + '%' }}>
+          {pulses.map((pulse, i) => pulse && <span key={kinds[i]} className="hit-light"
+            style={{ '--row': i, '--glow': pulse.glow, '--lane-color': lanes[kinds[i]].color } as CSSProperties} />)}
+        </div>}
       </div>
     </div>
     {zoom > 1 && <input className="pan" type="range" min={0} max={duration - span} step="any"

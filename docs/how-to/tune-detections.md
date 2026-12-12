@@ -19,6 +19,13 @@
 
 Check a track you did not use for tuning before keeping a profile. For a live session, choose the corresponding **Music style** in VoltViz. Custom studio profiles stay in the studio.
 
+## Compare with the 0.38.0 detector settings
+
+1. Select **Tuned** and choose **Export profile** to keep a copy of your settings. Importing a profile replaces your saved tuning.
+2. Save the [0.38.0 profile](../reference/voltviz-0.38.0.json) and choose **Import**. This turns off the percussion filter in **Tuned**.
+3. Loop a passage with sustained bass and switch between **Original** (current defaults) and **Tuned**. Watch the Kick light in both views.
+4. Import your saved profile to restore your tuning, or choose **Reset** to return to the current defaults.
+
 ## Correct individual events and keep the result
 
 - In **Tuned**, click a lane marker or its timestamp. Use the pencil to change its time, type or strength. Use the trash button to remove it. **Undo** reverses the most recent correction.

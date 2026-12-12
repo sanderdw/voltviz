@@ -7,10 +7,10 @@ import {
 import { STYLE_IDS, STYLE_PROFILES } from '../audio/core/styles';
 import { demo } from './audio';
 import { Markers } from './Markers';
-import { applyEdits, defaults, download, knobs, lanes, parseProfile, timecode, type Edit, type Marker, type Profile } from './model';
+import { applyEdits, defaults, download, knobs, lanes, parseProfile, timecode, type Comparison, type Edit, type Marker, type Profile } from './model';
 import { Timeline } from './Timeline';
 import { useAnalysis } from './useAnalysis';
-import { usePlayer, usePlaybackTime } from './usePlayer';
+import { usePlayer, usePlayhead } from './usePlayer';
 import './studio.css';
 
 interface Track { name: string; audio: AudioBuffer; demo?: boolean }
@@ -115,7 +115,7 @@ interface TransportProps {
 
 function Transport({ track, player, bpm, step }: TransportProps) {
   const { audio } = track;
-  const time = usePlaybackTime(player);
+  const { time } = usePlayhead(player);
   const [unmuted, setUnmuted] = useState(0.75);
   return (
     <section className="transport panel" aria-label="Playback">
@@ -148,18 +148,19 @@ function Transport({ track, player, bpm, step }: TransportProps) {
   );
 }
 
-function Session({ track, profile, change, saved, importProfile }: Props) {
+function Session({ track, profile: tuned, change, saved, importProfile }: Props) {
   const { audio } = track;
   const player = usePlayer(audio);
-  const { baseline, current, pending, progress, error } = useAnalysis(audio, profile);
-  const [original, setOriginal] = useState(false);
+  const [comparison, setComparison] = useState<Comparison>('Tuned');
+  const profile = comparison === 'Original' ? defaults : tuned;
+  const { current, progress, error } = useAnalysis(audio, profile);
   const [edits, setEdits] = useState<Edit[]>([]);
   const [selected, setSelected] = useState<Marker>();
-  const shown = original ? baseline : current;
-  const events = useMemo(() => !shown ? [] : original ? shown.events : applyEdits(shown.events, edits), [shown, original, edits]);
-  const busy = !shown || (!original && pending);
+  const events = useMemo(() => !current ? [] : comparison === 'Tuned' ? applyEdits(current.events, edits) : current.events,
+    [current, comparison, edits]);
+  const busy = !current;
 
-  useEffect(() => { setOriginal(false); setSelected(undefined); }, [profile]);
+  useEffect(() => { setComparison('Tuned'); setSelected(undefined); }, [tuned]);
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
       if (e.code !== 'Space' || e.repeat || e.target !== document.body) return;
@@ -184,11 +185,11 @@ function Session({ track, profile, change, saved, importProfile }: Props) {
   }
 
   return <>
-    <Transport track={track} player={player} bpm={shown?.bpm} step={step} />
+    <Transport track={track} player={player} bpm={current?.bpm} step={step} />
     <div className="workspace">
-      <Timeline audio={audio} events={events} player={player} selected={selected} onSelect={select} original={original}
+      <Timeline audio={audio} events={events} player={player} selected={selected} onSelect={select} comparison={comparison}
         progress={busy && !error ? progress : undefined}
-        onCompare={v => { setSelected(undefined); setOriginal(v); }} />
+        onCompare={v => { setSelected(undefined); setComparison(v); }} />
       <aside className="tuning panel">
         <div className="section-title"><h2><SlidersHorizontal size={18} /> Engine tuning</h2>
           <button className="reset" title="Restore default settings" onClick={() => change({ ...defaults })}><RotateCcw />Reset</button>
@@ -200,17 +201,23 @@ function Session({ track, profile, change, saved, importProfile }: Props) {
             </select><ChevronDown size={16} /></span>
           </label>
           {knobs.map(({ key, label, lane, min, max, step }) => {
+            const inactive = key === 'bassShare' && !profile.percussionGate;
             const v = profile[key];
             const display = key === 'kickGapMs' ? v + ' ms' : key === 'bassShare' || key === 'beatConfidence' ? Math.round(v * 100) + '%' : v.toFixed(2) + '×';
             return <label className="knob" key={key} style={{ '--tint': lanes[lane].color, '--fill': (v - min) / (max - min) * 100 + '%' } as CSSProperties}>
-              <span>{label} <strong>{display}</strong></span>
-              <input aria-label={label} type="range" min={min} max={max} step={step} value={v} aria-valuetext={display}
+              <span>{label} <strong>{inactive ? 'Off' : display}</strong></span>
+              <input aria-label={label} disabled={inactive} type="range" min={min} max={max} step={step} value={v} aria-valuetext={display}
                 onChange={e => change({ ...profile, [key]: e.target.valueAsNumber })} />
             </label>;
           })}
+          <label className="percussion-filter" title="Require drum attacks for kicks, snares and full-strength beats">
+            <input type="checkbox" checked={profile.percussionGate}
+              onChange={e => change({ ...profile, percussionGate: e.target.checked })} />
+            Percussion filter
+          </label>
           <div role="status" className="status">
             {error ? 'Analysis failed. Reload the track.' : busy ? <>Analyzing… {Math.round(progress * 100)}%</> :
-              original ? 'Original · default settings' : <><Check size={15} />{saved ? 'Settings saved locally' : 'Settings for this session'}</>}
+              comparison === 'Original' ? 'Original · default settings' : <><Check size={15} />{saved ? 'Settings saved locally' : 'Settings for this session'}</>}
           </div>
           <div className="profiles">
             <button className="outline" onClick={importProfile}><ArrowDownToLine />Import</button>
@@ -218,7 +225,7 @@ function Session({ track, profile, change, saved, importProfile }: Props) {
           </div>
         </div>
       </aside>
-      <Markers events={events} selected={selected} select={select} position={player.position} duration={audio.duration} busy={busy} original={original}
+      <Markers events={events} selected={selected} select={select} position={player.position} duration={audio.duration} busy={busy} readOnly={comparison !== 'Tuned'}
         count={edits.length} edit={edit => {
           setEdits([...edits, edit]);
           if (edit.to) select(edit.to);

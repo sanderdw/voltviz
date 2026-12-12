@@ -108,6 +108,8 @@ export interface AnalyzerState {
 
 /** Optional per-instance controls. Sensitivities are multipliers of the default response. */
 export interface DetectionSettings {
+  /** Require percussion evidence for kicks, snares and full-strength hits (since 0.39). */
+  percussionGate: boolean;
   kick: number;
   snare: number;
   hat: number;
@@ -171,6 +173,7 @@ export const HIT_STRENGTH_REL = 0.15;
 const HIT_STRENGTH_HISTORY = 16;
 
 export const DEFAULT_DETECTION: Readonly<DetectionSettings> = {
+  percussionGate: true,
   kick: 1, snare: 1, hat: 1, bassShare: 0.08, kickGapMs: 100, beatConfidence: HIT_CONFIDENCE_MIN,
 };
 
@@ -216,7 +219,7 @@ export class Analyzer {
   readonly state: AnalyzerState;
 
   private readonly onset: OnsetFeatures;
-  private readonly percussion: Percussion;
+  private readonly percussion: Percussion | null;
   private readonly beatConfidence: number;
   private readonly frame: OnsetFrame = { fallingBass: false, broad: 0, kick: 0, mid: 0, hat: 0, snareRise: 0, kickRise: 0, lowEnergy: 0, clickEnergy: 0, rms: 0, peak: 0 };
   private readonly hopBuf: Float64Array;
@@ -298,7 +301,7 @@ export class Analyzer {
     this.meanCoef = 1 - Math.exp(-1 / (4 * fr));
     const d = { ...DEFAULT_DETECTION, ...options.detection };
     this.beatConfidence = d.beatConfidence;
-    this.percussion = new Percussion(d.bassShare);
+    this.percussion = d.percussionGate === false ? null : new Percussion(d.bassShare);
     this.pickers = {
       kick: new PeakPicker({ frameRate: fr, k: 1.5 / d.kick, delta: 0.05 / d.kick, minIntervalS: d.kickGapMs / 1000 }),
       snare: new PeakPicker({ frameRate: fr, k: 2 / d.snare, delta: 0.02 / d.snare, minIntervalS: 0.08 }),
@@ -522,7 +525,7 @@ export class Analyzer {
     if (recent.length > HIT_STRENGTH_HISTORY) recent.shift();
     this.events.push({
       type: 'hit', time, index, confidence: tr.confidence,
-      strength: this.percussion.impact ? this.strength.strength : Math.min(0.3, this.strength.strength),
+      strength: this.percussion && !this.percussion.impact ? Math.min(0.3, this.strength.strength) : this.strength.strength,
       bar: tr.barPhase >= 0 ? (((index - tr.barPhase) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR : -1,
     });
   }
@@ -554,7 +557,7 @@ export class Analyzer {
     const st = this.state;
 
     this.levels.update(f.rms, f.peak);
-    this.percussion.push(f, st.style === 'chill');
+    this.percussion?.push(f, st.style === 'chill');
     this.strength.push(f.lowEnergy, f.clickEnergy, f.rms * f.rms);
 
     // Scale-free versions of the onset functions. The beat phase comes from the mid band
@@ -613,7 +616,7 @@ export class Analyzer {
     for (let ki = 0; ki < 3; ki++) {
       const kind = ONSET_KINDS[ki];
       const p = this.pickers[kind];
-      const eligible = kind === 'kick' ? this.percussion.kick : kind === 'hat' || this.percussion.attack;
+      const eligible = !this.percussion || (kind === 'kick' ? this.percussion.kick : kind === 'hat' || this.percussion.attack);
       const strength = p.push(kind === 'snare' ? f.mid : f[kind], eligible);
       if (strength > 0 && !silent) {
         const peakFrame = h - p.lookahead;

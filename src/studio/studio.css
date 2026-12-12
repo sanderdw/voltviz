@@ -121,6 +121,7 @@ input.scrubber { position: absolute; bottom: -10px; left: 0 }
 .labels { border-right: 1px solid var(--line); background: #171a20 }
 .wave-label { display: grid; justify-items: center; align-content: center; gap: 6px; height: calc(var(--wave) + var(--ruler)); color: var(--muted); font-size: 12px }
 .labels button {
+  position: relative; isolation: isolate;
   justify-content: flex-start; background-color: var(--panel); padding: 0 14px 0 18px;
   width: 100%; height: var(--lane); border: 0; border-top: 1px solid var(--line);
   border-radius: 0; color: #dce1ea;
@@ -129,6 +130,23 @@ input.scrubber { position: absolute; bottom: -10px; left: 0 }
 .labels button[aria-pressed=false] { color: var(--muted) }
 .labels small { margin-left: auto; font: 11px var(--mono) }
 i { width: 8px; height: 8px; border-radius: 50%; flex: none }
+.labels i { background: var(--lane-color) }
+.labels button[data-active=true] { color: white }
+.labels button[data-active=true]::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(90deg, var(--lane-color), transparent);
+  opacity: calc(.32 * var(--glow));
+}
+.labels button[data-active=true] i {
+  background: white;
+  box-shadow: 0 0 0 2px var(--lane-color), 0 0 12px 3px var(--lane-color);
+}
+.hit-meter {
+  position: absolute; bottom: 3px; inset-inline: 8%; height: 3px;
+  background: var(--lane-color); opacity: var(--glow);
+  mask: linear-gradient(to right, #000 calc(100% - 2px), transparent 0) 0 0 / calc(100% / 12) 100%;
+  clip-path: inset(0 calc(100% - var(--peak) * 100% / 12) 0 0);
+}
 .plot {
   position: relative;
   overflow: hidden;
@@ -146,6 +164,18 @@ i { width: 8px; height: 8px; border-radius: 50%; flex: none }
 .playhead, .region { position: absolute; pointer-events: none; bottom: 0 }
 .playhead { width: 1px; top: 0; background: #fff; box-shadow: 0 0 5px #000 }
 .playhead::before { content: ''; position: absolute; left: -5px; border: 5px solid transparent; border-top: 7px solid white }
+.hit-light {
+  position: absolute; left: 50%; transform: translate(-50%, -50%);
+  top: calc(var(--ruler) + var(--wave) + (var(--row) + .5) * var(--lane));
+  width: 10px; height: 10px; border-radius: 50%; opacity: var(--glow);
+  background: white; border: 2px solid var(--lane-color);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--lane-color) 25%, transparent), 0 0 13px 3px var(--lane-color);
+}
+@media (prefers-reduced-motion: reduce) {
+  .labels button[data-active=true]::before, .hit-light { display: none }
+  .labels button[data-active=true] i { box-shadow: 0 0 0 2px var(--lane-color) }
+  .hit-meter { opacity: 1 }
+}
 .region { top: var(--ruler); background: #65e7c21a; border-inline: 1px solid var(--mint) }
 .timeline-foot { padding: 8px 16px 8px 20px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted) }
 .timeline-foot button { margin-left: auto; font-size: inherit }
@@ -163,6 +193,10 @@ select, input[type=number] {
 .knob { margin-top: 17px }
 .knob span { display: flex; justify-content: space-between; gap: 5px; margin-bottom: 4px }
 .knob strong { font: 13px/1.45 var(--mono); color: var(--tint) }
+.knob:has(input:disabled) { opacity: .55 }
+.knob input:disabled { cursor: default }
+.percussion-filter { display: flex; align-items: center; gap: 8px; margin-top: 17px; cursor: pointer }
+.percussion-filter input { width: 16px; height: 16px; accent-color: var(--mint); cursor: pointer }
 .knob:nth-of-type(5), .status { padding-top: 18px; border-top: 1px solid var(--line) }
 .status { font-size: 12px; color: var(--muted); margin: 15px 0 }
 .profiles button { flex: 1 }
@@ -208,8 +242,8 @@ dialog .primary { margin-left: auto }
   .workspace { grid-template-columns: minmax(0,1fr) }
   .tuning { grid-area: auto }
   .tuning-body { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 13px 24px }
-  .style-label, .profiles, .status { grid-column: 1/-1 }
-  .knob, .status { margin: 0 }
+  .style-label, .profiles, .status, .percussion-filter { grid-column: 1/-1 }
+  .knob, .status, .percussion-filter { margin: 0 }
   .knob:nth-of-type(5) { padding-top: 0; border-top: 0 }
   .clock { font-size: 13px; margin-left: 0 }
   .clock span { display: block }
@@ -265,6 +299,7 @@ dialog .primary { margin-left: auto }
   footer { padding-inline: 12px }
 }
 @media (max-width: 480px) {
+  .switch button { padding-inline: 5px }
   .event-tools { width: 100%; justify-content: flex-end; gap: 8px }
   .event-tools button:first-child { margin-right: auto }
   .knob span { display: grid }
@@ -275,7 +310,6 @@ dialog .primary { margin-left: auto }
   .top { gap: 4px }
   .brand svg, header button svg, .badge { display: none }
   .section-title { padding-inline: 8px }
-  .switch button { padding-inline: 5px }
   .controls { gap: 3px }
   .stamp, table, .event-type { font-size: 11px }
   th, td { padding-inline: 3px }

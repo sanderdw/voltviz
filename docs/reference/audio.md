@@ -14,6 +14,8 @@
 
 The [studio worker](../../src/studio/analyze.worker.ts) plots heard hits in the Beat lane. Its BPM readout uses the median of grid estimates with confidence of at least 0.30. A style can follow every other grid beat. Marker strengths have detector-specific scales.
 
+During playback, each visible lane lights up as the playhead crosses a marker in the selected **Original** or **Tuned** pass. Only **Tuned** includes manual edits. The segmented meter uses the same scale as marker height, so compare strengths within a lane. With reduced motion enabled, the label dot and meter remain active without the playhead flashes.
+
 The [visualizer helpers](../../src/visualizers/lib/audio.ts) expose `beatHit(audio)` for a hit or accent and `beatStrength(audio)` for its intensity. `STRONG_BEAT` is 0.5. A hit without percussion evidence is capped at 0.30. A one-off effect that cannot scale down can use `beatStrength(audio) >= STRONG_BEAT`.
 
 ## Studio settings and storage
@@ -21,6 +23,7 @@ The [visualizer helpers](../../src/visualizers/lib/audio.ts) expose `beatHit(aud
 | Control | Profile key | Default | Range |
 | --- | --- | --- | --- |
 | Music style | `style` | `auto` | [Style IDs](../../src/audio/core/styles.ts) |
+| Percussion filter | `percussionGate` | On | `true` or `false` |
 | Kick sensitivity | `kick` | 1.00× | 0.20–2.00× |
 | Minimum bass share | `bassShare` | 8% | 0–80% |
 | Kick spacing | `kickGapMs` | 100 ms | 40–500 ms |
@@ -28,7 +31,7 @@ The [visualizer helpers](../../src/visualizers/lib/audio.ts) expose `beatHit(aud
 | Hi-hat sensitivity | `hat` | 1.00× | 0.20–2.00× |
 | Beat confidence | `beatConfidence` | 30% | 0–100% |
 
-[Profiles](../../src/studio/model.ts) store percentages as fractions. Beat confidence sets the threshold between heard beats and fallback accents. The studio saves settings in browser storage when available. Manual edits last for the current track session. CSV columns are `seconds,type,strength,source`, with source `engine` or `manual`.
+[Profiles](../../src/studio/model.ts) store percentages as fractions. Profiles without `percussionGate` keep the filter enabled. Switching it off bypasses the kick and snare checks, including minimum bass share, and removes the 0.30 strength cap on beats without impact evidence. Beat confidence sets the threshold between heard beats and fallback accents. The studio saves settings in browser storage when available. Manual edits last for the current track session. CSV columns are `seconds,type,strength,source`, with source `engine` or `manual`.
 
 The [studio](../../studio/README.md) decodes audio locally and holds the full decoded track in memory. It runs the shared digital signal processing (DSP) analyzer without live neural corrections. `npm run build:studio` produces `dist/studio/`. Build the main app first when hosting both, since `npm run build` replaces `dist/`.
 

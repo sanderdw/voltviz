@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { mono } from './audio';
-import { defaults, sameProfile, type Analysis, type Profile, type Reply, type Request } from './model';
+import { defaults, sameProfile, type Analysis, type Comparison, type Profile, type Reply, type Request } from './model';
+
+// Share the default analysis between views until a control changes.
+function slot(profile: Profile): Comparison {
+  return sameProfile(profile, defaults) ? 'Original' : 'Tuned';
+}
 
 export function useAnalysis(audio: AudioBuffer, profile: Profile) {
   const worker = useRef<Worker | null>(null);
   const seq = useRef(0);
-  const [baseline, setBaseline] = useState<Analysis>();
-  const [tuned, setTuned] = useState<Analysis>();
+  const [cache, setCache] = useState<Partial<Record<Comparison, Analysis>>>({});
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState(false);
 
   useEffect(() => {
     setError(false);
-    setBaseline(undefined);
-    setTuned(undefined);
+    setCache({});
     setProgress(0);
     const w = worker.current = new Worker(new URL('./analyze.worker.ts', import.meta.url), { type: 'module' });
     const samples = mono(audio);
@@ -21,31 +24,29 @@ export function useAnalysis(audio: AudioBuffer, profile: Profile) {
       if (worker.current !== w || data.id !== seq.current) return;
       if ('progress' in data) setProgress(data.progress);
       else {
-        if (sameProfile(data.result.profile, defaults)) setBaseline(data.result);
-        else setTuned(data.result);
+        setCache(prev => ({ ...prev, [slot(data.result.profile)]: data.result }));
         setProgress(1);
       }
     };
     w.onerror = () => setError(true);
     w.postMessage({ samples, rate: audio.sampleRate } satisfies Request, [samples.buffer]);
-    w.postMessage({ profile: defaults, id: ++seq.current } satisfies Request);
     return () => { w.terminate(); worker.current = null; };
   }, [audio]);
 
-  const original = sameProfile(profile, defaults);
-  const current = original ? baseline : tuned;
-  const pending = !current || !sameProfile(current.profile, profile);
+  const key = slot(profile);
+  const cached = cache[key];
+  const current = cached && sameProfile(cached.profile, profile) ? cached : undefined;
   useEffect(() => {
-    if (!baseline || !pending || original) return;
+    if (current) return;
     const id = ++seq.current;
     setProgress(0);
-    const timer = setTimeout(() => worker.current?.postMessage({ profile, id } satisfies Request), 180);
+    const timer = setTimeout(() => worker.current?.postMessage({ profile, id } satisfies Request), key === 'Tuned' ? 180 : 0);
     return () => {
       clearTimeout(timer);
       // Reverting to a cached profile needs no new request, but still
       // invalidate a response for the profile we just left.
       if (id === seq.current) seq.current++;
     };
-  }, [baseline, pending, original, profile]);
-  return { baseline, current: current ?? baseline, progress, pending, error };
+  }, [audio, current, key, profile]);
+  return { current, progress, error };
 }
