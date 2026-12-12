@@ -101,9 +101,12 @@ function thirdPartyNotices(): Plugin {
   };
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const studio = mode === 'studio';
   const appVersion = process.env.npm_package_version ?? 'dev';
   return {
+    // The studio is a standalone build. During development Vite also serves /studio/.
+    ...(studio && { root: join(import.meta.dirname, 'studio'), publicDir: false }),
     // Relative base so built asset URLs work when served under a path
     // prefix (e.g. Home Assistant ingress), not just at the site root.
     base: './',
@@ -116,6 +119,7 @@ export default defineConfig(() => {
     },
     build: {
       chunkSizeWarningLimit: 600,
+      ...(studio && { outDir: join(import.meta.dirname, 'dist/studio'), emptyOutDir: true }),
     },
     resolve: {
       alias: {
