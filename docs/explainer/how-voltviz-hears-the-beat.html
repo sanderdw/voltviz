@@ -397,7 +397,7 @@
     <div class="prose">
       <p>A quiet microphone can make the bars look nearly flat even when the attacks are clear. A display analyzer maps a limited range of decibels into byte values, so the input level changes how much of the scale is used.</p>
       <p>Auto Gain slowly adjusts the level reaching the display analyzer. It pauses during silence to avoid amplifying the gap. Compare the bars with the switch on and off.</p>
-      <p>The detector receives its samples before that adjustment. Raising the bars leaves a mistaken kick classification in place. To investigate a false kick, inspect the attack in Tuning Studio.</p>
+      <p>The detector receives its samples before that adjustment. Raising the bars leaves a mistaken kick classification in place.</p>
       <dl class="facts">
         <div><dt class="k">Gain range</dt><dd class="v">−6 … +24 dB</dd></div>
         <div><dt class="k">Loudness follows</dt><dd class="v">up 0.4 s · down 3 s</dd></div>
@@ -456,7 +456,7 @@ bars = audio.spectrum({ fftSize: 2048 });</pre>
 </section>
 
 <footer>
-  <p>Read the <a href="../explanation/signal-path.md">signal path</a>, check <a href="../reference/reports/performance.md">host timing measurements</a> or <a href="../tutorials/inspect-a-track.md">listen to actual markers</a> in Tuning Studio.</p>
+  <p>Read the <a href="../explanation/signal-path.md">signal path</a>, check <a href="../reference/reports/performance.md">host timing measurements</a> or <a href="../explanation/detection.md">why bass, kicks and beats can disagree</a>.</p>
   <p><a href="../README.md">VoltViz documentation</a> · <a href="https://github.com/sanderdw/voltviz">Source code</a></p>
 </footer>
 </div>

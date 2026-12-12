@@ -26,7 +26,7 @@ For real music, pass one or more local files to the audit with FFmpeg installed.
 
 ```sh
 npm run test:install
-npm test -- tests/audio-engine.spec.ts tests/studio.spec.ts --workers=1
+npm test -- tests/audio-engine.spec.ts --workers=1
 ```
 
 If a crossfade times out, check layer removal and the number of running audio contexts separately. During this work the shared workspace exceeded the five-second timeout. The same test passed with the visualizer version used for the isolated preview. That result leaves the cause of the slower transition open.

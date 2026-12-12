@@ -10,7 +10,7 @@ npm run test:install
 npm run dev
 ```
 
-Open [VoltViz](http://localhost:3000) or [Tuning Studio](http://localhost:3000/studio/). If Chromium needs system libraries on Linux, run `npx playwright install-deps chromium`.
+Open [VoltViz](http://localhost:3000). If Chromium needs system libraries on Linux, run `npx playwright install-deps chromium`.
 
 ## Choose a workflow
 

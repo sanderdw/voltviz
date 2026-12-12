@@ -10,4 +10,4 @@ Use the demo player to see what the same piece of music does to two different vi
 4. Switch to **Kinetic Pin-Mirrors** while the music continues. Watch how the mirrors respond to the same drum. The sound source stays connected through the switch.
 5. In **Settings**, adjust the hue. Copy the address, then reload it. The selected look and color return. Reconnect the audio source if prompted.
 
-Try [connecting your own player](../how-to/playback.md) or [examining the drum markers](inspect-a-track.md).
+Try [connecting your own player](../how-to/playback.md) or [reading a beat score](read-a-report.md).

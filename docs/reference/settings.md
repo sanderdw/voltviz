@@ -2,7 +2,7 @@
 
 # Live settings and playback controls
 
-The [URL state](../../src/app/useAppState.ts) stores the selected look and non-default settings. The [registry](../../src/visualizers/registry.ts) maps visualizer IDs to picker entries. Studio controls have a [separate schema](audio.md#studio-settings-and-storage).
+The [URL state](../../src/app/useAppState.ts) stores the selected look and non-default settings. The [registry](../../src/visualizers/registry.ts) maps visualizer IDs to picker entries.
 
 ## URL parameters
 
