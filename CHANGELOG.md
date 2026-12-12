@@ -3,7 +3,7 @@
 ## [0.39.0] - 2026-12-12
 
 ### Added
-- **Tuning Studio** lets you open a local track, loop a passage and compare detected kicks, snares, hi-hats, beats and accents on the waveform. Each lane lights up during playback and shows detection strength. Switch between Original and Tuned to compare the defaults with your settings. Adjust the detector, correct markers and export events as CSV or save a tuning profile as JSON. Studio settings stay separate from the live visualizer. See the [walkthrough](https://github.com/sanderdw/voltviz/blob/v0.39.0/docs/tutorials/inspect-a-track.md).
+- [**Tuning Studio**](https://voltviz.com/studio/) is available on voltviz.com and in standalone Docker images at `/studio/`. The Home Assistant app excludes it. Studio lets you open a local track, loop a passage and compare detected kicks, snares, hi-hats, beats and accents on the waveform. Each lane lights up during playback and shows detection strength. Switch between Original and Tuned to compare the defaults with your settings. Adjust the detector, correct markers and export events as CSV or save a tuning profile as JSON. Studio settings stay separate from the live visualizer. See the [walkthrough](https://github.com/sanderdw/voltviz/blob/v0.39.0/docs/tutorials/inspect-a-track.md).
 - **Liquid Smoke**: smoke rings photographed edge-on in a thin sheet of coloured light, so every ring rolls up into two glowing spirals with dark eyes (raw WebGL2). The kick fires the next ring, copper and silver folds curl through each other, and on a drop a second train of rings is fired straight into the first and the collision throws a lace curtain of smoke across the screen. Quiet passages leave slow silver plumes. `?scene=` and `?palette=` hold one.
 
 ### Changed

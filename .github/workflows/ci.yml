@@ -41,6 +41,9 @@ jobs:
       - run: npm run knip
       - run: npm run test:unit
       - run: npm run build
+      - run: test ! -e dist/studio
+      - run: npm run build:studio
+      - run: test -s dist/studio/index.html
       - run: npx playwright install --with-deps chromium
       - run: npm test
       - name: Upload Playwright report
@@ -132,6 +135,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          target: web
           platforms: linux/amd64,linux/arm64
           push: ${{ steps.plan.outputs.publish == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
@@ -139,6 +143,19 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           outputs: type=image,name=target,annotation-index.org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
+
+      # The web build already built this stage for both architectures. Export
+      # it separately so the Home Assistant base never inherits Studio layers.
+      - name: Publish visualizer-only base for Home Assistant
+        if: steps.plan.outputs.release == 'true' || (steps.plan.outputs.publish == 'true' && github.ref != 'refs/heads/main')
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: visualizer
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.plan.outputs.version }}${{ github.ref != 'refs/heads/main' && '-rc' || '' }}-ha
+          labels: ${{ steps.meta.outputs.labels }}
 
   release:
     needs: image

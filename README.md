@@ -8,6 +8,8 @@ Turn music from your microphone, system audio or a [Music Assistant](https://mus
 
 Open [voltviz.com](https://voltviz.com) and choose **Microphone** or **System Audio**. To start with music already playing, open the [demo server](https://voltviz.com/?sendspin=https://sendspin-demo.voltviz.com) and click **Connect**.
 
+Open [Tuning Studio](https://voltviz.com/studio/) to inspect and tune detections on a local audio file. Standalone Docker images serve it at `/studio/`. The Home Assistant app contains only the visualizer.
+
 For Home Assistant, [add the VoltViz App repository](https://github.com/sanderdw/hassio-addons) and install the app.
 
 [![Add the VoltViz repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsanderdw%2Fhassio-addons)

@@ -52,6 +52,8 @@ The [CI workflow](../../.github/workflows/ci.yml) checks the source before build
 | Push to any other branch, pull request from a fork | Build only |
 | Manual run | Same as a push to the selected branch |
 
+The default Docker target, `web`, serves VoltViz at `/` and Tuning Studio at `/studio/`. The Home Assistant add-on uses the `visualizer` target, published separately as `<version>-ha` for releases and `<version>-rc-ha` for release candidates. This target contains no Studio files. To test it locally, use `docker build --target visualizer -t voltviz-ha .`.
+
 Each version tag is immutable. A version publishes only when the corresponding Git tag does not yet exist.
 
 [Contributor setup and release steps](../../CONTRIBUTING.md)
