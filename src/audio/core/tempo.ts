@@ -1,4 +1,4 @@
-import { FFT } from './fft.ts';
+import { RealFFT } from './fft.ts';
 import type { FrameHistory } from './ring.ts';
 
 export interface TempoCandidate {
@@ -31,30 +31,37 @@ export class TempoEstimator {
   private readonly n: number;
   private readonly minLag: number;
   private readonly maxLag: number;
-  private readonly priorBpm: number;
-  private readonly priorOct: number;
-  private readonly fft: FFT;
+  private readonly fft: RealFFT;
+  private readonly fftBuf: Float64Array;
   private readonly re: Float64Array;
   private readonly im: Float64Array;
   private readonly buf: Float64Array;
   private readonly acf: Float64Array;
   private readonly score: Float64Array;
+  private readonly prior: Float64Array;
 
   constructor(o: TempoOptions) {
     this.frameRate = o.frameRate;
     this.n = Math.round((o.windowS ?? 8) * o.frameRate);
     this.minLag = Math.floor((60 / (o.maxBpm ?? 200)) * o.frameRate);
     this.maxLag = Math.ceil((60 / (o.minBpm ?? 60)) * o.frameRate);
-    this.priorBpm = o.priorBpm ?? 128;
-    this.priorOct = o.priorOctaves ?? 0.7;
+    const priorBpm = o.priorBpm ?? 128;
+    const priorOct = o.priorOctaves ?? 0.7;
     let m = 1;
     while (m < 2 * this.n) m <<= 1;
-    this.fft = new FFT(m);
-    this.re = new Float64Array(m);
-    this.im = new Float64Array(m);
+    this.fft = new RealFFT(m);
+    this.fftBuf = new Float64Array(m);
+    this.re = new Float64Array((m >> 1) + 1);
+    this.im = new Float64Array((m >> 1) + 1);
     this.buf = new Float64Array(this.n);
     this.acf = new Float64Array(this.n);
     this.score = new Float64Array(this.maxLag + 2);
+    this.prior = new Float64Array(this.maxLag + 2);
+    for (let lag = this.minLag; lag <= this.maxLag; lag++) {
+      const bpm = (60 * this.frameRate) / lag;
+      const oct = Math.log2(bpm / priorBpm) / priorOct;
+      this.prior[lag] = Math.exp(-0.5 * oct * oct);
+    }
   }
 
   /** Minimum number of frames of history before estimates are meaningful. */
@@ -75,30 +82,41 @@ export class TempoEstimator {
     const buf = this.buf;
     odf.latest(n, buf);
     // zero-mean the available part (missing history reads as 0 and stays 0)
+    const start = n - avail;
     let mean = 0;
-    for (let i = n - avail; i < n; i++) mean += buf[i];
+    for (let i = start; i < n; i++) mean += buf[i];
     mean /= avail;
+    const fftBuf = this.fftBuf;
+    let sumSq = 0;
+    for (let i = 0; i < avail; i++) {
+      const v = buf[start + i] - mean;
+      fftBuf[i] = v;
+      sumSq += v * v;
+    }
+    if (sumSq / avail <= 1e-12) return null;
+    fftBuf.fill(0, avail);
     const re = this.re;
     const im = this.im;
-    re.fill(0);
-    im.fill(0);
-    for (let i = n - avail; i < n; i++) re[i - (n - avail)] = buf[i] - mean;
-    this.fft.transform(re, im);
-    for (let i = 0; i < re.length; i++) {
-      re[i] = re[i] * re[i] + im[i] * im[i];
+    this.fft.forward(fftBuf, re, im);
+    const half = re.length;
+    for (let i = 0; i < half; i++) {
+      const r = re[i], j = im[i];
+      re[i] = r * r + j * j;
       im[i] = 0;
     }
-    this.fft.inverse(re, im);
+    this.fft.inverse(re, im, fftBuf);
     const acf = this.acf;
-    const zero = re[0] / avail;
+    const zero = fftBuf[0] / avail;
     if (zero <= 1e-12) return null;
-    for (let l = 0; l < avail; l++) acf[l] = re[l] / (avail - l) / zero; // unbiased, normalized
+    const invZero = 1 / zero;
+    for (let l = 0; l < avail; l++) acf[l] = (fftBuf[l] / (avail - l)) * invZero; // unbiased, normalized
     for (let l = avail; l < n; l++) acf[l] = 0;
 
     const maxLag = Math.min(this.maxLag, Math.floor((avail - 1) / 2));
     let best = -1;
     let bestScore = -Infinity;
     const score = this.score;
+    const prior = this.prior;
     score.fill(0);
     for (let lag = this.minLag; lag <= maxLag; lag++) {
       let s = 0;
@@ -107,7 +125,9 @@ export class TempoEstimator {
         const kl = k * lag;
         if (kl >= avail - 1) break;
         // tolerate +-1 frame of jitter at the harmonics
-        const a = Math.max(acf[kl - 1], acf[kl], acf[kl + 1]);
+        let a = acf[kl - 1];
+        if (acf[kl] > a) a = acf[kl];
+        if (acf[kl + 1] > a) a = acf[kl + 1];
         s += a / k;
         wsum += 1 / k;
       }
@@ -115,13 +135,11 @@ export class TempoEstimator {
       // Sub-beat support: a real beat period usually has a periodic subdivision (off-beat
       // hats, eighths). This separates the true tempo from 3:2 relatives such as 116 vs
       // 174 BPM, whose "half period" falls between the events.
-      const half = lag / 2;
-      const h0 = Math.floor(half);
-      const sub = Math.max(0, Math.max(acf[h0], acf[h0 + 1]));
+      const h0 = lag >> 1;
+      let sub = acf[h0] > acf[h0 + 1] ? acf[h0] : acf[h0 + 1];
+      if (sub < 0) sub = 0;
       s = (s + 0.5 * sub) / (wsum + 0.5);
-      const bpm = (60 * this.frameRate) / lag;
-      const oct = Math.log2(bpm / this.priorBpm) / this.priorOct;
-      const weighted = Math.max(0, s) * Math.exp(-0.5 * oct * oct);
+      const weighted = s > 0 ? s * prior[lag] : 0;
       score[lag] = weighted;
       if (weighted > bestScore) {
         bestScore = weighted;

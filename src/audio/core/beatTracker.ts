@@ -421,12 +421,31 @@ export class BeatTracker {
 
   private t: TrackerTuning;
   private readonly baseTuning: TrackerTuning;
+  private combWeights = new Float64Array(0);
+  private combWeightsDecay = -1;
+  private readonly pulseScratch = { position: 0, index: 0, period: 0 };
 
   constructor(o: BeatTrackerOptions) {
     this.baseTuning = { ...DEFAULT_TUNING, ...o.tuning };
     this.t = this.baseTuning;
     this.frameRate = o.frameRate;
     this.lag = o.lag;
+  }
+
+  private getCombWeights(beats: number): Float64Array {
+    const decay = this.t.combDecay;
+    if (this.combWeights.length < beats || this.combWeightsDecay !== decay) {
+      const len = Math.max(beats, this.t.combBeats);
+      const ws = new Float64Array(len);
+      let w = 1;
+      for (let k = 0; k < len; k++) {
+        ws[k] = w;
+        w *= decay;
+      }
+      this.combWeights = ws;
+      this.combWeightsDecay = decay;
+    }
+    return this.combWeights;
   }
 
   get bpm(): number {
@@ -436,6 +455,7 @@ export class BeatTracker {
   /** Evidence for a true-time position x: max of the onset function within +-tol frames. */
   private evidence(odf: FrameHistory, x: number, tol: number): number {
     const c = Math.round(x + this.lag - 1);
+    if (tol === 2) return odf.peak5(c);
     let m = 0;
     for (let d = -tol; d <= tol; d++) {
       const v = odf.at(c + d);
@@ -445,11 +465,27 @@ export class BeatTracker {
   }
 
   private combScore(odf: FrameHistory, b: number, period: number, beats = this.t.combBeats): number {
+    const tol = this.t.combTol;
+    const weights = this.getCombWeights(beats);
+    const peaks = odf.peaks;
+    if (tol === 2 && peaks) {
+      const mask = odf.mask;
+      const count = odf.count;
+      const minCached = count - odf.capacity + 2;
+      const lo = minCached > 0 ? minCached : 0;
+      const hi = count - 2;
+      const lagShift = this.lag - 1;
+      let s = 0;
+      for (let k = 0; k < beats; k++) {
+        const c = Math.round(b - k * period + lagShift);
+        const v = c >= lo && c < hi ? peaks[c & mask] : odf.peak5(c);
+        s += weights[k] * v;
+      }
+      return s;
+    }
     let s = 0;
-    let w = 1;
     for (let k = 0; k < beats; k++) {
-      s += w * this.evidence(odf, b - k * period, this.t.combTol);
-      w *= this.t.combDecay;
+      s += weights[k] * this.evidence(odf, b - k * period, tol);
     }
     return s;
   }
@@ -681,8 +717,17 @@ export class BeatTracker {
   /** Next beat on the pulse (position and running index) and the pulse period (frames). */
   get nextPulse(): { position: number; index: number; period: number } {
     const div = this.pulse.divisor;
-    if (div === 1 || this.pulse.isPulse(this.nextBeat, this.period)) return { position: this.nextBeat, index: this.index, period: this.period * div };
-    return { position: this.nextBeat + this.period, index: this.index + 1, period: this.period * div };
+    const out = this.pulseScratch;
+    if (div === 1 || this.pulse.isPulse(this.nextBeat, this.period)) {
+      out.position = this.nextBeat;
+      out.index = this.index;
+      out.period = this.period * div;
+    } else {
+      out.position = this.nextBeat + this.period;
+      out.index = this.index + 1;
+      out.period = this.period * div;
+    }
+    return out;
   }
 
   private normalizeNext(now: number): void {

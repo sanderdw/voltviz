@@ -359,7 +359,7 @@ const DutchGridWebGL: VisualizerFactory = async ({ container, width: w, height: 
       if (nodesMesh.instanceColor) nodesMesh.instanceColor.needsUpdate = true;
 
       // Spawn Particles
-      if (bass * currentSettings.sensitivity > 150 && Math.random() > 0.5) {
+      if (audio.onsets.kick.envelope > 0.25 && bass * currentSettings.sensitivity > 150 && Math.random() > 0.5) {
         const edgeIdx = Math.floor(Math.random() * edges.length);
         const edge = edges[edgeIdx];
         const isFromMinor = !nodes[edge.from].isMajor;
@@ -442,7 +442,7 @@ const DutchGridWebGL: VisualizerFactory = async ({ container, width: w, height: 
       if (particlesMesh.instanceColor) particlesMesh.instanceColor.needsUpdate = true;
 
       // Spawn Sparks
-      if (bass * currentSettings.sensitivity > 170) {
+      if (audio.onsets.kick.envelope > 0.25 && bass * currentSettings.sensitivity > 170) {
         const numSparks = Math.floor((bass * currentSettings.sensitivity - 170) / 5);
         for (let i = 0; i < numSparks; i++) {
           const sourceNode = nodes[Math.floor(Math.random() * nodes.length)];

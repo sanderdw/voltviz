@@ -5,6 +5,7 @@ import { LevelTracker } from './levels.ts';
 import { NeuralArbiter, type ArbiterDecision } from './neuralArbiter.ts';
 import { MelFrontend, MODEL_FPS, N_MELS } from './melFrontend.ts';
 import { OnsetFeatures, type OnsetFrame } from './onset.ts';
+import { Percussion } from './percussion.ts';
 import { PeakPicker } from './peakPicker.ts';
 import { FrameHistory } from './ring.ts';
 import { SongChangeDetector } from './songChange.ts';
@@ -105,7 +106,18 @@ export interface AnalyzerState {
   };
 }
 
+/** Optional per-instance controls. Sensitivities are multipliers of the default response. */
+export interface DetectionSettings {
+  kick: number;
+  snare: number;
+  hat: number;
+  bassShare: number;
+  kickGapMs: number;
+  beatConfidence: number;
+}
+
 export interface AnalyzerOptions {
+  detection?: Partial<DetectionSettings>;
   tuning?: Partial<TrackerTuning>;
   /** Compute the model input (log-mel frames) and accept neural phase arbitration. */
   neural?: boolean;
@@ -158,6 +170,10 @@ export const HIT_CONFIDENCE_MIN = 0.3;
 export const HIT_STRENGTH_REL = 0.15;
 const HIT_STRENGTH_HISTORY = 16;
 
+export const DEFAULT_DETECTION: Readonly<DetectionSettings> = {
+  kick: 1, snare: 1, hat: 1, bassShare: 0.08, kickGapMs: 100, beatConfidence: HIT_CONFIDENCE_MIN,
+};
+
 /**
  * Accents (the fallback while no tempo is confident): at least this many seconds apart ...
  * The onset pickers are scale-free, so soft music (a ballad, a piano) produces as many kick
@@ -170,6 +186,21 @@ export const ACCENT_REL = 1.3;
 /** ... and at most this strong: below STRONG_BEAT, so they never trigger one-off beat events. */
 export const ACCENT_MAX = 0.45;
 const ACCENT_HISTORY = 24;
+const ONSET_KINDS: readonly OnsetKind[] = ['kick', 'snare', 'hat'];
+
+function medianScratch(values: number[], scratch: Float64Array): number {
+  const n = values.length;
+  for (let i = 0; i < n; i++) {
+    const v = values[i];
+    let j = i - 1;
+    while (j >= 0 && scratch[j] > v) {
+      scratch[j + 1] = scratch[j];
+      j--;
+    }
+    scratch[j + 1] = v;
+  }
+  return scratch[n >> 1];
+}
 
 
 /**
@@ -185,7 +216,9 @@ export class Analyzer {
   readonly state: AnalyzerState;
 
   private readonly onset: OnsetFeatures;
-  private readonly frame: OnsetFrame = { broad: 0, kick: 0, mid: 0, hat: 0, snareRise: 0, kickRise: 0, lowEnergy: 0, clickEnergy: 0, rms: 0, peak: 0 };
+  private readonly percussion: Percussion;
+  private readonly beatConfidence: number;
+  private readonly frame: OnsetFrame = { fallingBass: false, broad: 0, kick: 0, mid: 0, hat: 0, snareRise: 0, kickRise: 0, lowEnergy: 0, clickEnergy: 0, rms: 0, peak: 0 };
   private readonly hopBuf: Float64Array;
   private hopFill = 0;
   private frameIndex = 0;
@@ -213,14 +246,16 @@ export class Analyzer {
   private readonly beatScratch: BeatEvent[] = [];
   private events: AnalyzerEvent[] = [];
 
-  private readonly mel: MelFrontend | null;
-  private readonly arbiter: NeuralArbiter | null;
+  private mel: MelFrontend | null;
+  private arbiter: NeuralArbiter | null;
   private readonly bars = new BarTracker();
   private readonly strength: BeatStrength;
   private lastHitTime = -Infinity;
   private readonly hitStrengths: number[] = [];
+  private readonly hitScratch = new Float64Array(HIT_STRENGTH_HISTORY);
   private lastAccentTime = -Infinity;
   private readonly accentStrengths: number[] = [];
+  private readonly accentScratch = new Float64Array(ACCENT_HISTORY);
   private readonly change: SongChangeDetector | null;
   /** First frame of the new song after a song change, while the tempo window still reaches back into the old one. */
   private songStartFrame = -1;
@@ -229,7 +264,8 @@ export class Analyzer {
   private tempoLeaps = 0;
   private readonly neuralInterval: number;
   private nextNeuralAt = 0;
-  private neuralActive = true;
+  private neuralActive: boolean;
+  private melOrigin = 0;
   private neuralStartedAt = 0;
 
   constructor(sampleRate: number, options: AnalyzerOptions = {}) {
@@ -240,7 +276,7 @@ export class Analyzer {
     this.hopBuf = new Float64Array(this.hop);
     const fr = this.frameRate;
     // the comb needs up to combBeats x the slowest period of any style (32 x 1.2 s at 50 BPM)
-    this.phaseOdf = new FrameHistory(Math.ceil(fr * 45));
+    this.phaseOdf = new FrameHistory(Math.ceil(fr * 45), true);
     this.tempoOdf = new FrameHistory(Math.ceil(fr * 10));
     this.kickOdf = new FrameHistory(Math.ceil(fr * 4));
     this.snareOdf = new FrameHistory(Math.ceil(fr * 4));
@@ -260,13 +296,17 @@ export class Analyzer {
     this.levels = new LevelTracker({ frameRate: fr });
     this.strength = new BeatStrength(fr);
     this.meanCoef = 1 - Math.exp(-1 / (4 * fr));
+    const d = { ...DEFAULT_DETECTION, ...options.detection };
+    this.beatConfidence = d.beatConfidence;
+    this.percussion = new Percussion(d.bassShare);
     this.pickers = {
-      kick: new PeakPicker({ frameRate: fr, k: 1.5, delta: 0.05, minIntervalS: 0.1 }),
-      snare: new PeakPicker({ frameRate: fr, k: 2, delta: 0.02, minIntervalS: 0.08 }),
-      hat: new PeakPicker({ frameRate: fr, k: 2, delta: 0.01, minIntervalS: 0.05 }),
+      kick: new PeakPicker({ frameRate: fr, k: 1.5 / d.kick, delta: 0.05 / d.kick, minIntervalS: d.kickGapMs / 1000 }),
+      snare: new PeakPicker({ frameRate: fr, k: 2 / d.snare, delta: 0.02 / d.snare, minIntervalS: 0.08 }),
+      hat: new PeakPicker({ frameRate: fr, k: 2 / d.hat, delta: 0.01 / d.hat, minIntervalS: 0.05 }),
     };
     this.lags = { kick: KICK_LAG_S, snare: MID_LAG_S, hat: MID_LAG_S };
     this.change = options.songChange === false ? null : new SongChangeDetector(fr, this.onset.bandCount);
+    this.neuralActive = !!options.neural;
     this.mel = options.neural ? new MelFrontend(sampleRate, NEURAL_WINDOW_FRAMES + 50) : null;
     this.arbiter = options.neural ? new NeuralArbiter() : null;
     this.neuralInterval = options.neuralIntervalS ?? 5;
@@ -314,26 +354,44 @@ export class Analyzer {
     // a stale neural lock must not keep blocking the DSP (and a fresh start starts unlocked)
     this.arbiter?.reset();
     this.bars.reset();
-    // the mel history is stale after a pause: start over like a fresh start
-    if (active && this.mel) this.mel.reset();
-    this.neuralStartedAt = this.state.time;
-    this.nextNeuralAt = this.state.time + NEURAL_FIRST_S;
-    this.state.neural.enabled = active && !!this.mel;
-    if (!active) this.state.neural.lastDecision = 'off';
+    this.tracker.neuralConfidence = 0;
+    if (active) {
+      // Mel frames count only active audio. Anchor the first sample of this
+      // segment exactly, including samples in a partially filled DSP hop.
+      this.melOrigin = (this.frameIndex * this.hop + this.hopFill) / this.sampleRate;
+      if (this.mel) this.mel.reset();
+      else this.mel = new MelFrontend(this.sampleRate, NEURAL_WINDOW_FRAMES + 50);
+      this.arbiter ??= new NeuralArbiter();
+      this.neuralStartedAt = this.melOrigin;
+      this.nextNeuralAt = this.melOrigin + NEURAL_FIRST_S;
+    }
+    const n = this.state.neural;
+    n.enabled = active;
+    n.lastDecision = active ? 'pending' : 'off';
+    n.consistency = 0;
+    n.lockActive = false;
   }
 
   /** Feed mono samples (any block size). */
-  process(samples: ArrayLike<number>, length: number = samples.length): void {
-    if (this.neuralActive) this.mel?.push(samples, length);
+  process(samples: ArrayLike<number>, length: number = samples.length, offset = 0): void {
+    if (this.neuralActive) this.mel?.push(samples, length, offset);
+    const hop = this.hop;
     let i = 0;
     while (i < length) {
-      const take = Math.min(this.hop - this.hopFill, length - i);
-      for (let k = 0; k < take; k++) this.hopBuf[this.hopFill + k] = samples[i + k];
+      if (this.hopFill === 0 && length - i >= hop) {
+        this.processFrame(samples, offset + i);
+        i += hop;
+        continue;
+      }
+      const take = Math.min(hop - this.hopFill, length - i);
+      const base = this.hopFill;
+      const src = offset + i;
+      for (let k = 0; k < take; k++) this.hopBuf[base + k] = samples[src + k];
       this.hopFill += take;
       i += take;
-      if (this.hopFill === this.hop) {
+      if (this.hopFill === hop) {
         this.hopFill = 0;
-        this.processFrame();
+        this.processFrame(this.hopBuf, 0);
       }
     }
   }
@@ -348,8 +406,8 @@ export class Analyzer {
     const first = this.mel.latestPadded(NEURAL_WINDOW_FRAMES, frames);
     const settling = this.state.time - this.neuralStartedAt < NEURAL_STARTUP_S;
     this.nextNeuralAt = this.state.time + (settling ? Math.min(NEURAL_STARTUP_INTERVAL_S, this.neuralInterval) : this.neuralInterval);
-    const validFrom = Math.max(first, this.mel.firstAvailableFrame, this.neuralValidFrom * MODEL_FPS) / MODEL_FPS;
-    return { t0: first / MODEL_FPS, validFrom, frames };
+    const t0 = this.melOrigin + first / MODEL_FPS;
+    return { t0, validFrom: Math.max(t0, this.melOrigin, this.neuralValidFrom), frames };
   }
 
   /**
@@ -357,7 +415,7 @@ export class Analyzer {
    * downbeat activation when the model provides it.
    */
   applyNeural(t0: number, activation: Float32Array, validFrom = t0, downbeat?: Float32Array): ArbiterDecision | null {
-    if (!this.arbiter) return null;
+    if (!this.neuralActive || !this.arbiter || (this.melOrigin > 0 && validFrom < this.melOrigin)) return null;
     // a window requested before a song change: only the new song's part counts
     validFrom = Math.max(validFrom, this.neuralValidFrom);
     // Beats near the start of real audio have no left context: ignore the padded part and
@@ -429,7 +487,12 @@ export class Analyzer {
     this.state.songChangeAt = t;
   }
 
-  /** Take all events produced since the previous call. */
+  /** Reuse the host's batch even on the many render quanta without events. */
+  drainInto(batch: AnalyzerEvent[]): void {
+    for (const event of this.events) batch.push(event);
+    this.events.length = 0;
+  }
+
   drainEvents(): AnalyzerEvent[] {
     const e = this.events;
     this.events = [];
@@ -444,12 +507,11 @@ export class Analyzer {
   private hit(time: number, onsetStrength: number): void {
     const recent = this.hitStrengths;
     if (recent.length) {
-      const sorted = recent.toSorted((a, b) => a - b);
-      if (onsetStrength < HIT_STRENGTH_REL * sorted[sorted.length >> 1]) return;
+      if (onsetStrength < HIT_STRENGTH_REL * medianScratch(recent, this.hitScratch)) return;
     }
     const tr = this.tracker;
     const pulse = tr.nextPulse;
-    if (!tr.locked || pulse.period <= 0 || tr.confidence < HIT_CONFIDENCE_MIN) return;
+    if (!tr.locked || pulse.period <= 0 || tr.confidence < this.beatConfidence) return;
     const period = pulse.period / this.frameRate;
     const k = Math.round((time - this.frameTime(pulse.position)) / period);
     if (Math.abs(time - (this.frameTime(pulse.position) + k * period)) > HIT_GRID_S) return;
@@ -459,7 +521,8 @@ export class Analyzer {
     recent.push(onsetStrength);
     if (recent.length > HIT_STRENGTH_HISTORY) recent.shift();
     this.events.push({
-      type: 'hit', time, index, confidence: tr.confidence, strength: this.strength.strength,
+      type: 'hit', time, index, confidence: tr.confidence,
+      strength: this.percussion.impact ? this.strength.strength : Math.min(0.3, this.strength.strength),
       bar: tr.barPhase >= 0 ? (((index - tr.barPhase) % BEATS_PER_BAR) + BEATS_PER_BAR) % BEATS_PER_BAR : -1,
     });
   }
@@ -471,11 +534,10 @@ export class Analyzer {
    */
   private accent(time: number, onsetStrength: number): void {
     const recent = this.accentStrengths;
-    const sorted = recent.toSorted((a, b) => a - b);
-    const median = sorted.length ? sorted[sorted.length >> 1] : 0;
+    const median = recent.length ? medianScratch(recent, this.accentScratch) : 0;
     recent.push(onsetStrength);
     if (recent.length > ACCENT_HISTORY) recent.shift();
-    if (this.tracker.confidence >= HIT_CONFIDENCE_MIN) return;
+    if (this.tracker.confidence >= this.beatConfidence) return;
     if (onsetStrength < ACCENT_REL * median || time - this.lastAccentTime < ACCENT_GAP_S) return;
     this.lastAccentTime = time;
     this.events.push({ type: 'accent', time, strength: ACCENT_MAX * Math.min(1, onsetStrength / (2 * Math.max(median, 0.1))) });
@@ -485,13 +547,14 @@ export class Analyzer {
     return (frameEnd * this.hop) / this.sampleRate;
   }
 
-  private processFrame(): void {
+  private processFrame(samples: ArrayLike<number>, offset: number): void {
     const f = this.frame;
-    this.onset.processHop(this.hopBuf, 0, f);
+    this.onset.processHop(samples, offset, f);
     const h = this.frameIndex++;
     const st = this.state;
 
     this.levels.update(f.rms, f.peak);
+    this.percussion.push(f, st.style === 'chill');
     this.strength.push(f.lowEnergy, f.clickEnergy, f.rms * f.rms);
 
     // Scale-free versions of the onset functions. The beat phase comes from the mid band
@@ -547,9 +610,11 @@ export class Analyzer {
       });
     }
 
-    for (const kind of ['kick', 'snare', 'hat'] as const) {
+    for (let ki = 0; ki < 3; ki++) {
+      const kind = ONSET_KINDS[ki];
       const p = this.pickers[kind];
-      const strength = p.push(kind === 'snare' ? f.mid : f[kind]);
+      const eligible = kind === 'kick' ? this.percussion.kick : kind === 'hat' || this.percussion.attack;
+      const strength = p.push(kind === 'snare' ? f.mid : f[kind], eligible);
       if (strength > 0 && !silent) {
         const peakFrame = h - p.lookahead;
         const time = this.frameTime(peakFrame + 1) - this.lags[kind];

@@ -1,5 +1,5 @@
 import { Biquad } from './biquad.ts';
-import { FFT, hannWindow } from './fft.ts';
+import { RealFFT, hannWindow } from './fft.ts';
 
 /** Per-hop features produced by {@link OnsetFeatures}. */
 export interface OnsetFrame {
@@ -29,6 +29,8 @@ export interface OnsetFrame {
    */
   lowEnergy: number;
   clickEnergy: number;
+  /** Successively longer half cycles of the filtered bass during an attack. */
+  fallingBass: boolean;
   /** RMS and peak of the raw hop. */
   rms: number;
   peak: number;
@@ -59,18 +61,32 @@ export class OnsetFeatures {
   readonly hop: number;
   readonly frameRate: number;
 
-  private readonly fft = new FFT(FFT_SIZE);
+  private readonly fft = new RealFFT(FFT_SIZE);
   private readonly window = hannWindow(FFT_SIZE);
   private readonly input = new Float64Array(FFT_SIZE);
-  private readonly re = new Float64Array(FFT_SIZE);
-  private readonly im = new Float64Array(FFT_SIZE);
+  private readonly re = new Float64Array(FFT_SIZE / 2 + 1);
+  private readonly im = new Float64Array(FFT_SIZE / 2 + 1);
   private readonly bandStart: Int32Array;
   private readonly bandEnd: Int32Array;
-  private readonly bandHz: Float64Array;
+  private readonly bandScale: Float64Array;
+  private readonly midStart: number;
+  private readonly midEnd: number;
+  private readonly hatStart: number;
+  private readonly invNb: number;
+  private readonly invNMid: number;
+  private readonly invNHat: number;
   private readonly logBands: Float64Array[];
   private readonly maxFiltered: Float64Array;
   private frame = 0;
+  private readonly windowHops: number;
+  private silentHops: number;
 
+  private lastBass = 0;
+  private crossing = -Infinity;
+  private lastHalfCycle = Infinity;
+  private sweepUntil = -Infinity;
+  private readonly minHalfCycle: number;
+  private readonly maxHalfCycle: number;
   private readonly kickHp: Biquad;
   private readonly kickLp1: Biquad;
   private readonly kickLp2: Biquad;
@@ -80,12 +96,18 @@ export class OnsetFeatures {
   private readonly kickLog: Float64Array;
   private readonly kickLin: Float64Array;
   private readonly snareLin: Float64Array;
-  private readonly snareBins: [number, number];
+  private readonly snareStart: number;
+  private readonly snareEnd: number;
+  private readonly snareNorm: number;
 
   constructor(sampleRate: number) {
     this.sampleRate = sampleRate;
     this.hop = hopSizeFor(sampleRate);
     this.frameRate = sampleRate / this.hop;
+    this.windowHops = Math.ceil(FFT_SIZE / this.hop);
+    this.silentHops = this.windowHops;
+    this.minHalfCycle = sampleRate / 400;
+    this.maxHalfCycle = sampleRate / 180;
 
     // Quarter-octave bands from bin 1 up to 16 kHz; every band has at least one bin.
     const binHz = sampleRate / FFT_SIZE;
@@ -101,8 +123,28 @@ export class OnsetFeatures {
     }
     this.bandStart = Int32Array.from(starts);
     this.bandEnd = Int32Array.from(ends);
-    this.bandHz = Float64Array.from(starts.map((s, i) => ((s + ends[i] - 1) / 2) * binHz));
     const n = starts.length;
+    const norm = 4 / FFT_SIZE; // Hann coherent gain 0.5, single-sided x2
+    this.bandScale = new Float64Array(n);
+    let midStart = n, midEnd = 0, hatStart = n, nMid = 0, nHat = 0;
+    for (let i = 0; i < n; i++) {
+      this.bandScale[i] = (LOG_GAMMA * norm) / (ends[i] - starts[i]);
+      const hz = ((starts[i] + ends[i] - 1) / 2) * binHz;
+      if (hz >= 150 && hz < 6000) {
+        if (i < midStart) midStart = i;
+        midEnd = i + 1;
+        nMid++;
+      } else if (hz >= 6000) {
+        if (i < hatStart) hatStart = i;
+        nHat++;
+      }
+    }
+    this.midStart = midStart;
+    this.midEnd = midEnd;
+    this.hatStart = hatStart;
+    this.invNb = 1 / n;
+    this.invNMid = nMid ? 1 / nMid : 0;
+    this.invNHat = nHat ? 1 / nHat : 0;
     this.logBands = Array.from({ length: FLUX_LAG + 1 }, () => new Float64Array(n));
     this.maxFiltered = new Float64Array(n);
 
@@ -115,7 +157,9 @@ export class OnsetFeatures {
     this.kickLog = new Float64Array(KICK_LAG + 1);
     this.kickLin = new Float64Array(KICK_LAG + 1);
     this.snareLin = new Float64Array(FLUX_LAG + 1);
-    this.snareBins = [Math.round(1000 / binHz), Math.min(FFT_SIZE / 2 - 1, Math.round(5000 / binHz))];
+    this.snareStart = Math.round(1000 / binHz);
+    this.snareEnd = Math.min(FFT_SIZE / 2 - 1, Math.round(5000 / binHz));
+    this.snareNorm = (norm * norm) / (this.snareEnd - this.snareStart + 1);
   }
 
   /** Log band magnitudes of the latest hop (quarter-octave bands up to 16 kHz). */
@@ -130,48 +174,153 @@ export class OnsetFeatures {
   /** Process exactly `hop` new samples. */
   processHop(samples: ArrayLike<number>, offset: number, out: OnsetFrame): void {
     const hop = this.hop;
+    // Fast path for sustained digital silence (all-zero input window and settled filters).
+    let anyNonZero = false;
+    for (let i = 0; i < hop; i++) {
+      if (samples[offset + i] !== 0) {
+        anyNonZero = true;
+        break;
+      }
+    }
+    if (!anyNonZero && this.silentHops >= this.windowHops) {
+      const slot = this.frame % (FLUX_LAG + 1);
+      this.logBands[slot].fill(0);
+      this.snareLin[slot] = 0;
+      const kSlot = this.frame % (KICK_LAG + 1);
+      this.kickLog[kSlot] = 0;
+      this.kickLin[kSlot] = 0;
+      out.rms = 0;
+      out.peak = 0;
+      out.lowEnergy = 0;
+      out.clickEnergy = 0;
+      out.fallingBass = this.frame <= this.sweepUntil;
+      out.broad = 0;
+      out.mid = 0;
+      out.hat = 0;
+      out.snareRise = 0;
+      out.kick = 0;
+      out.kickRise = 0;
+      this.frame++;
+      return;
+    }
+
     const input = this.input;
     input.copyWithin(0, hop);
+    const dstBase = FFT_SIZE - hop;
+
+    // Hoist the six biquad filters' coefficients and states into local registers for the hop.
+    const kh = this.kickHp, kl1 = this.kickLp1, kl2 = this.kickLp2;
+    const ch1 = this.clickHp1, ch2 = this.clickHp2, cl = this.clickLp;
+    const kh_b0 = kh.b0, kh_b1 = kh.b1, kh_b2 = kh.b2, kh_a1 = kh.a1, kh_a2 = kh.a2;
+    let kh_x1 = kh.x1, kh_x2 = kh.x2, kh_y1 = kh.y1, kh_y2 = kh.y2;
+    const kl1_b0 = kl1.b0, kl1_b1 = kl1.b1, kl1_b2 = kl1.b2, kl1_a1 = kl1.a1, kl1_a2 = kl1.a2;
+    let kl1_x1 = kl1.x1, kl1_x2 = kl1.x2, kl1_y1 = kl1.y1, kl1_y2 = kl1.y2;
+    const kl2_b0 = kl2.b0, kl2_b1 = kl2.b1, kl2_b2 = kl2.b2, kl2_a1 = kl2.a1, kl2_a2 = kl2.a2;
+    let kl2_x1 = kl2.x1, kl2_x2 = kl2.x2, kl2_y1 = kl2.y1, kl2_y2 = kl2.y2;
+    const ch1_b0 = ch1.b0, ch1_b1 = ch1.b1, ch1_b2 = ch1.b2, ch1_a1 = ch1.a1, ch1_a2 = ch1.a2;
+    let ch1_x1 = ch1.x1, ch1_x2 = ch1.x2, ch1_y1 = ch1.y1, ch1_y2 = ch1.y2;
+    const ch2_b0 = ch2.b0, ch2_b1 = ch2.b1, ch2_b2 = ch2.b2, ch2_a1 = ch2.a1, ch2_a2 = ch2.a2;
+    let ch2_x1 = ch2.x1, ch2_x2 = ch2.x2, ch2_y1 = ch2.y1, ch2_y2 = ch2.y2;
+    const cl_b0 = cl.b0, cl_b1 = cl.b1, cl_b2 = cl.b2, cl_a1 = cl.a1, cl_a2 = cl.a2;
+    let cl_x1 = cl.x1, cl_x2 = cl.x2, cl_y1 = cl.y1, cl_y2 = cl.y2;
+
+    let lastBass = this.lastBass;
+    let crossing = this.crossing;
+    let lastHalfCycle = this.lastHalfCycle;
+    let sweepUntil = this.sweepUntil;
+    const minHC = this.minHalfCycle;
+    const maxHC = this.maxHalfCycle;
+    const frameBase = this.frame * hop;
+
     let sumSq = 0;
     let peak = 0;
     let kickSq = 0;
     let clickSq = 0;
     for (let i = 0; i < hop; i++) {
       const x = samples[offset + i];
-      input[FFT_SIZE - hop + i] = x;
+      input[dstBase + i] = x;
       sumSq += x * x;
       const ax = x < 0 ? -x : x;
       if (ax > peak) peak = ax;
-      const k = this.kickLp2.process(this.kickLp1.process(this.kickHp.process(x)));
+
+      // Kick cascade: HP 35 -> LP 150 -> LP 150
+      const k0 = kh_b0 * x + kh_b1 * kh_x1 + kh_b2 * kh_x2 - kh_a1 * kh_y1 - kh_a2 * kh_y2;
+      kh_x2 = kh_x1; kh_x1 = x; kh_y2 = kh_y1; kh_y1 = k0;
+      const k1 = kl1_b0 * k0 + kl1_b1 * kl1_x1 + kl1_b2 * kl1_x2 - kl1_a1 * kl1_y1 - kl1_a2 * kl1_y2;
+      kl1_x2 = kl1_x1; kl1_x1 = k0; kl1_y2 = kl1_y1; kl1_y1 = k1;
+      const k = kl2_b0 * k1 + kl2_b1 * kl2_x1 + kl2_b2 * kl2_x2 - kl2_a1 * kl2_y1 - kl2_a2 * kl2_y2;
+      kl2_x2 = kl2_x1; kl2_x1 = k1; kl2_y2 = kl2_y1; kl2_y1 = k;
       kickSq += k * k;
-      const c = this.clickLp.process(this.clickHp2.process(this.clickHp1.process(x)));
+      if ((k > 0) !== (lastBass > 0)) {
+        const at = frameBase + i;
+        const halfCycle = at - crossing;
+        if (lastHalfCycle > minHC && lastHalfCycle < maxHC &&
+            halfCycle > lastHalfCycle * 1.07 && halfCycle < lastHalfCycle * 1.5) {
+          sweepUntil = this.frame + 2;
+        }
+        crossing = at;
+        lastHalfCycle = halfCycle;
+      }
+      lastBass = k;
+
+      // Click cascade: HP 1000 -> HP 1000 -> LP 5000
+      const c0 = ch1_b0 * x + ch1_b1 * ch1_x1 + ch1_b2 * ch1_x2 - ch1_a1 * ch1_y1 - ch1_a2 * ch1_y2;
+      ch1_x2 = ch1_x1; ch1_x1 = x; ch1_y2 = ch1_y1; ch1_y1 = c0;
+      const c1 = ch2_b0 * c0 + ch2_b1 * ch2_x1 + ch2_b2 * ch2_x2 - ch2_a1 * ch2_y1 - ch2_a2 * ch2_y2;
+      ch2_x2 = ch2_x1; ch2_x1 = c0; ch2_y2 = ch2_y1; ch2_y1 = c1;
+      const c = cl_b0 * c1 + cl_b1 * cl_x1 + cl_b2 * cl_x2 - cl_a1 * cl_y1 - cl_a2 * cl_y2;
+      cl_x2 = cl_x1; cl_x1 = c1; cl_y2 = cl_y1; cl_y1 = c;
       clickSq += c * c;
     }
-    out.rms = Math.sqrt(sumSq / hop);
-    out.lowEnergy = kickSq / hop;
-    out.clickEnergy = clickSq / hop;
+
+    if (!anyNonZero && kickSq < 1e-30 && clickSq < 1e-30) {
+      // Flush subnormal filter tails to zero once silent.
+      kh.reset(); kl1.reset(); kl2.reset();
+      ch1.reset(); ch2.reset(); cl.reset();
+      this.lastBass = 0;
+      this.silentHops++;
+    } else {
+      kh.x1 = kh_x1; kh.x2 = kh_x2; kh.y1 = kh_y1; kh.y2 = kh_y2;
+      kl1.x1 = kl1_x1; kl1.x2 = kl1_x2; kl1.y1 = kl1_y1; kl1.y2 = kl1_y2;
+      kl2.x1 = kl2_x1; kl2.x2 = kl2_x2; kl2.y1 = kl2_y1; kl2.y2 = kl2_y2;
+      ch1.x1 = ch1_x1; ch1.x2 = ch1_x2; ch1.y1 = ch1_y1; ch1.y2 = ch1_y2;
+      ch2.x1 = ch2_x1; ch2.x2 = ch2_x2; ch2.y1 = ch2_y1; ch2.y2 = ch2_y2;
+      cl.x1 = cl_x1; cl.x2 = cl_x2; cl.y1 = cl_y1; cl.y2 = cl_y2;
+      this.lastBass = lastBass;
+      this.silentHops = 0;
+    }
+    this.crossing = crossing;
+    this.lastHalfCycle = lastHalfCycle;
+    this.sweepUntil = sweepUntil;
+
+    const invHop = 1 / hop;
+    const ke = kickSq * invHop;
+    out.rms = Math.sqrt(sumSq * invHop);
+    out.fallingBass = this.frame <= sweepUntil;
+    out.lowEnergy = ke;
+    out.clickEnergy = clickSq * invHop;
     out.peak = peak;
 
     // --- spectral flux -----------------------------------------------------------------
     const re = this.re;
     const im = this.im;
-    const w = this.window;
-    for (let i = 0; i < FFT_SIZE; i++) {
-      re[i] = input[i] * w[i];
-      im[i] = 0;
-    }
-    this.fft.transform(re, im);
+    this.fft.forwardWindowed(input, this.window, re, im);
 
     const slot = this.frame % (FLUX_LAG + 1);
     const cur = this.logBands[slot];
     const ref = this.logBands[(this.frame + 1) % (FLUX_LAG + 1)]; // frame - FLUX_LAG
-    const norm = 4 / FFT_SIZE; // Hann coherent gain 0.5, single-sided x2
-    const nb = this.bandStart.length;
+    const bandStart = this.bandStart;
+    const bandEnd = this.bandEnd;
+    const bandScale = this.bandScale;
+    const nb = bandStart.length;
     for (let bnd = 0; bnd < nb; bnd++) {
       let s = 0;
-      const e = this.bandEnd[bnd];
-      for (let k = this.bandStart[bnd]; k < e; k++) s += Math.sqrt(re[k] * re[k] + im[k] * im[k]);
-      cur[bnd] = Math.log1p(LOG_GAMMA * norm * (s / (e - this.bandStart[bnd])));
+      const e = bandEnd[bnd];
+      for (let k = bandStart[bnd]; k < e; k++) {
+        const rk = re[k], ik = im[k];
+        s += Math.sqrt(rk * rk + ik * ik);
+      }
+      cur[bnd] = Math.log1p(bandScale[bnd] * s);
     }
     // SuperFlux: max-filter the reference frame across neighbouring bands (suppresses vibrato).
     const mf = this.maxFiltered;
@@ -181,35 +330,41 @@ export class OnsetFeatures {
       if (bnd < nb - 1 && ref[bnd + 1] > m) m = ref[bnd + 1];
       mf[bnd] = m;
     }
-    let broad = 0, mid = 0, hat = 0, nMid = 0, nHat = 0;
+    let broad = 0, mid = 0, hat = 0;
     const warm = this.frame >= FLUX_LAG;
-    for (let bnd = 0; bnd < nb; bnd++) {
-      const d = warm ? cur[bnd] - mf[bnd] : 0;
-      const pos = d > 0 ? d : 0;
-      broad += pos;
-      const hz = this.bandHz[bnd];
-      if (hz >= 150 && hz < 6000) { mid += pos; nMid++; }
-      else if (hz >= 6000) { hat += pos; nHat++; }
+    if (warm) {
+      const midStart = this.midStart;
+      const midEnd = this.midEnd;
+      const hatStart = this.hatStart;
+      for (let bnd = 0; bnd < nb; bnd++) {
+        const d = cur[bnd] - mf[bnd];
+        if (d > 0) {
+          broad += d;
+          if (bnd >= midStart && bnd < midEnd) mid += d;
+          else if (bnd >= hatStart) hat += d;
+        }
+      }
     }
-    out.broad = broad / nb;
-    out.mid = nMid ? mid / nMid : 0;
-    out.hat = nHat ? hat / nHat : 0;
+    out.broad = broad * this.invNb;
+    out.mid = mid * this.invNMid;
+    out.hat = hat * this.invNHat;
     let se = 0;
-    for (let k = this.snareBins[0]; k <= this.snareBins[1]; k++) se += re[k] * re[k] + im[k] * im[k];
-    se *= norm * norm / (this.snareBins[1] - this.snareBins[0] + 1);
-    const sSlot = this.frame % (FLUX_LAG + 1);
-    this.snareLin[sSlot] = se;
+    for (let k = this.snareStart; k <= this.snareEnd; k++) {
+      const rk = re[k], ik = im[k];
+      se += rk * rk + ik * ik;
+    }
+    se *= this.snareNorm;
+    this.snareLin[slot] = se;
     const sRise = warm ? se - this.snareLin[(this.frame + 1) % (FLUX_LAG + 1)] : 0;
     out.snareRise = sRise > 0 ? sRise : 0;
 
     // --- kick ---------------------------------------------------------------------------
     const kl = this.kickLog;
     const kSlot = this.frame % (KICK_LAG + 1);
-    kl[kSlot] = Math.log1p(LOG_GAMMA * Math.sqrt(kickSq / hop));
+    kl[kSlot] = Math.log1p(LOG_GAMMA * Math.sqrt(ke));
     const kRef = kl[(this.frame + 1) % (KICK_LAG + 1)]; // frame - KICK_LAG
     const kd = this.frame >= KICK_LAG ? kl[kSlot] - kRef : 0;
     out.kick = kd > 0 ? kd : 0;
-    const ke = kickSq / hop;
     this.kickLin[kSlot] = ke;
     const kRise = this.frame >= KICK_LAG ? ke - this.kickLin[(this.frame + 1) % (KICK_LAG + 1)] : 0;
     out.kickRise = kRise > 0 ? kRise : 0;

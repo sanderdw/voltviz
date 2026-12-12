@@ -95,7 +95,10 @@ export class SongChangeDetector {
     this.started = true;
     this.novelty = nov / this.fast.length;
     const ratio = rawBpm > 0 && clockBpm > 0 ? rawBpm / clockBpm : 1;
-    const sameTempo = [1, 2, 0.5].some(r => Math.abs(ratio / r - 1) < TEMPO_DIFF);
+    const sameTempo =
+      Math.abs(ratio - 1) < TEMPO_DIFF ||
+      Math.abs(ratio * 0.5 - 1) < TEMPO_DIFF ||
+      Math.abs(ratio * 2 - 1) < TEMPO_DIFF;
     this.tempoOffFor = sameTempo ? 0 : this.tempoOffFor + dt;
     const newSong = this.novelty >= NOVELTY && this.tempoOffFor >= TEMPO_S && t - this.startedAt >= WARMUP_S;
     if ((afterGap || newSong) && t - this.last >= REFRACTORY_S) {

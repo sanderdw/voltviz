@@ -366,7 +366,7 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
       const amp = (bass + mids + highs) / 3;
       smoothedAmp += (amp - smoothedAmp) * 0.15;
       // Kick impulse from the engine's kick onsets (comparable to the old positive bass delta on kicks)
-      const bassKick = audio.onsets.kick.hit ? 0.3 * s.sensitivity : 0;
+      const bassKick = audio.onsets.kick.hit ? 0.3 * Math.min(1, audio.onsets.kick.strength) * s.sensitivity : 0;
 
       // Wind gust on bass kicks, decays over ~0.4s
       windGust += bassKick * 1.6;

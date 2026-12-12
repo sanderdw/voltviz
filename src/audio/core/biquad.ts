@@ -1,7 +1,7 @@
 /** RBJ-cookbook biquad (direct form I), used for the time-domain kick band. */
 export class Biquad {
-  private b0 = 1; private b1 = 0; private b2 = 0; private a1 = 0; private a2 = 0;
-  private x1 = 0; private x2 = 0; private y1 = 0; private y2 = 0;
+  b0 = 1; b1 = 0; b2 = 0; a1 = 0; a2 = 0;
+  x1 = 0; x2 = 0; y1 = 0; y2 = 0;
 
   static lowpass(sampleRate: number, freq: number, q = Math.SQRT1_2): Biquad {
     const f = new Biquad();
@@ -24,6 +24,10 @@ export class Biquad {
   private set(b0: number, b1: number, b2: number, a0: number, a1: number, a2: number): void {
     this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0;
     this.a1 = a1 / a0; this.a2 = a2 / a0;
+  }
+
+  reset(): void {
+    this.x1 = this.x2 = this.y1 = this.y2 = 0;
   }
 
   process(x: number): number {

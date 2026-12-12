@@ -43,7 +43,8 @@ export interface BeatInfo {
   /** 0..1; beats below 0.3 are not fired. */
   confidence: number;
   /**
-   * 0..1: how much of an audible hit (kick, snare, clap) the recent beats carry. About 1 for a
+   * 0..1: strength at the delivered hit (capped at 0.3 for gentle musical attacks),
+   * otherwise how much of an audible hit the recent beats carry. About 1 for a
    * full drum beat, low for a pulse without a hit (a build-up over a pumping pad or a riser),
    * where the beat is still tracked and fired. Scale beat effects by it (see `beatStrength()`
    * in visualizers/lib/audio.ts).
@@ -70,7 +71,7 @@ export interface OnsetInfo {
   hit: boolean;
   /** Seconds since the last onset of this kind. */
   since: number;
-  /** 1 at the onset, decaying exponentially (tau 150 ms). */
+  /** Decays exponentially (tau 150 ms). Starts at min(1, strength) for kicks and 1 otherwise. */
   envelope: number;
   /** Strength of the last onset (relative to its adaptive threshold, typically 0.2..3). */
   strength: number;
