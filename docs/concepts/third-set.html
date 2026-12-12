@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoltViz · Third set: one property each</title>
+<style>
+:root{color-scheme:dark;--ink:#f3f1ea;--dim:#aeb0a9;--line:#343631;--panel:#181a17;--accent:#bdff71;--codex:#8fd0ff;--claude:#ffb38a}
+*{box-sizing:border-box}
+body{margin:0;background:#10110f;color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{width:min(94%,1400px);margin:auto;padding:28px 0 60px}
+h1,h2,h3,p,dl,dd{margin:0}
+.mono,th,.tag,summary,dt{font:600 11.5px/1.4 ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase}
+.mast{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:16px;color:var(--dim)}
+.mast b{color:var(--ink);font:750 18px/1 system-ui;letter-spacing:-.04em;text-transform:none}
+header{display:grid;grid-template-columns:1.5fr 1fr;gap:32px;align-items:end;padding:48px 0 36px}
+h1{font-size:clamp(46px,6.4vw,100px);line-height:.95;letter-spacing:-.07em;font-weight:560}
+h1 i{font:italic 1.08em/.85 Georgia,serif;color:var(--accent)}
+header p{color:var(--dim);max-width:48ch;text-wrap:pretty}
+header p+p{margin-top:12px}
+.who{display:inline-block;padding:1px 7px;border-radius:20px;border:1px solid currentColor;font-size:10.5px}
+.who.codex{color:var(--codex)}.who.claude{color:var(--claude)}.who.both{color:var(--accent)}
+h2.section{font-size:13px;color:var(--accent);margin:8px 0 12px}
+.tablewrap{overflow-x:auto;border-top:1px solid var(--line)}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th{color:var(--dim);text-align:left;font-weight:600;padding:12px 10px 8px;border-bottom:1px solid var(--line)}
+td{padding:9px 10px;border-bottom:1px solid #262824;vertical-align:top}
+td:first-child,th:first-child{padding-left:0;color:var(--accent);font-family:ui-monospace,monospace;width:3ch}
+td a{color:inherit;font-weight:600;text-decoration:none}
+td a:hover{color:var(--accent)}
+td.pitch{color:var(--dim)}
+.diff{white-space:nowrap;letter-spacing:2px;color:var(--accent)}
+.diff span{color:#4b4e47}
+nav{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:52px 0 24px;padding-top:18px;border-top:1px solid var(--line)}
+nav div{display:flex;flex-wrap:wrap;gap:6px}
+button,select{color:inherit;background:none;font:inherit;font-size:14px;font-weight:550;border:1px solid var(--line);border-radius:30px;padding:7px 15px;cursor:pointer}
+button:hover,select:hover{border-color:var(--accent)}
+button[aria-pressed=true]{background:var(--accent);color:#10110f;border-color:var(--accent)}
+button:focus-visible,select:focus-visible,summary:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+select{background:#10110f}
+#cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px 22px}
+article{border-bottom:1px solid var(--line);padding-bottom:20px;scroll-margin-top:20px}
+article[hidden]{display:none}
+canvas{display:block;width:100%;aspect-ratio:2/1;border-radius:6px;background:#20221e}
+.meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:15px 0 6px;color:var(--dim)}
+.meta .n{color:var(--accent)}
+article h3{font-size:clamp(23px,1.9vw,31px);letter-spacing:-.045em;line-height:1.1;font-weight:600}
+article>p{margin-top:8px;color:var(--dim);text-wrap:pretty;max-width:52ch}
+details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+summary{color:var(--accent);cursor:pointer}
+dl{margin-top:6px}
+dt{color:var(--accent);margin-top:14px;font-size:10.5px}
+dd{font-size:14px;color:#d6d6cf;text-wrap:pretty}
+dd.risk{color:#ffd2b8}
+.also{margin-top:56px;border-top:1px solid var(--line);padding-top:20px;display:grid;grid-template-columns:1fr 2fr;gap:30px}
+.also ul{margin:0;padding:0;list-style:none;columns:2;column-gap:30px}
+.also li{break-inside:avoid;margin-bottom:12px;font-size:14px;color:var(--dim)}
+.also li b{color:var(--ink);font-weight:600}
+footer{margin-top:40px;color:var(--dim);font-size:13.5px}
+@media(max-width:1050px){#cards{grid-template-columns:repeat(2,minmax(0,1fr))}header,.also{grid-template-columns:1fr}}
+@media(max-width:640px){#cards{grid-template-columns:1fr}.also ul{columns:1}td.pitch{display:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="mast mono"><b>VoltViz</b><span>Concept set 03 · Co-written by Claude Opus 5.5 &amp; GPT-6.3 Astra · Simulated beat, no audio</span></div>
+<header>
+  <h1>One property, <i>one</i> world</h1>
+  <div>
+    <p>Fifteen visualizer ideas, each built around a single musical property you can learn to read: swing, ducking, a key change, a reverb tail, the chorus coming home. Each picture keeps a memory of the track, so a glance tells you what just happened.</p>
+    <p>Both models brainstormed separately (11 + 15 ideas). Claude merged the lists, then Codex critiqued the merge, swapped two of Claude’s picks out and proposed a 15th idea that combines both lists. <span class="who codex">Codex</span> <span class="who claude">Claude</span> <span class="who both">Both</span> mark who came up with each idea.</p>
+  </div>
+</header>
+
+<h2 class="section mono">Overview</h2>
+<div class="tablewrap"><table>
+<thead><tr><th>#</th><th>Idea</th><th>Musical property</th><th>In one line</th><th>Renderer</th><th>Effort</th><th>From</th></tr></thead>
+<tbody id="rows"></tbody>
+</table></div>
+
+<nav aria-label="Filter concepts">
+  <div id="filters"></div>
+  <div><button id="play">Pause</button><select id="tempo" aria-label="Simulated tempo"><option value="84">84 BPM</option><option value="118" selected>118 BPM</option><option value="160">160 BPM</option></select></div>
+</nav>
+<section id="cards" aria-label="Concepts"></section>
+
+<div class="also">
+  <h2 class="section mono">Considered, then cut</h2>
+  <ul id="cut"></ul>
+</div>
+<footer>The sketches run on a fake 4/4 groove with kicks on every beat, snares on 2 and 4, and swung hats. They show the idea, not the final render. Round 1: separate brainstorms. Round 2: Claude merged the lists. Round 3: Codex reviewed the merge, made the swaps and added the implementation risks.</footer>
+</main>
+
+<script>
+const G={rhythm:'Rhythm',form:'Form & memory',harmony:'Harmony & pitch',mix:'Mix & texture',dyn:'Dynamics'}
+const ideas=[
+{name:'Wrong Foot',prop:'Anticipation',g:'rhythm',who:'codex',bg:'#1d5733',r:'Canvas2D',d:2,
+ pitch:'A goalkeeper learns where the drummer puts the kicks and sometimes dives spectacularly for one that never comes.',
+ drives:'Once the pulse is confident, keep kick probabilities for eight half-beat slots over the last four cycles. beat.phase starts a dive just before a likely kick. Each real kick fires a ball at the corner assigned to its slot, and a late kick can slip under the keeper on the way down.',
+ track:'At first the keeper is flat-footed. Then they master the groove, and when the drums cut out they dive through empty air. Saves leave grass stains, goals dent the net, and empty dives leave a chalk outline.',
+ look:'Butter-yellow shirt, bottle-green turf, white chalk. Framed from the penalty spot like a screen-printed sports poster.',
+ build:'Eight probability counters, jointed cutout figures, a spring net, a cached pitch.',risk:'beat.phase stops at 1 when a hit is missing, which is exactly when the dive should happen. Extrapolate from the last reliable period for one cycle, then drop the prediction.'},
+{name:'One Short Leg',prop:'Swing',g:'rhythm',who:'codex',bg:'#e9eef3',r:'Canvas2D',d:2,
+ pitch:'A wind-up duck walks straight to a metronome and in circles to a shuffle.',
+ drives:'Use a rolling median of where the in-between hat lands within each beat. That fraction splits a fixed stride between the left and right foot. Equal halves walk straight. A late hat makes the left step longer, so the body turns around the planted foot.',
+ track:'Footprints trace the groove across fresh snow. A swung verse curls into a rosette, a straight chorus heads off at a tangent, and the duck can walk through its own old tracks.',
+ look:'Cadmium-yellow tin, black winding key, blue shadows in white snow, seen from directly above with a slow pullback.',
+ build:'Two alternating foot pivots, a rigid body sprite, a cached footprint layer.',risk:'A missed pulse makes ordinary hats look swung. Only accept gaps close to one period, and timestamp hats with time minus onsets.hat.since.'},
+{name:'The Hunting Tooth',prop:'Polyrhythm',g:'rhythm',who:'both',bg:'#25303d',r:'Canvas2D',d:3,
+ pitch:'Two clockwork jaws bite half-moons into a strip of metal. Every so often both close at once and punch a clean hole.',
+ drives:'Estimate the most common kick and snare intervals in fractions of the pulse. Each jaw cranks at its own interval and eases toward the real hits. The top tooth cuts from above, the bottom from below, and when both close together they punch a hole.',
+ track:'Three against four punches a hole every twelve subdivisions, with a recognisable run of half-moons in between. A displaced backbeat breaks the pattern. The finished strip coils onto a reel.',
+ look:'Brushed aluminium foil, greasy blue enamel, ivory crank handles, side-on through a factory inspection window.',
+ build:'Interval histograms, two phase accumulators, destination-out cuts in a scrolling foil texture. Absorbs Claude’s Rhythm Orrery.',risk:'Alternating kick and snare gaps can invent a second meter. Both periods have to predict real hits across two full joint cycles.'},
+{name:'Clock Hospital',prop:'Tempo drift',g:'rhythm',who:'codex',bg:'#1a2340',r:'Canvas2D',d:1,
+ pitch:'Whenever the band settles into a new tempo, a watchmaker starts another clock and leaves the old ones running.',
+ drives:'beat.tempo sets the rate, so a change of beat.divisor alone cannot start a clock. A confident shift of about 4% held for several beats starts a new hand at twelve. Each hand keeps its original rate of one turn per four beats, and the live pulse corrects only the newest one.',
+ track:'A ritardando fills the shop window. When the music returns to an old tempo, two hands travel in lockstep with a permanent gap between them. When hands meet at twelve, little brass birds bow.',
+ look:'A crowded watch repair window at blue hour, with mismatched ivory dials, blued steel hands and red winding keys.',
+ build:'Cached dial art, independent angle integrators, crossing tests.',risk:'Half- or double-tempo relocks would fill the whole shop. Reject octave jumps and require a sustained shift in beat.tempo.'},
+{name:'The Usual',prop:'Song form',g:'form',who:'both',bg:'#24384a',r:'Canvas2D',d:3,
+ pitch:'Every phrase checks into a hotel, and the chorus always gets its old room back.',
+ drives:'For each bar, record onset counts and band energy in eight slices. Match the bar against a small library of earlier patterns: the lift goes to the room that matches, or opens a new one. Absorbs the per-bar fingerprint from Claude’s Recurrence Quilt.',
+ track:'The intro rents the first room. Regular guests collect slippers, wallpaper and eventually a grand piano. A bridge opens a bare attic, then the lift races past every floor back to the chorus suite.',
+ look:'Cutaway of a narrow seaside hotel: apricot plaster, petrol-blue corridors, small pools of lamplight.',
+ build:'Cached room scenes, a bounded pattern library, a moving lift mask.',risk:'Identical drums can put verse and chorus in the same room. Require a multi-bar match that includes chroma and band contours.'},
+{name:'Joined Up',prop:'Repeated motifs',g:'form',who:'codex',bg:'#eee4cf',r:'Canvas2D',d:2,
+ pitch:'A printer invents an alphabet for the drums, then learns to set a familiar rhythm as a single letterform.',
+ drives:'A kick sets a bowl, a snare a stem, a hat a dot. Near-simultaneous hits form one character, and each gap is marked short or long. When the same three characters and gaps recur three times, the printer cuts a ligature, and the next occurrence snaps together.',
+ track:'The first line reads like scattered punctuation. A steady groove becomes a row of confident initials. A fill suddenly needs half a line, and the closing refrain fits in one word.',
+ look:'Large black wood type on warm newsprint with vermilion proof marks.',
+ build:'Reusable Path2D strokes, a small sequence counter, cached finished lines.',risk:'A single flammed hit can rewrite the alphabet. Merge onsets within 35 ms before classifying gaps.'},
+{name:'Chain Reaction',prop:'Build-up & drop',g:'form',who:'claude',bg:'#b97f45',r:'three.js',d:3,
+ pitch:'During the build-up every drum hit sets up a domino. On the drop the whole run topples, replaying the build in fast forward.',
+ drives:'Two four-pulse windows of falling bass plus rising treble or hit density arm the build. From then on, kick = tall ivory domino, snare = red, hat = small black, stored with their hit times. A kick above the recent median tips the first tile, but the row only goes if the bass returns toward its pre-build level and stays up for 150 ms. Otherwise the tile wobbles, rights itself and the latch expires after eight pulses. The fall replays the stored hit times at 4×.',
+ track:'A false drop gets a nervous wobble instead of a payoff. Each real drop leaves a fallen spiral on the gym floor, and you can recognise the exact fill that set it off.',
+ look:'Warm gym floor, glossy lacquered dominoes, overhead camera that tilts down at the drop.',
+ build:'Instanced dominoes with kinematic toppling, no physics engine.',risk:'One heavy kick can fake a drop. Only an armed build plus a sustained bass return releases the row, and the latch disarms after one release.'},
+{name:'Treaty of Fifths',prop:'Key & tonal centre',g:'harmony',who:'both',bg:'#e6dcc0',r:'WebGL2',d:4,
+ pitch:'Twelve countries quietly redraw their borders as the song finds a home key and wanders away from it.',
+ drives:'Fold persistent 180–1800 Hz peaks into twelve pitch classes and score them against rotated major and minor key profiles. Capitals sit in circle-of-fifths order, and a lasting, decisive key pushes its capital’s border outward. Uncertain passages leave the surveyors waiting.',
+ track:'A passing chord barely moves a fence, a real modulation moves the capital, and a return restores old territory. Dotted former borders and dated treaty seals remain.',
+ look:'Faded pistachio, oxblood and parchment, hand-hatched coasts, overhead camera following the disputed frontier.',
+ build:'CPU pitch-class scoring, a low-res territory texture with neighbour capture. Absorbs Claude’s Tonal Atlas.',risk:'Relative major and minor can swap the lead on every chord. Hold the border until a rolling multi-bar score wins by a clear margin.'},
+{name:'Permanent Wave',prop:'Pitch bends',g:'harmony',who:'codex',bg:'#b9d0e4',r:'three.js',d:4,
+ pitch:'A hairdresser winds a towering hairdo out of pitch bends, and every wobble stays in the curls.',
+ drives:'Follow a strong isolated spectral peak frame to frame and convert its movement to semitones. Rising pitch turns the comb clockwise, falling pitch unwinds it, and repeated reversals crimp the lock. When the peak is lost for long enough, a pin secures the finished lock.',
+ track:'Straight tones give a severe fringe. A sliding solo builds a pompadour with tight vibrato at the tips. At the end the chair turns to show the oldest curls at the nape.',
+ look:'Powder-blue salon, lacquered aubergine hair, pearl pins, deadpan three-quarter fashion portrait.',
+ build:'Guided comb path, swept ribbon bundles with anisotropic highlights, cached pinned locks.',risk:'The loudest partial can switch in the middle of a note. Follow the nearest plausible peak, and pin the lock when two candidates compete.'},
+{name:'Vacuum Packed',prop:'Sidechain ducking',g:'mix',who:'codex',bg:'#e7b6b3',r:'three.js',d:5,
+ pitch:'Each kick sucks clear plastic tight around a tray of odd objects, and between kicks it breathes out again.',
+ drives:'After each kick, compare mid energy with its level before the kick, skipping the transient. A dip that repeats across several kicks pulls the film tight. Its measured recovery releases it. Kicks without a dip only tap the lid.',
+ track:'A loose sheet barely hints at a key, a sardine and a toy horse. Deep pumping reveals every tooth and scale, and repeated suction leaves permanent creases.',
+ look:'A chalk-pink supermarket tray, crinkled clear plastic, one long strip light reflected across it.',
+ build:'Subdivided film solved against a baked height field, glossy transmission shader.',risk:'A rest can look like compression. Require a consistent dip and recovery across sustained bands over several kicks.'},
+{name:'Bleed Test',prop:'Decay & reverb tails',g:'mix',who:'codex',bg:'#f3e8d4',r:'WebGL2',d:4,
+ pitch:'A snare stamps a slice of fruit onto blotting paper, and you watch how long its sound takes to dry.',
+ drives:'Each snare stamps a crisp citrus slice. Ink feeds into the paper fibres while the high-mid energy stays above its pre-hit floor, and stops at the floor, the next hit or a timeout. A rising background is rejected so a swell cannot keep an old stamp wet.',
+ track:'Dry backbeats leave sharp prints. Long reverb tails bleed into neighbouring fruit until a run becomes one dark preserve. A break lets the paper dry, leaving tide marks.',
+ look:'Blood orange and blackberry ink on hairy cream stock, macro lens following the damp edge.',
+ build:'Ping-pong moisture and pigment sim with directional paper fibres and drying deposits.',risk:'Default band smoothing gives dry snares fake tails. Measure the high-mid decay with spectrum({ smoothing: 0 }) against a pre-hit floor.'},
+{name:'Crosswind',prop:'Stereo width',g:'mix',who:'codex',bg:'#bcd6c8',r:'three.js',d:5,
+ pitch:'A little yacht can only sail on the part of the music that differs between your ears.',
+ drives:'From stereo(), divide the RMS of left minus right by the combined channel RMS, with a silence guard. That is the wind pressure. The signed left/right energy imbalance steers. A wide, balanced mix fills the sail straight ahead. In mono the cloth falls against the mast and the hull coasts.',
+ track:'The first wide chord gets the bow moving. A striped buoy is planted whenever the mix goes narrow after a wide passage. The outro pulls back to show the whole course, including long drifts in the same patch of water.',
+ look:'A single persimmon sail on milky jade water, close to the boom, rising to a chart-like aerial shot.',
+ build:'Constrained cloth attached to mast and boom, a simple hull, a persistent wake texture, instanced buoys. Replaced Claude’s Hidden Depth (a Magic Eye stereogram), which survives as an optional mode.',
+ risk:'Pure mono gives zero wind for a whole track. Let the hull keep a slow drift and show a calm-water state, so mono looks deliberate instead of broken.'},
+{name:'Extra Fizz',prop:'Tone vs noise',g:'mix',who:'both',bg:'#bfe3d0',r:'Canvas2D',d:2,
+ pitch:'A soda fountain pours pure notes as clear cherry pop and turns noisy sounds into foam.',
+ drives:'Compute spectral flatness inside the active octave bands from a windowed FFT of waveformFloat(): geometric over arithmetic mean power. The pour rate is fixed, and flatter spectra pull more air in. Silence shuts the tap.',
+ track:'A flute fills a glass to the brim. One cymbal crash sends a white collar down the sides. The foam settles to a thin red line as the counter slides the next glass under the tap, leaving a row of glasses that read like a noise log.',
+ look:'Chrome diner spout, cherry syrup, mint tiles, a close side view through ribbed glass.',
+ build:'2048-point FFT, two fill heights (liquid and foam), pooled bubbles, cached finished glasses. Born in the review round from Codex’s Kin (peaks vs background) and Claude’s Spillway (accumulating liquid).',
+ risk:'Reverb and room noise make everything look flat. Only measure flatness in bands above a level floor, and compare it with a slow per-track baseline.'},
+{name:'The Floor Is Yours',prop:'Call & response',g:'dyn',who:'codex',bg:'#2b1d15',r:'Canvas2D',d:3,
+ pitch:'Two rival speakers win over a parliament of folding chairs by borrowing each other’s rhythms.',
+ drives:'Split short bursts at gaps in onset activity. Low-mid versus high-mid emphasis decides who is speaking. Compare each burst’s attack timing with the previous burst from the other side. A close rhythmic imitation in a different register swings a bloc of chairs toward the one answering, and an interruption freezes the chairs halfway.',
+ track:'The room starts evenly divided. Repeated exchanges turn whole benches, an unanswered solo leaves the opposition facing away, and a fast overlapping finale can leave the chamber in disarray. Seat cushions remember each chair’s previous allegiance.',
+ look:'A horseshoe chamber in dark walnut, pea green and dusty rose, seen from the press gallery, with two extravagantly gesturing silhouettes.',
+ build:'Short onset queues, timing comparisons, pivoting chair sprites, staggered row animation. Replaced Claude’s Stadium Wave, which overlapped with The Usual.',
+ risk:'Dense arrangements leave no gaps, so there are no bursts to compare. Fall back to alternating band-energy dominance, and freeze the chamber when both registers stay busy.'},
+{name:'Petty Theft',prop:'Sudden quiet',g:'dyn',who:'codex',bg:'#0e1838',r:'Canvas2D',d:2,
+ pitch:'A museum thief moves under cover of loud music, and every sudden hush catches them in the act.',
+ drives:'Compare a fast RMS envelope with a slower local baseline. Sustained cover moves the thief toward the next exhibit. A steep drop into quiet freezes the exact pose and swings a guard’s torch toward the last noisy footstep.',
+ track:'A loud stretch lets the thief carry a marble bust across the room. A break can leave it hanging over a plinth. Empty stands and a pile by the exit record the whole caper.',
+ look:'A flat frieze of midnight-blue galleries, lemon torchlight, bone-white antiquities, sideways tracking camera.',
+ build:'An interruptible sequence of poses, a small exhibit inventory, clipped light cones.',risk:'Auto Gain changes how loud a hush looks. Compare fast and slow envelopes of pre-gain analysis.rms, and require cover first.'}
+]
+const cut=[
+ ['Hidden Depth','Claude','A Magic Eye stereogram whose hidden figure only exists while the mix is wide. Cut because viewers who cannot fuse it see nothing. Kept as an optional Crosswind mode.'],
+ ['Stadium Wave','Claude','A crowd that learns the song over repeated choruses. Cut because The Usual already covers repetition.'],
+ ['Catch Me','Codex','A circus cannon wound by the build-up. Overlaps with Chain Reaction.'],
+ ['Kin','Codex','Harmonically related partials merge into one cell. Beautiful, but a chord can fake a harmonic family. Its peak logic lives on in Extra Fizz.'],
+ ['Harmonic Slime','Claude','Physarum grows tubes between the chords you hear most. Overlaps with Treaty of Fifths.'],
+ ['Marbled Sheet','Claude','Ebru ink drops per drum hit, with one print pulled off per phrase.'],
+ ['Retina Burn','Claude','Loud colours leave a complementary afterimage in the breakdown.'],
+ ['Crease Pattern','Claude','Each bar folds paper, and the breakdown unfolds it to reveal the rhythm.'],
+ ['Spillway','Claude','A build-up fills a reservoir and the drop carves a valley. Its liquid lives on in Extra Fizz.']
+]
+
+/* ---------- page assembly ---------- */
+const whoLabel={codex:'Codex',claude:'Claude',both:'Both'}
+const rows=document.querySelector('#rows'),cards=document.querySelector('#cards')
+const dots=d=>'●'.repeat(d)+'<span>'+'●'.repeat(5-d)+'</span>'
+const slug=s=>s.toLowerCase().replace(/[^a-z]+/g,'-')
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;')
+const ctxs=[]
+function assemble(){
+ rows.innerHTML='';cards.innerHTML='';ctxs.length=0
+ ideas.forEach((it,i)=>{
+  const n=String(i+1).padStart(2,'0')
+  rows.insertAdjacentHTML('beforeend',`<tr><td>${n}</td><td><a href="#${slug(it.name)}">${esc(it.name)}</a></td><td>${it.prop}</td><td class="pitch">${esc(it.pitch)}</td><td>${it.r}</td><td class="diff" aria-label="${it.d} of 5">${dots(it.d)}</td><td><span class="who ${it.who}">${whoLabel[it.who]}</span></td></tr>`)
+  const a=document.createElement('article')
+  a.id=slug(it.name);a.dataset.g=it.g
+  a.innerHTML=`<canvas width="720" height="360" aria-hidden="true"></canvas>
+  <div class="meta mono"><span class="n">${n}</span><span>${G[it.g]} · ${it.prop}</span><span class="who ${it.who}">${whoLabel[it.who]}</span></div>
+  <h3>${esc(it.name)}</h3><p>${esc(it.pitch)}</p>
+  <details><summary>How it works</summary><dl>
+  <dt>What drives it</dt><dd>${esc(it.drives)}</dd>
+  <dt>Across a whole track</dt><dd>${esc(it.track)}</dd>
+  <dt>Look</dt><dd>${esc(it.look)}</dd>
+  <dt>Build · ${it.r} · effort ${it.d}/5</dt><dd>${esc(it.build)}</dd>
+  ${it.risk?`<dt>Biggest risk</dt><dd class="risk">${esc(it.risk)}</dd>`:''}
+  </dl></details>`
+  cards.append(a)
+  const c=a.querySelector('canvas').getContext('2d');c.scale(2,2);ctxs.push(c)
+ })
+ document.querySelector('#cut').innerHTML=cut.map(([n,w,t])=>`<li><b>${n}</b> <span class="who ${w.toLowerCase()}">${w}</span><br>${esc(t)}</li>`).join('')
+}
+assemble()
+const filters=document.querySelector('#filters')
+;['all',...Object.keys(G)].forEach(k=>{
+ const b=document.createElement('button');b.textContent=k==='all'?'All':G[k];b.setAttribute('aria-pressed',k==='all')
+ b.onclick=()=>{filters.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));cards.querySelectorAll('article').forEach(a=>a.hidden=k!=='all'&&a.dataset.g!==k)}
+ filters.append(b)
+})
+
+/* ---------- sketches ---------- */
+const {sin,cos,PI,exp,floor,abs,min,max,hypot,atan2}=Math,tau=2*PI
+const H=n=>{const x=sin(n*127.1+311.7)*43758.5453;return x-floor(x)}
+const clamp=(x,a=0,b=1)=>min(b,max(a,x))
+const state={}
+function draw(c,i,t){
+ const it=ideas[i],beat=floor(t),ph=t-beat,pulse=exp(-5*ph),bar=floor(t/4)
+ const rect=(x,y,w,h,f)=>{c.fillStyle=f;c.fillRect(x,y,w,h)}
+ const ell=(x,y,a,b,f,r=0)=>{c.beginPath();c.ellipse(x,y,max(a,.01),max(b,.01),r,0,tau);c.fillStyle=f;c.fill()}
+ const dot=(x,y,r,f)=>ell(x,y,r,r,f)
+ const ring=(x,y,r,s,w=1)=>{c.beginPath();c.arc(x,y,max(r,.01),0,tau);c.strokeStyle=s;c.lineWidth=w;c.stroke()}
+ const line=(pts,s,w=1)=>{c.beginPath();pts.forEach(([x,y],k)=>k?c.lineTo(x,y):c.moveTo(x,y));c.strokeStyle=s;c.lineWidth=w;c.stroke()}
+ const poly=(pts,f)=>{c.beginPath();pts.forEach(([x,y],k)=>k?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fillStyle=f;c.fill()}
+ c.save();c.setLineDash([]);c.globalAlpha=1;rect(0,0,360,180,it.bg)
+ switch(it.name){
+ case 'Wrong Foot':{
+  for(let k=0;k<9;k++)rect(0,40+k*16,360,8,'#226339')
+  line([[70,128],[70,36],[290,36],[290,128]],'#fff',4)
+  c.globalAlpha=.22;for(let x=78;x<290;x+=10)line([[x,40],[x,126]],'#fff',.6);for(let y=44;y<128;y+=10)line([[72,y],[288,y]],'#fff',.6);c.globalAlpha=1
+  line([[20,128],[340,128]],'#e9f3e6',1.5)
+  for(let b=beat-15;b<beat;b++)if(b>=0&&b%8===7){const s=H(b)>.5?1:-1;c.setLineDash([3,3]);c.save();c.translate(180+s*72,108);c.rotate(s*1.25);c.strokeStyle='#ffffffaa';c.lineWidth=1.2;c.strokeRect(-7,-24,14,30);c.beginPath();c.arc(0,-31,6,0,tau);c.stroke();c.restore();c.setLineDash([])}
+  const s=H(beat)>.5?1:-1,p=clamp(ph*2.6),empty=beat%8===7,goal=!empty&&beat%5===2
+  const kx=180+s*72*p,ky=104-20*sin(PI*min(p,1))
+  c.save();c.translate(kx,ky);c.rotate(s*1.25*p);rect(-8,-24,16,30,'#ffd84a');rect(-8,6,7,14,'#1e1e1e');rect(1,6,7,14,'#1e1e1e')
+  rect(-13-6*p,-26-6*p,5,14,'#ffd84a');rect(8+6*p,-26-6*p,5,14,'#ffd84a');dot(0,-31,7,'#e8b48a');c.restore()
+  if(!empty){const tx=180+(goal?-s:s)*(goal?95:78),ty=goal?62:92,q=clamp(ph*2.2);dot(180+(tx-180)*q,176+(ty-176)*q,5+3*(1-q),'#fff');if(goal&&q>=1)ring(tx,ty,9+6*pulse,'#ffffff88',1)}
+  else{c.fillStyle='#ffffffcc';c.font='600 10px ui-monospace,monospace';c.fillText('NO KICK',156,170)}
+ }break
+ case 'One Short Leg':{
+  const S=state[i]??={n:0,x:180,y:90,h:-.3,steps:[]}
+  const want=floor(t*2)
+  while(S.n<want){
+   const sec=floor(S.n/16)%3,swing=sec===1?0:sec===0?.2:-.12
+   const left=S.n%2===0,len=7*(left?1+swing:1-swing)
+   S.h+=(left?1:-1)*swing*.55
+   S.x+=cos(S.h)*len;S.y+=sin(S.h)*len
+   {const ca=atan2(90-S.y,180-S.x),dd=hypot((S.x-180)/170,(S.y-90)/80);if(dd>.85){let df=((ca-S.h)%tau+tau*1.5)%tau-PI;S.h+=df*.25}}
+   S.steps.push([S.x+cos(S.h+PI/2)*(left?4:-4),S.y+sin(S.h+PI/2)*(left?4:-4),S.h]);if(S.steps.length>220)S.steps.shift();S.n++
+  }
+  S.steps.forEach(([x,y,h],k)=>{c.globalAlpha=.15+.85*k/S.steps.length;ell(x,y,3.2,1.8,'#7f98b5',h)})
+  c.globalAlpha=1
+  const bob=sin(t*2*PI)*1.2
+  c.save();c.translate(S.x,S.y);c.rotate(S.h);ell(2,4,13,8,'#00000018');ell(0,bob*.3,12,8,'#f1c21b');dot(9,bob*.3,5.5,'#f1c21b');poly([[13,-2],[19,0],[13,2]],'#ef6c1a');rect(-6,-11,3,6,'#111');rect(-8,-11,7,2,'#111');c.restore()
+  c.fillStyle='#55657a';c.font='600 9px ui-monospace,monospace';c.fillText(['SWUNG','STRAIGHT','LATE BEAT'][floor(S.n/16)%3],12,170)
+ }break
+ case 'The Hunting Tooth':{
+  const top=58,bot=122,speed=14,sub=t*4
+  const g=c.createLinearGradient(0,top,0,bot);g.addColorStop(0,'#d9dee3');g.addColorStop(.5,'#9aa4ad');g.addColorStop(1,'#cfd5db');rect(0,top,360,bot-top,g)
+  c.globalAlpha=.25;for(let k=0;k<30;k++)line([[0,top+3+k*2.1],[360,top+3+k*2.1]],k%2?'#fff':'#6b747c',.4);c.globalAlpha=1
+  for(let s=floor(sub)-26;s<=floor(sub);s++){if(s<0)continue;const x=300-(sub-s)*speed
+   const a=s%3===0,b=s%4===0
+   if(a&&b)dot(x,(top+bot)/2,9,it.bg)
+   else{if(a)dot(x,top,10,it.bg);if(b)dot(x,bot,10,it.bg)}}
+  const ca=(sub%3)/3*tau,cb=(sub%4)/4*tau
+  rect(300,10,46,40,'#3b4a5d');rect(300,130,46,40,'#3b4a5d')
+  line([[323,30],[323+14*cos(ca),30+14*sin(ca)]],'#efe6cf',3);dot(323+14*cos(ca),30+14*sin(ca),4,'#efe6cf')
+  line([[323,150],[323+14*cos(cb),150+14*sin(cb)]],'#efe6cf',3);dot(323+14*cos(cb),150+14*sin(cb),4,'#efe6cf')
+  const fa=(sub%3)<.35,fb=(sub%4)<.35
+  rect(296,top-14+(fa?10:0),8,14,'#efe6cf');rect(296,bot+(fb?-10:0),8,14,'#efe6cf')
+  c.fillStyle='#9fb0c4';c.font='600 9px ui-monospace,monospace';c.fillText('3 : 4',12,20)
+ }break
+ case 'Clock Hospital':{
+  const clocks=[[50,62,32,0,1],[132,56,26,6,.95],[205,70,36,12,1.06],[290,58,30,20,.9],[92,138,24,28,1.12],[176,140,22,36,1],[262,140,26,44,.84]]
+  const lp=t%56
+  clocks.forEach(([x,y,r,st,rate],k)=>{
+   const on=lp>=st
+   dot(x,y,r+3,'#2c2a24');dot(x,y,r,on?'#f3ead6':'#9b9686')
+   for(let m=0;m<12;m++){const a=m/12*tau;line([[x+cos(a)*r*.82,y+sin(a)*r*.82],[x+cos(a)*r*.93,y+sin(a)*r*.93]],'#3a352b',m%3?1:2)}
+   const ang=on?(lp-st)/4*tau*rate:0,a=ang-PI/2
+   line([[x,y],[x+cos(a)*r*.78,y+sin(a)*r*.78]],'#2b51a8',2)
+   dot(x,y,2.5,'#2b51a8')
+   const near=on&&((ang%tau)<.35);if(near){poly([[x-5,y-r-4],[x+5,y-r-4],[x,y-r-13]],'#d6a640')}
+   rect(x+r*.7,y+r*.62,6,4,'#c8342b')
+  })
+ }break
+ case 'The Usual':{
+  const sec='IAABAABCBBAO',lp=floor(t/4)%sec.length,cur=sec[lp],pos=(t%4)/4
+  const room={I:[0,3],A:[1,1],B:[2,2],C:[0,0],O:[2,3]}
+  const visits={};for(let k=0;k<=lp;k++)visits[sec[k]]=(visits[sec[k]]||0)+1
+  rect(110,8,240,168,'#f1b48d');poly([[105,10],[230,-4],[355,10]],'#d98a68')
+  for(let f=0;f<4;f++)for(let r=0;r<3;r++){
+   const x=120+r*76,y=16+f*40,key=Object.keys(room).find(k=>room[k][0]===r&&room[k][1]===f),v=key?visits[key]||0:0,lit=key===cur
+   rect(x,y,68,32,lit?'#f7c879':v?'#3d4f63':'#1b2633')
+   if(v>=1){c.globalAlpha=.25;for(let s=0;s<6;s++)rect(x+4+s*11,y,4,32,lit?'#d98d3c':'#6c86a0');c.globalAlpha=1}
+   if(v>=2)rect(x+46,y+6,10,8,lit?'#7a3e1d':'#8a9db3')
+   if(v>=3){rect(x+8,y+18,22,10,'#111');rect(x+8,y+16,16,3,'#111')}
+   if(lit)dot(x+34,y+4,5,'#fff4d0')
+  }
+  rect(30,8,60,168,'#263646');for(let f=0;f<4;f++)line([[30,48+f*40],[90,48+f*40]],'#3a5066',1)
+  const tf=room[cur][1],pf=room[sec[(lp+sec.length-1)%sec.length]][1],fy=pf+(tf-pf)*clamp(pos*3)
+  rect(36,18+fy*40,48,26,'#c99a3e');rect(40,22+fy*40,40,18,'#2a2116');line([[60,8],[60,18+fy*40]],'#9aa',1)
+  c.fillStyle='#fff';c.font='600 10px ui-monospace,monospace';c.fillText({I:'INTRO',A:'VERSE',B:'CHORUS',C:'BRIDGE',O:'OUTRO'}[cur],8,172)
+ }break
+ case 'Joined Up':{
+  c.globalAlpha=.4;for(let r=0;r<4;r++)line([[18,46+r*38],[342,46+r*38]],'#a89f8c',.6);c.globalAlpha=1
+  const pat='KHSH',lp=floor(t*2)%64
+  const glyph=(ch,x,y,s)=>{c.strokeStyle='#161412';c.fillStyle='#161412';c.lineWidth=4*s
+   if(ch==='K'){c.beginPath();c.arc(x,y-10*s,9*s,0,tau);c.stroke()}
+   if(ch==='S')rect(x-2.5*s,y-30*s,5*s,30*s,'#161412')
+   if(ch==='H')dot(x,y-4*s,3.4*s,'#161412')}
+  let shown=0
+  for(let r=0;r<4;r++){
+   const lig=r>=2,n=lig?(r===2?4:2):8,w=lig?(r===2?78:150):38
+   for(let k=0;k<n;k++){
+    if(shown++>=lp)break
+    const x0=26+k*w
+    if(!lig)glyph(pat[k%4],x0+12,46+r*38,.9)
+    else{
+     const s=r===2?1:1.25,y=46+r*38
+     glyph('K',x0+10,y,s);glyph('H',x0+28*s,y,s);glyph('S',x0+40*s,y,s);glyph('H',x0+52*s,y,s)
+     line([[x0+19*s,y-10*s],[x0+30*s,y-26*s],[x0+52*s,y-10*s]],'#161412',2.2*s)
+     if(r===2&&k===0){ring(x0+32,y-14,26,'#e0402a',1.4)}
+    }
+   }
+  }
+  c.fillStyle='#e0402a';c.font='600 9px ui-monospace,monospace';c.fillText('LIGATURE CUT',196,112)
+ }break
+ case 'Chain Reaction':{
+  c.globalAlpha=.18;for(let k=0;k<12;k++)line([[0,k*16],[360,k*16]],'#6a3e17',1);c.globalAlpha=1
+  const lp=t%16,cyc=floor(t/16),N=40
+  const at=k=>{const a=1.2+k*.31,r=12+k*1.75;return[180+r*cos(a)*1.55,92+r*sin(a),a+PI/2]}
+  const kind=k=>k%4===0?'K':k%4===2?'S':'H'
+  const drawChain=(placed,fallen,alpha,ox)=>{c.globalAlpha=alpha
+   for(let k=0;k<placed;k++){const[x,y,a]=at(k),ty=kind(k),col=ty==='K'?'#f4ecda':ty==='S'?'#d23a2a':'#161412',h=ty==='K'?11:ty==='S'?9:7
+    c.save();c.translate(x+ox,y);c.rotate(a)
+    if(k<fallen){c.fillStyle='#00000030';c.fillRect(-1,-h*.4+2,h,4.5);c.fillStyle=col;c.fillRect(-1,-h*.4,h,4)}
+    else{c.fillStyle='#00000040';c.fillRect(-1.5,1,6,3);c.fillStyle=col;c.fillRect(-2.5,-1.5,5,3)}
+    c.restore()}
+   c.globalAlpha=1}
+  if(cyc>0)drawChain(N,N,.25,0)
+  const placed=lp<12?min(N,floor(lp/12*N)):N,fallen=lp<12?0:floor((lp-12)/2.5*N)
+  drawChain(placed,fallen,1,0)
+  c.fillStyle='#2b1606';c.font='600 10px ui-monospace,monospace';c.fillText(lp<12?'BUILD-UP: SETTING':'DROP: TOPPLE',10,170)
+ }break
+ case 'Treaty of Fifths':{
+  const caps=Array.from({length:12},(_,k)=>{const a=k/12*tau-PI/2;return[180+cos(a)*120,90+sin(a)*66]})
+  const sec=floor(t/16)%4,keyc=[0,0,1,11][sec]+[0,0,1,11][sec]*0
+  const tgt=[0,1,0,11][sec],prev=[11,0,1,0][sec],blend=clamp((t%16)/6),home=prev+(((tgt-prev+18)%12)-6)*blend
+  const W=k=>{let d=abs(k-home)%12;d=min(d,12-d);return 18+90*exp(-d*d/1.6)}
+  const cs=4,pal=['#7c2424','#b5c79a','#c9d6a8','#a7bb8b','#d9c99f','#b9cf9e','#c3b48e','#a9c191','#d2dcae','#bba887','#b0c896','#cfc39a']
+  for(let y=0;y<180;y+=cs)for(let x=0;x<360;x+=cs){let best=-1e9,bk=0
+   for(let k=0;k<12;k++){const v=W(k)-hypot(x-caps[k][0],(y-caps[k][1])*1.4);if(v>best){best=v;bk=k}}
+   const col=bk===Math.round((home+12)%12)%12?'#7c2424':pal[bk];rect(x,y,cs,cs,col)}
+  caps.forEach(([x,y],k)=>{dot(x,y,3,'#2b2016');c.fillStyle='#2b2016';c.font='600 8px ui-monospace,monospace';c.fillText(['C','G','D','A','E','B','F#','D♭','A♭','E♭','B♭','F'][k],x+5,y-4)})
+  c.setLineDash([2,3]);ring(caps[prev][0],caps[prev][1],46,'#2b2016aa',1);c.setLineDash([])
+  c.fillStyle='#2b2016';c.font='600 9px ui-monospace,monospace';c.fillText('HOME KEY: '+['C','C','G','F'][sec],10,172)
+ }break
+ case 'Permanent Wave':{
+  ell(180,150,52,40,'#d8aa8c');ell(180,96,34,40,'#e2b596')
+  const active=floor(t/6)%9,grow=(t%6)/6
+  for(let k=0;k<9;k++){
+   const a=PI+k/8*PI,bx=180+cos(a)*44,by=92+sin(a)*44,len=k===active?grow:(k<active||floor(t/54)>0)?1:0
+   if(!len)continue
+   const curl=(H(k)-.5)*2,vib=H(k+9)
+   const pts=[];for(let s=0;s<=60*len;s++){const u=s/60,r=26*(1-u*.7),th=a+curl*u*9,wob=sin(u*80)*vib*3
+    pts.push([bx+cos(a)*u*30+cos(th)*r*u+wob*cos(a+PI/2),by+sin(a)*u*30+sin(th)*r*u*.8+wob*sin(a+PI/2)])}
+   line(pts,'#3c1638',7);line(pts,'#7d3b74',2.2)
+   if(len>=1)dot(pts[pts.length-1][0],pts[pts.length-1][1],2.8,'#f7f3ea')}
+  ell(180,70,40,28,'#3c1638');ell(180,108,24,26,'#e2b596');dot(171,104,2,'#3c1638');dot(189,104,2,'#3c1638');ell(180,118,6,2,'#a2465a')
+  c.fillStyle='#21304a';c.font='600 9px ui-monospace,monospace';c.fillText('BEND ↑ = CLOCKWISE · VIBRATO = CRIMP',10,172)
+ }break
+ case 'Vacuum Packed':{
+  const tight=.15+.85*exp(-3.2*ph)*(beat%4===3?.25:1)
+  ell(180,96,160,72,'#d99d9a');ell(180,92,150,64,'#f0c6c2')
+  const crease=clamp(t/40)
+  const obj=[[110,92,'key'],[190,96,'fish'],[262,90,'horse']]
+  obj.forEach(([x,y,k])=>{c.globalAlpha=.35+.5*tight
+   if(k==='key'){ring(x-18,y,11,'#8b8f93',6);rect(x-7,y-3,40,6,'#8b8f93');rect(x+22,y+3,4,7,'#8b8f93');rect(x+29,y+3,4,5,'#8b8f93')}
+   if(k==='fish'){ell(x,y,30,11,'#7e8fa3');poly([[x+26,y],[x+42,y-11],[x+42,y+11]],'#7e8fa3');dot(x-18,y-3,2,'#222')}
+   if(k==='horse'){poly([[x-26,y+20],[x-22,y-4],[x-4,y-10],[x+10,y-26],[x+22,y-22],[x+14,y-8],[x+22,y-2],[x+24,y+20],[x+16,y+20],[x+12,y+4],[x-14,y+4],[x-18,y+20]],'#c4683f')}
+   c.globalAlpha=1
+   c.globalAlpha=.15+.75*tight;ring(x,y,28+(1-tight)*14,'#ffffff',1.2+tight*1.6);c.globalAlpha=1
+   c.globalAlpha=crease*.35;ring(x,y,31,'#ffffff',.6);c.globalAlpha=1})
+  const sheen=[];for(let x=20;x<=340;x+=4){let y=48+x*.12;obj.forEach(([ox,oy])=>{y+=tight*-14*exp(-(((x-ox)/18)**2))});sheen.push([x,y])}
+  c.globalAlpha=.55+.4*tight;line(sheen,'#ffffff',2.5);c.globalAlpha=1
+  c.fillStyle='#7a3f3c';c.font='600 9px ui-monospace,monospace';c.fillText(beat%4===3?'KICK, NO DIP: TAP':'KICK + DUCK: SUCK',10,172)
+ }break
+ case 'Bleed Test':{
+  const pos=k=>[40+(k%6)*56,52+floor(k/6)%2*76]
+  const last=floor((t-1)/2)
+  for(let s=max(0,last-11);s<=last;s++){const st=s*2+1,age=t-st;if(age<0)continue
+   const [x,y]=pos(s),tail=.4+H(s)*2.6,wet=min(age,tail),r=16+wet*7,col=s%3?'#d2452a':'#4b1f4f'
+   c.globalAlpha=.32;c.beginPath();for(let a=0;a<=48;a++){const an=a/48*tau,rr=r*(1+.16*(H(s*50+a)-.5)+.06*sin(an*7+s))
+    a?c.lineTo(x+cos(an)*rr,y+sin(an)*rr):c.moveTo(x+cos(an)*rr,y+sin(an)*rr)};c.fillStyle=col;c.fill()
+   c.globalAlpha=age>tail?.7:.15;ring(x,y,r,col,1);c.globalAlpha=1
+   dot(x,y,15,col);dot(x,y,12.5,s%3?'#f6a57a':'#9c4f8e')
+   for(let k=0;k<8;k++){const a=k/8*tau+s;line([[x,y],[x+cos(a)*12,y+sin(a)*12]],col,1.2)}
+   dot(x,y,2,col)}
+  c.fillStyle='#7a5a44';c.font='600 9px ui-monospace,monospace';c.fillText('LONG TAIL = WIDE BLEED · DRY SNARE = SHARP PRINT',10,172)
+ }break
+ case 'Petty Theft':{
+  rect(0,140,360,40,'#0a1229');for(let k=0;k<4;k++){rect(40+k*84,30,50,70,'#14204a');ring(65+k*84,65,14,'#24356b',1)}
+  const lp=t%32,quiet=b=>(b%8)>=6
+  let mv=0;for(let b=0;b<floor(lp);b++)if(!quiet(b))mv++;if(!quiet(floor(lp)))mv+=lp%1
+  const x=24+mv/24*300,step=quiet(floor(lp))?((mv%1)):mv%1
+  for(let k=0;k<4;k++){const px=72+k*84,taken=x>px+18;rect(px-12,108,24,32,'#d9d3c4');if(!taken){rect(px-7,96,14,12,'#e9e3d6');dot(px,90,7,'#efe9dc')}}
+  const carry=floor((x-54)/84),hasBust=x>90&&((x-90)%84)<70
+  const sw=sin(step*tau)*.5
+  c.save();c.translate(x,116);dot(0,-30,6,'#060a18');rect(-6,-24,12,20,'#060a18');for(let s=0;s<3;s++)rect(-6,-21+s*6,12,2,'#e8e4da')
+  c.save();c.translate(0,-4);c.rotate(sw);rect(-3,0,5,22,'#060a18');c.restore();c.save();c.translate(0,-4);c.rotate(-sw);rect(-1,0,5,22,'#060a18');c.restore()
+  if(hasBust){rect(6,-30,10,9,'#e9e3d6');dot(11,-34,5,'#efe9dc')}c.restore()
+  const q=quiet(floor(lp)),aim=q?x:340
+  c.globalAlpha=q?.55:.18;poly([[348,40],[aim-26,140],[aim+26,140]],'#fff27a');c.globalAlpha=1
+  dot(348,38,6,'#d9d3c4');rect(344,44,8,22,'#1d2b5c')
+  c.fillStyle=q?'#fff27a':'#8090c0';c.font='600 9px ui-monospace,monospace';c.fillText(q?'HUSH! FROZEN':'LOUD: COVER',10,172)
+ }break
+ case 'Crosswind':{
+  const S=state[i]??={x:60,y:120,h:-.5,wake:[],buoys:[],lt:t,wasWide:0}
+  const width=clamp(.5+.65*sin(t*tau/20)),bal=.6*sin(t*tau/13)
+  const dt=clamp(t-S.lt,0,.2);S.lt=t
+  S.h+=bal*dt*.9;const v=(.4+width*7)*dt*4
+  S.x+=cos(S.h)*v;S.y+=sin(S.h)*v
+  if(S.x<20||S.x>340||S.y<20||S.y>160){S.h+=PI*.7*dt*6;S.x=clamp(S.x,20,340);S.y=clamp(S.y,20,160)}
+  if(!S.wake.length||hypot(S.x-S.wake.at(-1)[0],S.y-S.wake.at(-1)[1])>3){S.wake.push([S.x,S.y,width]);if(S.wake.length>260)S.wake.shift()}
+  if(width>.75)S.wasWide=1;if(S.wasWide&&width<.2){S.buoys.push([S.x,S.y]);S.wasWide=0;if(S.buoys.length>8)S.buoys.shift()}
+  c.globalAlpha=.25;for(let k=0;k<14;k++)line([[0,k*14+sin(t+k)*2],[360,k*14+6+sin(t+k)*2]],'#e6f1ea',.6);c.globalAlpha=1
+  S.wake.forEach(([x,y,w],k)=>{c.globalAlpha=k/S.wake.length*.8;dot(x,y,.6+w*1.6,'#f4faf6')});c.globalAlpha=1
+  S.buoys.forEach(([x,y])=>{dot(x,y,4,'#e8442c');rect(x-4,y-1,8,2,'#fff')})
+  c.save();c.translate(S.x,S.y);c.rotate(S.h)
+  poly([[16,0],[6,-6],[-12,-5],[-12,5],[6,6]],'#f6f1e6');line([[16,0],[6,-6],[-12,-5],[-12,5],[6,6],[16,0]],'#7b8f86',.8)
+  const boom=bal*.8,bul=width*12
+  c.beginPath();c.moveTo(4,0);c.quadraticCurveTo(-4+cos(PI+boom)*6,sin(PI+boom)*14+bul*(boom>=0?1:-1),cos(PI+boom)*20,sin(PI+boom)*20);c.lineTo(4,0);c.fillStyle=width<.15?'#e8774a88':'#f26a2e';c.fill()
+  line([[4,0],[4+cos(PI+boom)*20,sin(PI+boom)*20]],'#3a3a3a',1.2);dot(4,0,1.8,'#3a3a3a');c.restore()
+  c.fillStyle='#2f5446';c.font='600 9px ui-monospace,monospace';c.fillText((width<.15?'MONO: BECALMED':'WIDTH '+Math.round(width*100)+'%')+' · BALANCE '+(bal>0?'R':'L')+Math.round(abs(bal)*100),10,172)
+ }break
+ case 'Extra Fizz':{
+  for(let y=0;y<180;y+=20)for(let x=(y/20)%2*10;x<360;x+=20)rect(x,y,19,19,'#b3dbc7')
+  rect(0,150,360,30,'#d7dfe0');rect(0,150,360,3,'#f4f8f8')
+  const cyc=floor(t/8),lp=(t%8)/8,noisy=k=>[.1,.75,.25,.95,.15][((k%5)+5)%5]
+  const glass=(x,fill,foam,settled)=>{
+   const top=60,bot=148,h=bot-top,lv=bot-h*fill*.92,fh=settled?3:h*foam
+   rect(x-20,lv,40,bot-lv,'#c8102e');if(!settled){c.globalAlpha=.9;rect(x-20,lv-fh,40,fh,'#fff8f0');for(let k=0;k<14;k++)dot(x-16+H(k)*32,lv-fh*H(k+5),2+H(k+9)*3,'#ffffff')}else rect(x-20,lv-3,40,3,'#ffe9e9')
+   c.globalAlpha=1;for(let k=0;k<6;k++)line([[x-20+k*8,top],[x-20+k*8,bot]],'#ffffff40',1)
+   line([[x-22,top],[x-20,bot],[x+20,bot],[x+22,top]],'#ffffffcc',1.5);c.globalAlpha=1
+   for(let k=0;k<6;k++){const by=bot-((t*30+k*17)%(bot-lv));if(!settled&&fill>.05)dot(x-14+H(k*3)*28,by,1.3,'#ffd6dc')}}
+  for(let k=1;k<=3;k++)if(cyc-k>=0)glass(180-k*62-lp*0,1,0,true)
+  const fl=noisy(cyc),fill=clamp(lp*1.15)*(1-fl*.35),foam=fl*clamp(lp*1.3)*.4
+  glass(200,fill,foam,false)
+  rect(170,4,70,16,'#c9d2d6');rect(196,20,10,18,'#aeb9bf');rect(196,20,10,3,'#fff')
+  if(lp<.85){rect(199,38,4,clamp(.92-fill)*88+22,'#c8102e')}
+  c.fillStyle='#1f4a3a';c.font='600 9px ui-monospace,monospace';c.fillText(fl>.5?'NOISY: FOAM':'PURE: CLEAN POUR',244,30);c.fillText('FLATNESS '+fl.toFixed(2),244,42)
+ }break
+ case 'The Floor Is Yours':{
+  const S=state[i]??={side:Array.from({length:66},(_,k)=>k<33?0:1),ang:Array.from({length:66},(_,k)=>k<33?0:1),done:-1}
+  const turn=floor(t/8),caller=turn%2,lp=(t%8)/8
+  if(turn!==S.done&&lp>.5){S.done=turn;const start=floor(H(turn)*50);for(let k=0;k<8+floor(H(turn+3)*8);k++)S.side[(start+k)%66]=1-caller}
+  rect(0,0,360,180,'#2b1d15');ell(180,190,170,130,'#3a271b');ell(180,190,90,60,'#2b1d15')
+  const seats=[];for(let r=0;r<3;r++){const n=18+r*6;for(let k=0;k<n;k++){const a=PI+(k+.5)/n*PI;seats.push([180+cos(a)*(110+r*24),182+sin(a)*(90+r*22)])}}
+  seats.slice(0,66).forEach(([x,y],k)=>{S.ang[k]+=(S.side[k]-S.ang[k])*.06
+   const face=S.ang[k],tx=face>.5?300:60,a=atan2(150-y,tx-x)
+   c.save();c.translate(x,y);c.rotate(a);rect(-4,-4,8,8,face>.5?'#d99aa5':'#9dbb7a');rect(-6,-4,2,8,'#1c120c');c.restore()})
+  const spk=(x,col,talk)=>{const g=talk?sin(t*tau*2)*.6:0
+   dot(x,120,7,col);rect(x-7,127,14,22,col)
+   c.save();c.translate(x+(x<180?7:-7),130);c.rotate((x<180?-1:1)*(1.6+g));rect(0,-2,16,4,col);c.restore()
+   rect(x-14,148,28,14,'#5a3b26')}
+  spk(60,'#9dbb7a',caller===0);spk(300,'#d99aa5',caller===1)
+  c.fillStyle='#f0e2d0';c.font='600 9px ui-monospace,monospace'
+  c.fillText(lp<.5?(caller?'ROSE CALLS':'GREEN CALLS'):(caller?'GREEN ANSWERS':'ROSE ANSWERS'),10,172)
+  const g=S.side.filter(x=>x===0).length;c.fillText(g+' : '+(66-g),300,172)
+ }break
+ default:{
+  c.fillStyle='#ffffff55';c.font='600 11px ui-monospace,monospace';c.fillText(it.name,20,90)
+ }
+ }
+ c.restore()
+}
+
+const play=document.querySelector('#play'),tempo=document.querySelector('#tempo')
+let running=!matchMedia('(prefers-reduced-motion: reduce)').matches,t=22.3,last=0,raf
+const visible=new Set()
+const io=new IntersectionObserver(es=>es.forEach(e=>{const k=ctxs.findIndex(c=>c.canvas===e.target);e.isIntersecting?visible.add(k):visible.delete(k)}))
+function observe(){ctxs.forEach(c=>io.observe(c.canvas))}
+function paint(all){ctxs.forEach((c,i)=>{if(all||visible.has(i))draw(c,i,t)})}
+function frame(now){if(!running)return;if(now-last>=33){t+=min(now-last,100)*Number(tempo.value)/60000;last=now;paint()}raf=requestAnimationFrame(frame)}
+function update(){cancelAnimationFrame(raf);play.textContent=running?'Pause':'Play';if(running){last=performance.now();raf=requestAnimationFrame(frame)}}
+play.onclick=()=>{running=!running;update()}
+observe();paint(true);update()
+</script>
+</body>
+</html>

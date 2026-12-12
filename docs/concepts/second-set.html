@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoltViz · Second set</title>
+<style>
+:root{color-scheme:light dark;font:15px system-ui}
+body{margin:8px auto;max-width:980px;color:var(--foreground,CanvasText);font-family:var(--font-sans,system-ui)}
+header,nav,h2{display:flex;align-items:center;gap:12px}
+header{justify-content:space-between;flex-wrap:wrap;margin-bottom:18px}
+small,b{font:600 11px var(--font-mono,monospace);letter-spacing:.08em;text-transform:uppercase}
+small{opacity:.75}
+button,select{background:var(--secondary,ButtonFace);color:inherit;border:1px solid var(--border,GrayText);border-radius:8px;padding:7px 10px;font:inherit;cursor:pointer}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px 18px}
+canvas{width:100%;display:block;border-radius:var(--radius,10px)}
+h2{font-size:19px;letter-spacing:-.03em;margin:10px 0 4px;gap:9px}
+b{opacity:.6}
+p{font-size:14px;line-height:1.45;margin:0;opacity:.84;text-wrap:pretty}
+@media(max-width:550px){main{grid-template-columns:1fr}}
+</style>
+<header><small>VoltViz / 02 &nbsp; · &nbsp; Simulated beat, no audio</small>
+<nav><button id="play">Pause</button><select id="tempo" aria-label="Tempo"><option value="72">72 BPM</option><option value="108" selected>108 BPM</option><option value="152">152 BPM</option></select></nav></header>
+<main></main>
+<script>
+const ideas=[
+ ['Borrowed Sun','Each kick eclipses a sun. The snare nudges its moon off course, letting a sliver of daylight escape. A steady kick slowly restores the orbit.'],
+ ['Fault Memory','Bass lifts a mountain range. Every beat pushes the ridge into the distance, so a breakdown leaves a valley you can watch recede.'],
+ ['Skip School','Each drum gets a bouncing ball. An offbeat hit adds a stepping stone halfway across the gap. A busy fill builds a whole staircase.'],
+ ['Moth Index','A clear, steady note pulls two wings open. Nearby frequencies etch matching eyespots. When the tone wavers, the spots slip out of alignment.'],
+ ['Last Orders','A row of tilted glasses catches falling hi-hats. Each kick tips the fullest glass into its neighbour, carrying the rhythm down the bar.'],
+ ['Heartwood','A tree grows one ring per bar. Loud beats leave knots at their clock positions. A repeating groove carves the same notch deeper into the trunk.'],
+ ['Wrong Way Home','Two subway lines plot kick and snare hits. When both land together the tracks share a station, then branch back into separate neighbourhoods.'],
+ ['Soft Serve','A sustained bass note spins a striped ceramic pot. The mids shape each new coil. A bass cut leaves a finished silhouette suspended on the wheel.'],
+ ['Cut for Time','A snare slices the sunset into strips. Stereo width slides alternate slices apart. A mono passage brings the horizon back into focus.'],
+ ['After the Bell','Each bright attack drops a luminous bell into a dark sea. Its echo draws a widening skirt of threads. Long gaps let you see the oldest bells sink.']
+]
+const {sin,cos,PI,exp,floor,abs}=Math, tau=2*PI
+const contexts=ideas.map(([name,copy],i)=>{
+ const card=document.createElement('article')
+ card.innerHTML='<canvas width="720" height="360" aria-hidden="true"></canvas><h2><b>'+String(i+1).padStart(2,'0')+'</b>'+name+'</h2><p>'+copy+'</p>'
+ document.querySelector('main').append(card)
+ const ctx=card.firstChild.getContext('2d')
+ ctx.scale(2,2)
+ return ctx
+})
+const backgrounds=['#130d28','#151332','#f2dcbc','#082f2b','#241331','#f1b650','#122838','#231237','#142441','#03192c']
+function draw(c,i,t){
+ const beat=floor(t), phase=t-beat, pulse=exp(-5*phase)
+ const rect=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)}
+ const oval=(x,y,a,b,color,angle=0)=>{c.beginPath();c.ellipse(x,y,a,b,angle,0,tau);c.fillStyle=color;c.fill()}
+ const dot=(x,y,r,color)=>oval(x,y,r,r,color)
+ const path=(points,color,width=1,fill=false)=>{
+  c.beginPath();for(const [x,y] of points)c.lineTo(x,y)
+  if(fill){c.fillStyle=color;c.fill()}else{c.lineWidth=width;c.strokeStyle=color;c.stroke()}
+ }
+ const seq=(n,fn)=>Array.from({length:n},(_,k)=>fn(k))
+ const bg=backgrounds[i], cream='#fff2ca', coral='#ff593b', mint='#83ffcb'
+ c.save();rect(0,0,360,180,bg)
+ switch(i){
+ case 0:{
+  const glow=c.createRadialGradient(180,90,35,180,90,158)
+  glow.addColorStop(0,'#ffb341');glow.addColorStop(.24,'#e84626');glow.addColorStop(1,bg)
+  rect(0,0,360,180,glow)
+  for(let j=0;j<90;j++){
+   const a=j*2.4,r=62+j%29*3
+   dot(180+r*cos(a),90+r*sin(a),.35+j%3*.22,cream)
+  }
+  dot(180,90,54,cream)
+  dot(180+37*sin(PI*t),90+14*sin(PI*t/2),54,bg)
+  for(let j=0;j<4;j++)path(seq(131,k=>[180+ (110+j*14)*cos(k*tau/130),90+ (68+j*12)*sin(k*tau/130)]),'#ffc98855',.6)
+  break}
+ case 1:
+  dot(255,47,30,'#ff977f')
+  for(let j=18;j>=0;j--){
+   const d=j+phase, h=beat-j
+   const pts=seq(91,k=>[4*k,169-d*6- (26+19*cos(h*.83))*exp(-((k-44+12*sin(h*.4))**2)/340)*(1+.22*sin(k*.54+h)+.11*cos(k*1.6))])
+   path([...pts,[360,190],[0,190]],bg,0,true)
+   path(pts,'hsl('+(170+d*9)+' 90% 72%)',1.5)
+  }break
+ case 2:
+  for(let j=0;j<3;j++){
+   const y=49+j*52,col=['#164593',coral,'#212128'][j],n=[1,2,4][j]
+   const u=t*n%1
+   for(let k=-1;k<11*n;k++){
+    const x=180+(k-u)*80/n
+    rect(x-7,y,14,4,col)
+    if(k%n===0)rect(x-1,y+7,2,6,col)
+   }
+   for(let k=9;k>=0;k--){
+    c.globalAlpha=1-k/10
+    const a=(u+10-k*.06)%1
+    dot(180-k*5,y-10-25*4*a*(1-a),9-k*.68,col)
+   }
+  }break
+ case 3:
+  for(const s of [-1,1]){
+   c.save();c.translate(180,92);c.scale(s*(.87+.12*sin(t*1.5)),.76)
+   for(let j=0;j<38;j++){
+    const a=j*.05-.73,r=134-44*sin(j*.19-3)-j*.87
+    oval(r*.5*cos(a),r*.5*sin(a),r*.5,7,j%4?'#5ad6aa':'#dfff93',a)
+   }
+   for(let j=0;j<2;j++){
+    const x=83-j*43+s*5*sin(t),y=-30+j*65
+    ;[bg,'#ffc549',bg,mint].forEach((col,k)=>dot(x,y,(24-5*k)*(1-j*.32),col))
+   }
+   path([[0,-15],[13,-43],[32,-53]],cream)
+   c.restore()
+  }
+  oval(180,91,5,34,cream);break
+ case 4:
+  for(let j=0;j<7;j++){
+   const x=30+j*50,h=(t+7-j)%7
+   c.save();c.translate(x,134);c.rotate(.92*exp(-5*h))
+   path([[-21,-75],[-13,-28],[13,-28],[21,-75]],'#ffddfb',1.6)
+   const f=4+h*5.7
+   path([[-11,-30],[11,-30],[11+f*.16,-30-f],[-11-f*.16,-30-f]],j%2?'#ff6794':'#ffaf41',0,true)
+   rect(-1,-28,2,28,cream);rect(-12,0,24,2,cream)
+   c.restore()
+   dot(x,9+49*((t*2+j*.37)%1),3,cream)
+   oval(x,149,19,3,'#ff89e944')
+  }break
+ case 5:
+  for(let j=0;j<31;j++){
+   const r=(j+t/4)%31*4
+   path(seq(181,k=>{
+    const a=tau*k/180,rad=r*(1+.11*sin(4*a+.4)+.04*sin(7*a+r*.04)+.02*sin(18*a))+3*sin(3*a+r*.1)
+    return [180+1.23*rad*cos(a),91+rad*sin(a)]
+   }),j%6?'#89321a':'#42192a',j%6?1:2.6)
+  }
+  dot(180,91,5, bg);dot(180,91,3,'#42192a');break
+ case 6:
+  for(let j=0;j<19;j++)rect(j*22,0,1,180,'#ffffff0d')
+  for(let j=0;j<9;j++)rect(0,j*22,360,1,'#ffffff0d')
+  for(const s of [-1,1]){
+   const pts=seq(12,k=>{const h=beat+k-4;return [48*(k-phase)-30,90+(h%4===0?0:s*(32+14*sin(h*2+s)))]})
+   path(pts,s===1?mint:'#ff7052',7)
+   for(const [x,y] of pts){dot(x,y,8,bg);dot(x,y,5,cream)}
+  }break
+ case 7:
+  for(let j=0;j<47;j++){
+   const r=57+24*sin(j*.133+.7)+9*cos(j*.25-t*.6)
+   oval(180,157-j*2.83,r,11,j%6<3?'#fb7846':'#eda3ca')
+   oval(180+r*.52*cos(t*2-j*.045),157-j*2.83,10,5,'#fffada77')
+   if(j===46)oval(180,157-j*2.83,r-5,8,bg)
+  }break
+ case 8:
+  for(let j=0;j<18;j++){
+   c.save();c.beginPath();c.rect(0,j*10,360,9.5);c.clip()
+   const x=180+sin(j*3.06)*57*(.5+.45*cos(t)) + (j%2?1:-1)*pulse*14
+   dot(x,90,80,j<9?'#ffb259':'#f56265')
+   path([[x-160,125],[x-76,77],[x-47,94],[x+10,47],[x+95,121],[x+180,91],[x+180,190],[x-180,190]],'#994176',0,true)
+   path([[x-180,97],[x-60,139],[x+61,85],[x+180,127],[x+180,190],[x-180,190]],'#462961',0,true)
+   c.restore()
+  }break
+ case 9:
+  c.globalCompositeOperation='lighter'
+  for(let j=0;j<6;j++){
+   const age=(t+j)%6,x=40+55*j,y=age*38-14,r=12+age*6
+   c.globalAlpha=Math.min(1,(6-age)*.55)
+   for(let k=0;k<23;k++){
+    const a=k*tau/23
+    path(seq(26,l=>[x+cos(a)*(r*.4+l*.62)+sin(l*.24+t+a)*l*.26,y-25+l*2+sin(a)*l*.24]),'#397688',.65)
+   }
+   oval(x,y-23,r*.43,5,'#76e0cc')
+   for(let k=0;k<32;k++)dot(x+r*cos(k*tau/32),y+25+r*.22*sin(k*tau/32),1,'#f4af87')
+  }break
+ }
+ c.restore()
+}
+const play=document.querySelector('#play'),tempo=document.querySelector('#tempo')
+let animationId
+let running=!matchMedia('(prefers-reduced-motion: reduce)').matches,t=2.35,last=0
+function paint(){contexts.forEach((ctx,i)=>draw(ctx,i,t))}
+function frame(now){
+ if(!running)return
+ if(now-last>=33){
+  t+=Math.min(now-last,100)*Number(tempo.value)/60000
+  last=now;paint()
+ }
+ animationId=requestAnimationFrame(frame)
+}
+function update(){
+ cancelAnimationFrame(animationId)
+ play.textContent=running?'Pause':'Play'
+ if(running){last=performance.now();animationId=requestAnimationFrame(frame)}
+}
+play.onclick=()=>{running=!running;update()}
+paint();update()
+</script>
+</html>

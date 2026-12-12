@@ -1,0 +1,91 @@
+[VoltViz documentation](../README.md) / [Reference](../README.md#reference)
+
+# Renderer examples and signal mappings
+
+Paths in these tables are relative to [src/visualizers](../../src/visualizers/). Each image is a picker preview. Implementations and artwork can change independently of the original measurements.
+
+## Screen graphics
+
+| Preview | Implementation | Rendering technique |
+|---|---|---|
+| <img src="../../src/images/previews/oscilloscope.jpg" width="220" alt="Oscilloscope"> | **Oscilloscope** (`?viz=oscilloscope`)<br>[`impl/Oscilloscope.ts`](../../src/visualizers/impl/Oscilloscope.ts), raw WebGL2 | Beam brightness falls as the trace moves faster. Phosphor glow persists beneath the faceplate. |
+| <img src="../../src/images/previews/blobtracker.jpg" width="220" alt="Blob Tracker"> | **Blob Tracker** (`?viz=blobtracker`)<br>[`impl/BlobTracker.ts`](../../src/visualizers/impl/BlobTracker.ts), raw WebGL2 | The scene places measurements and text on planes at different depths and composites a Canvas 2D overlay as a texture. |
+| <img src="../../src/images/previews/lasershow.jpg" width="220" alt="Laser Show"> | **Laser Show** (`?viz=lasershow`)<br>[`impl/LaserShow.ts`](../../src/visualizers/impl/LaserShow.ts), three.js, one shader | A single shader measures beam width in device pixels and layers a white core, colored glow and haze. |
+| <img src="../../src/images/previews/kaleidoscope.jpg" width="220" alt="Kaleidoscope"> | **Kaleidoscope** (`?viz=kaleidoscope`)<br>[`impl/Kaleidoscope.ts`](../../src/visualizers/impl/Kaleidoscope.ts), three.js, three passes | Mirror folds meet without seams. Edges retain their pixel width and two bloom scales use different colors. |
+| <img src="../../src/images/previews/halftonepulse.jpg" width="220" alt="Halftone Pulse"> | **Halftone Pulse** (`?viz=halftonepulse`)<br>[`impl/HalftonePulse.tsx`](../../src/visualizers/impl/HalftonePulse.tsx), three.js, instanced | Instanced shapes share a texture atlas. The artwork supplies color and the composition changes every eight bars. |
+
+### Canvas 2D
+
+| Preview | Implementation | Rendering technique |
+|---|---|---|
+| <img src="../../src/images/previews/dutchgrid.jpg" width="160" alt="Dutch Grid"> | **Dutch Grid** (`?viz=dutchgrid`)<br>[`impl/DutchGrid.ts`](../../src/visualizers/impl/DutchGrid.ts) | Grid lines and labels use `fillText` and a small set of strokes with `shadowBlur`. |
+| <img src="../../src/images/previews/polysphere.jpg" width="160" alt="Poly Sphere"> | **Poly Sphere** (`?viz=polysphere`)<br>[`impl/PolySphere.ts`](../../src/visualizers/impl/PolySphere.ts) | A manual projection turns a wireframe sphere into 2D lines. |
+| <img src="../../src/images/previews/vinylsendspin.jpg" width="160" alt="Vinyl"> | **Vinyl** (`?viz=vinylsendspin`)<br>[`impl/VinylSendspin.ts`](../../src/visualizers/impl/VinylSendspin.ts) | Album art uses `drawImage`, transforms, blend modes and filters. |
+| <img src="../../src/images/previews/glitchdatabend.jpg" width="160" alt="Glitch Databend"> | **Glitch Databend** (`?viz=glitchdatabend`)<br>[`impl/GlitchDatabend.ts`](../../src/visualizers/impl/GlitchDatabend.ts) | The renderer edits pixel bytes directly between `getImageData` and `putImageData`. |
+
+### Music in a screen composition
+
+| Signal | Oscilloscope | Laser Show | Kaleidoscope | Halftone Pulse |
+|---|---|---|---|---|
+| Beat | The trace pulses, a burst of sparks, a flash on the one | Beams flash and scissor apart | The cluster punches outwards, the key light flashes | Every shape swells, bloom, a shockwave through the source |
+| Kick / snare | The sweep triggers on the bass. The snare spins the shape | Kicks flash the beams even before the tempo is locked | Kicks open the glow, snares turn the cluster | |
+| Hats / highs | | Hats twinkle single beams. Highs chase light round the emitters and whiten the cores | Edges shimmer | Highs wobble the shapes |
+| Bass / mids | | Mids ripple the beams and open the sweeps. Bass widens the halos | | Bass drives the rings, mids the plasma |
+| Waveform / spectrum | The trace itself. Lissajous from left and right | | | The "spectrum sun" when there is no image |
+| Strong beats / bars | Next mode after 32-48 strong beats | Next look after 16 strong beats, picked by mids against highs | Next look after 16 strong beats or ~20 s | Next look after 8 bars, with a radial wipe |
+| Drop | Cuts to a loud mode | | | |
+
+## Staged environments
+
+| Preview | Implementation | Rendering technique |
+|---|---|---|
+| <img src="../../src/images/previews/teslacoil.jpg" width="280" alt="Tesla Coil"> | **Tesla Coil** (`?viz=teslacoil`)<br>[`impl/TeslaCoil.ts`](../../src/visualizers/impl/TeslaCoil.ts), [`lib/concertHall.ts`](../../src/visualizers/lib/concertHall.ts), [`lib/mesh.ts`](../../src/visualizers/lib/mesh.ts) | The main light illuminates the hall and appears in reflections and haze. The film pass finishes the image. |
+| <img src="../../src/images/previews/pinmirrors.jpg" width="280" alt="Kinetic Pin-Mirrors"> | **Kinetic Pin-Mirrors** (`?viz=pinmirrors`)<br>[`impl/PinMirrors.ts`](../../src/visualizers/impl/PinMirrors.ts), [`lib/mesh.ts`](../../src/visualizers/lib/mesh.ts) | Each of 5,152 sprung mirrors projects a patch of light according to its angle. The reflections illuminate the scene. |
+| <img src="../../src/images/previews/lamptheatre.jpg" width="280" alt="Lamp Theatre"> | **Lamp Theatre** (`?viz=lamptheatre`)<br>[`impl/LampTheatre.ts`](../../src/visualizers/impl/LampTheatre.ts) | One flame projects moving silhouettes from flat puppets onto a cloth screen. |
+
+### Simulation and persistent state
+
+| | Reference | Copy it for |
+|---|---|---|
+| <img src="../../src/images/previews/cymatics.jpg" width="200" alt="Cymatics Sand Plate"> | **Cymatics Sand Plate** (`?viz=cymatics`)<br>[`impl/Cymatics.ts`](../../src/visualizers/impl/Cymatics.ts), [`lib/plateModes.ts`](../../src/visualizers/lib/plateModes.ts) | Plate modes calculated during initialization drive 262,144 simulated grains on the GPU. |
+| <img src="../../src/images/previews/kintsugi.jpg" width="200" alt="Kintsugi"> | **Kintsugi** (`?viz=kintsugi`)<br>[`impl/Kintsugi.ts`](../../src/visualizers/impl/Kintsugi.ts) | Object-space maps retain cracks and gold deposits, keeping frame cost steady as the plate fills. |
+
+### Geometry and state
+
+| Subject | Reference | Geometry | State | Shading |
+|---|---|---|---|---|
+| Room or stage | Tesla Coil | 168,000 triangles in nine parts selected by shot | CPU supplies arcs and sparks as segments | Geometry and lighting run in separate passes |
+| Moving reflectors | Pin-Mirrors | Repeated bevelled mesh with one angle per mirror | CPU simulates a membrane and one damped spring per mirror | A floor and wall light map (`FACES`) feeds deferred lighting |
+| Translucent screen | Lamp Theatre | Quads from a Canvas 2D atlas (`Leather`) | CPU simulates sprung joints and Verlet strips | Flame projections combine crisp and half-size blurred shadows (`crispT`, `softT`) before backlighting the cloth (`CLOTH_FS`) |
+| Grains on a plate | Cymatics | Ray-plane intersection with a signed-distance outline | Two alternating sets of 512 × 512 position and velocity textures | The plate draws first, followed by grains as points |
+| Accumulating cracks | Kintsugi | Flat plate with a height gradient | CPU shards and GPU distance, heat and ID maps | One scene pass samples the maps |
+
+### Tesla Coil render passes
+
+| Pass | Output | Size | Source |
+|---|---|---|---|
+| Reflection | The scene mirrored in the floor, lit, with mipmaps for rough patches | 1/4 of the pixels | `geometry(mbuf, true)`, `REFL_FS` |
+| Geometry | Colour + material, normal + roughness, depth | scaled | `GEOM_FS`, `gBuffer` |
+| Occlusion and shadows | 7-tap ambient occlusion and analytic soft shadows in one texture | half | `OCC_FS`, `SHADOW` |
+| Haze | 7 jittered steps for the shadows, the light itself in closed form | 0.27 | `HAZE_FS` |
+| Light | GGX, the four strongest arcs, spots, lamps, environment | scaled | `LIGHT_FS`, `BRDF` |
+| Temporal antialiasing | Jitter, reprojection by depth, history held within its neighbours | larger | `TAA_FS`, `halton` |
+| Depth of field | 16-point disc on a half-size copy. Blur size travels in alpha | half | `DOF_FS` |
+| The bright subject | Additive, HDR, depth-tested by hand | **full** | `ARC_VS`, `ARC_FS`, `GRAIN_VS` |
+| Bloom | Pyramid of 5-6 sizes, down and up again. The subject skips the brightness threshold | half and down | `DOWN_FS`, `UP_FS` |
+| Film | Exposure, curve, vignette, grain, a little lateral colour | full | `FINAL_FS` |
+
+### Music in a staged scene
+
+| Signal | Tesla Coil | Pin-Mirrors | Lamp Theatre | Cymatics | Kintsugi |
+|---|---|---|---|---|---|
+| Kick | Strike to earth, sparks. The string collapses | A blow from behind. The wave runs through mirrors and drawing | The hare drums | Ring through the plate, sand jumps | New crack, gold follows |
+| Snare | Side strike between the coils | The rows snap like a venetian blind | The dragon bites | A blow at the rim | Molten light runs through the seams |
+| Hi-hat | Short crackle on the toroid | Single mirrors flutter | Tassels and arms tremble | Grains glint | Crazing creeps through the glaze |
+| Level, bands, spectrum | Streamer length per channel, crown, organ lamps | The spectrum as a drawing. Loud mirrors blaze in the lens. Left and right strike their own edge | The cast grows with the arrangement. The fox strums on the mids | How hard the plate shakes | Bass tips loose shards, spectrum lights the rings |
+| Pitch or waveform | The string is the live waveform | The waveform as a drawing | The melody lifts the dancer's arms | Picks the figure | Melody shifts the glaze |
+| Bar | Next shot | Next shot or drawing | The elephant strikes the gong. Next shot | Next figure, shot or plate | - |
+| Drop | Fuses blow, burn on the lens, new colour | All light meets in one point for a bar, then runs out as a ring | The whole company towards the lamp, a new set | Plate thrown empty in slow motion, lights out | The big break |
+| Quiet | Plasma globe, dissolves | Calm drawings, slow cuts | Only a moth circles the flame | New figure on an accent | Slow ageing |
+
+[Build a screen graphic](../how-to/2d-visualizers.md) · [Stage a scene](../how-to/3d-environments.md) · [Profile a renderer](../how-to/profile-rendering.md)
