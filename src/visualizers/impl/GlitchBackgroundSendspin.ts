@@ -1,5 +1,4 @@
-import type { TrackMetadata } from '../../types';
-import dummyCover from '../../../images/dummycover.jpg';
+import { coverImage } from '../lib/coverImage';
 import { mountCanvas2D } from '../lib/canvas2d';
 import { imageUploadOverlay } from '../lib/imageUpload';
 import type { VisualizerFactory } from '../runtime/types';
@@ -22,29 +21,7 @@ const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: init
   const ctx = c.ctx;
 
   let image: HTMLImageElement | null = null;
-  let disposed = false;
-  let requestedUrl: string | null = null;
-  let uploaded: string | null = null;
-  let lastMetadata = initialMetadata;
-
-  // An uploaded image, else the artwork of the Sendspin track, else the dummy cover
-  const applyMetadata = (m: TrackMetadata | null) => {
-    lastMetadata = m;
-    const url = uploaded ?? m?.artwork_url ?? dummyCover;
-    if (url === requestedUrl) return;
-    requestedUrl = url;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (!disposed && requestedUrl === url) image = img;
-    };
-    img.src = url;
-  };
-  applyMetadata(initialMetadata);
-  const setImage = (url: string) => {
-    uploaded = url;
-    applyMetadata(lastMetadata);
-  };
+  const cover = coverImage(initialMetadata, next => { image = next; });
 
   let glitchParams = {
     active: false,
@@ -58,9 +35,7 @@ const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: init
 
   return {
     resize: (w, h, dpr) => c.resize(w, h, dpr),
-    metadata: applyMetadata,
-    frame({ audio, settings, metadata }) {
-      applyMetadata(metadata);
+    frame({ audio, settings }) {
       const w = canvas.width;
       const h = canvas.height;
       const currentSettings = settings;
@@ -254,11 +229,12 @@ const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: init
       }
     },
     dispose() {
-      disposed = true;
+      cover.dispose();
       image = null;
       wrapper.remove();
     },
-    api: { setImage },
+    metadata: cover.metadata,
+    api: { setImage: cover.setImage },
   };
 };
 

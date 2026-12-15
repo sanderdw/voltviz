@@ -1,13 +1,9 @@
-import { useEffect, useState } from 'react';
-import type { ChangeEvent } from 'react';
-import { ImagePlus, Eye, EyeOff } from 'lucide-react';
-import dummyCover from '../../../images/dummycover.jpg';
+import { coverImage } from '../lib/coverImage';
+import { imageUploadOverlay } from '../lib/imageUpload';
 import { mountCanvas2D } from '../lib/canvas2d';
-import type { OverlayProps, VisualizerFactory } from '../runtime/types';
+import type { VisualizerFactory } from '../runtime/types';
 
-type BlurImageApi = { setImage(url: string): void };
-
-const BlurImage: VisualizerFactory = ({ container }) => {
+const BlurImage: VisualizerFactory = ({ container, metadata: initialMetadata }) => {
   const wrapper = document.createElement('div');
   wrapper.className = 'w-full h-full relative bg-black';
   container.appendChild(wrapper);
@@ -24,19 +20,7 @@ const BlurImage: VisualizerFactory = ({ container }) => {
   const offCtx2 = offCanvas2.getContext('2d')!;
 
   let image: HTMLImageElement | null = null;
-  let disposed = false;
-
-  // The standard cover until an image is uploaded; a late load never replaces a newer image.
-  let requested: string | null = null;
-  const setImage = (url: string) => {
-    requested = url;
-    const img = new Image();
-    img.onload = () => {
-      if (!disposed && requested === url) image = img;
-    };
-    img.src = url;
-  };
-  setImage(dummyCover);
+  const cover = coverImage(initialMetadata, next => { image = next; });
 
   let time = 0;
   let smoothedIntensity = 0;
@@ -147,59 +131,17 @@ const BlurImage: VisualizerFactory = ({ container }) => {
       }
     },
     dispose() {
-      disposed = true;
+      cover.dispose();
       image = null;
       offCanvas1.width = offCanvas1.height = 0;
       offCanvas2.width = offCanvas2.height = 0;
       wrapper.remove();
     },
-    api: { setImage },
+    metadata: cover.metadata,
+    api: { setImage: cover.setImage },
   };
 };
 
 export default BlurImage;
 
-export function Overlay({ api }: OverlayProps) {
-  const [bgImage, setBgImage] = useState<string | null>(null);
-  const [showUI, setShowUI] = useState(false); // collapsed to the eye toggle until opened
-
-  useEffect(() => {
-    if (bgImage) (api as BlurImageApi | null)?.setImage(bgImage);
-  }, [api, bgImage]);
-
-  const handleBgUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setBgImage(event.target?.result as string);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  return (
-    <div className="absolute bottom-6 right-6 flex items-center gap-3 z-20">
-      {showUI && (
-        <label className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-sm text-white cursor-pointer transition-colors">
-          <ImagePlus className="w-4 h-4" />
-          {bgImage ? 'Change Background' : 'Upload Background'}
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={handleBgUpload}
-          />
-        </label>
-      )}
-
-      <button
-        onClick={() => setShowUI(!showUI)}
-        className="p-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-white transition-colors cursor-pointer"
-        title={showUI ? "Hide UI" : "Show UI"}
-      >
-        {showUI ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-      </button>
-    </div>
-  );
-}
+export const Overlay = imageUploadOverlay('Background');

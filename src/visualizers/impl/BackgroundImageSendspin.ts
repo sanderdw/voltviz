@@ -1,5 +1,4 @@
-import type { TrackMetadata } from '../../types';
-import dummyCover from '../../../images/dummycover.jpg';
+import { coverImage } from '../lib/coverImage';
 import { mountCanvas2D } from '../lib/canvas2d';
 import { imageUploadOverlay } from '../lib/imageUpload';
 import type { VisualizerFactory } from '../runtime/types';
@@ -10,7 +9,7 @@ const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initi
   container.appendChild(wrapper);
 
   const bgDiv = document.createElement('div');
-  bgDiv.className = 'absolute inset-0 bg-cover bg-center bg-no-repeat opacity-80';
+  bgDiv.className = 'absolute inset-0 opacity-80';
   wrapper.appendChild(bgDiv);
 
   // Dark gradient overlay to make visualizer pop
@@ -23,28 +22,15 @@ const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initi
   const canvas = c.canvas;
   const ctx = c.ctx;
 
-  let currentBg: string | null = null;
-  let uploaded: string | null = null;
-  let lastMetadata = initialMetadata;
-  // An uploaded image, else the artwork of the Sendspin track, else the dummy cover
-  const applyMetadata = (m: TrackMetadata | null) => {
-    lastMetadata = m;
-    const bgImage = uploaded ?? m?.artwork_url ?? dummyCover;
-    if (bgImage === currentBg) return;
-    currentBg = bgImage;
-    bgDiv.style.backgroundImage = `url(${bgImage})`;
-  };
-  applyMetadata(initialMetadata);
-  const setImage = (url: string) => {
-    uploaded = url;
-    applyMetadata(lastMetadata);
-  };
+  const cover = coverImage(initialMetadata, image => {
+    image.className = 'w-full h-full object-cover';
+    image.alt = '';
+    bgDiv.replaceChildren(image);
+  });
 
   return {
     resize: (w, h, dpr) => c.resize(w, h, dpr),
-    metadata: applyMetadata,
-    frame({ audio, settings, metadata }) {
-      applyMetadata(metadata);
+    frame({ audio, settings }) {
       const w = canvas.width;
       const h = canvas.height;
       const currentSettings = settings;
@@ -107,9 +93,11 @@ const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initi
       }
     },
     dispose() {
+      cover.dispose();
       wrapper.remove();
     },
-    api: { setImage },
+    metadata: cover.metadata,
+    api: { setImage: cover.setImage },
   };
 };
 
