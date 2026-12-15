@@ -6,20 +6,21 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { createRenderer, disposeRenderer } from '../lib/three';
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import type { VisualizerFactory } from '../runtime/types';
 
 const LINES_COUNT = 100;
 const TUBE_TUBULAR_SEGMENTS = 200;
 const TUBE_RADIAL_SEGMENTS = 8;
 
-const BASE_EXPOSURE = 3.6505;
+const BASE_EXPOSURE = 3.25;
 const BASE_BRIGHTNESS = 4.0131;
-const BASE_BLOOM_STRENGTH = 0.20;
+const BASE_BLOOM_STRENGTH = 0.155;
 const MAX_BLOOM_STRENGTH = 0.40;
 const BASE_BLOOM_RADIUS = 0.294;
 const BASE_BLOOM_THRESHOLD = 0.0;
 // the blur reach (with the 0.35 mask in foregroundBlurShader) sets BLEND_Y_END / SPLIT_Y / BLUR_Y_END
-const BASE_BLUR_STRENGTH = 3.5;
+const BASE_BLUR_STRENGTH = 2.45;
 const BASE_GLOBAL_SPEED = 0.1;
 
 const DOT_DENSITY = 70;
@@ -107,7 +108,8 @@ const trailFragmentShader = `
   uniform float uIsReflection;
   uniform float uDotDensity;
   uniform float uDotSize;
-  uniform float uDotSpeed;
+  uniform float uDotPhase;
+  uniform vec2 uSurge;
   uniform float uBrightness;
 
   float hash(vec2 p) {
@@ -118,7 +120,12 @@ const trailFragmentShader = `
     float t = fract(uTime * uSpeed + uOffset);
     float dist = fract(t - vUv.x + 1.0);
 
-    float baseAlpha = smoothstep(uTailLength, 0.0, dist);
+    // A wave of light leaves the bend in both directions. Each lane
+    // receives it at a slightly different time.
+    float gap = abs(vUv.x - uBendUv) - uSurge.x + 0.04 * uOffset;
+    float surge = exp(-700.0 * gap * gap) * uSurge.y;
+    float baseAlpha = 1.0 - smoothstep(0.0, uTailLength, dist);
+    baseAlpha = max(baseAlpha, surge * 0.82);
     // behind the tail everything below is zero and the additive blend would add nothing
     if (baseAlpha <= 0.0) discard;
     baseAlpha = pow(max(0.0, baseAlpha), 1.2);
@@ -131,7 +138,7 @@ const trailFragmentShader = `
 
     float core = pow(max(0.0, baseAlpha), 3.0) * 1.5;
 
-    float movingUV = vUv.x - (uTime * uSpeed * uDotSpeed) - uOffset;
+    float movingUV = vUv.x - (uDotPhase * uSpeed) - uOffset;
     float signalPos = movingUV * uDotDensity;
     float dotId = floor(signalPos);
     float dotLocal = fract(signalPos);
@@ -156,6 +163,9 @@ const trailFragmentShader = `
     vec3 trailColor = uColor * (baseAlpha + core * 1.5) * uIntensityMultiplier * uBrightness;
     vec3 rgb = trailColor / max(1.0 - clamp(dotFinal * 1.8, 0.0, 0.95), 0.001) + uColor * dotFinal * 2.5 * uIntensityMultiplier * uBrightness;
 
+    // A short white-hot leading edge, with the original colour in the tail.
+    float head = exp(-dist * 130.) + surge;
+    rgb += (0.25 + sqrt(uColor)) * head * baseAlpha * uBrightness * (1. - uIsReflection);
     gl_FragColor = vec4(rgb, (baseAlpha + dotFinal) * uIntensityMultiplier);
   }
 `;
@@ -302,7 +312,7 @@ class ForegroundBlurPass extends ShaderPass {
 type TrailUniforms = {
   uTime: { value: number };
   uColor: { value: THREE.Color };
-  uColorIndex: { value: number };
+  uSurge: { value: THREE.Vector2 };
   uSpeed: { value: number };
   uOffset: { value: number };
   uTailLength: { value: number };
@@ -311,18 +321,23 @@ type TrailUniforms = {
   uIsReflection: { value: number };
   uDotDensity: { value: number };
   uDotSize: { value: number };
-  uDotSpeed: { value: number };
+  uDotPhase: { value: number };
   uBrightness: { value: number };
 };
 
 const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => {
-  let smoothedSubBass = 0;
+  const surge = new THREE.Vector2();
+  let dotPhase = 0;
+  let level = 0;
   let smoothedBass = 0;
   let smoothedMids = 0;
   let smoothedHighs = 0;
 
   // ---- Renderer ----
-  const DPR = 1.6;
+  // Supersample fine lines on small screens without scaling post effects
+  // past the pixel budget of a 1080p frame on larger screens.
+  const pixelRatio = (width: number, height: number) => Math.min(1.6, Math.sqrt(2304000 / (width * height)));
+  let DPR = pixelRatio(w, h);
   // no MSAA on the canvas: only the full-screen output pass draws to it (the scene renders to a target)
   const renderer = createRenderer(container, w, h, DPR, { antialias: false, powerPreference: 'high-performance' });
   renderer.setClearColor(0x000000, 1);
@@ -337,7 +352,7 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
   camera.lookAt(0, BASE_CAM_Y, -50);
 
   // ---- Post-processing ----
-  const renderTarget = new THREE.WebGLRenderTarget(w * DPR, h * DPR, {
+  const renderTarget = new THREE.WebGLRenderTarget(w, h, {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
     // nothing writes depth (every material has depthWrite off), so no depth buffer to clear
@@ -383,7 +398,7 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
     c.getHSL(hsl);
     return hsl;
   });
-  const tmpColor = new THREE.Color();
+  const shifted = baseColors.map(color => color.clone());
 
   // ---- Floor (bent plane) ----
   const buildFloorGeometry = () => {
@@ -433,7 +448,8 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
     mainMat: THREE.ShaderMaterial;
     refMat: THREE.ShaderMaterial;
     mainGeo: THREE.TubeGeometry;
-    refGeo: THREE.TubeGeometry;
+    bin: number;
+    energy: number;
     colorIdx: number;
     baseTailLength: number;
   };
@@ -447,13 +463,13 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
     startX += (Math.random() - 0.5) * 2.0;
 
     const thickness = Math.random() * 0.2 + 0.1;
-    const colorIdx = Math.floor(Math.random() * PALETTE.length);
+    const colorIdx = i % 5 === 2 ? 4 : Math.floor(Math.random() * 4);
     const baseTailLength = Math.random() * 0.4 + 0.3;
 
     const uniforms: TrailUniforms = {
       uTime: { value: 0 },
       uColor: { value: baseColors[colorIdx].clone() },
-      uColorIndex: { value: colorIdx },
+      uSurge: { value: surge },
       uSpeed: { value: Math.random() * 0.5 + 0.2 },
       uOffset: { value: Math.random() },
       uTailLength: { value: baseTailLength },
@@ -462,7 +478,7 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
       uIsReflection: { value: 0.0 },
       uDotDensity: { value: DOT_DENSITY },
       uDotSize: { value: DOT_SIZE },
-      uDotSpeed: { value: DOT_SPEED },
+      uDotPhase: { value: DOT_SPEED },
       uBrightness: { value: BASE_BRIGHTNESS },
     };
 
@@ -483,8 +499,8 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
     const refMaterial = material.clone();
     refMaterial.uniforms.uIntensityMultiplier.value = 0.4;
     refMaterial.uniforms.uIsReflection.value = 1.0;
-    const refTubeGeo = new THREE.TubeGeometry(path, TUBE_TUBULAR_SEGMENTS, thickness, TUBE_RADIAL_SEGMENTS, false);
-    const refMesh = new THREE.Mesh(refTubeGeo, refMaterial);
+    refMaterial.uniforms.uSurge.value = surge;
+    const refMesh = new THREE.Mesh(tubeGeo, refMaterial);
     refMesh.scale.y = -1;
     refMesh.position.y = -1.0;
 
@@ -493,7 +509,8 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
       mainMat: material,
       refMat: refMaterial,
       mainGeo: tubeGeo,
-      refGeo: refTubeGeo,
+      bin: Math.round(640 ** Math.abs(normIdx)),
+      energy: 0,
       colorIdx,
       baseTailLength,
     });
@@ -508,56 +525,35 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
       if (width === 0 || height === 0) return;
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      DPR = pixelRatio(width, height);
+      renderer.setPixelRatio(DPR);
       renderer.setSize(width, height);
+      composer.setPixelRatio(DPR);
       composer.setSize(width, height);
       bloomPass.setSize(width, height);
       blurPass.uniforms.resolution.value.set(width * DPR, height * DPR);
     },
     frame({ audio, settings: s, dt }) {
-      // --- 5-band energies (sensitivity baked at source) ---
-      const freqData = audio.spectrum({ fftSize: 2048, smoothing: 0.75 });
-      const freqBins = freqData.length;
-      const sampleRate = audio.sampleRate;
-      const binHz = sampleRate / 2048;
-      const subBassEnd = Math.min(Math.floor(60 / binHz), freqBins);
-      const bassEnd = Math.min(Math.floor(250 / binHz), freqBins);
-      const midEnd = Math.min(Math.floor(2000 / binHz), freqBins);
-      const highMidEnd = Math.min(Math.floor(6000 / binHz), freqBins);
+      const spectrum = audio.spectrum({ fftSize: 2048, smoothing: 0.75 });
+      const { sub, bass, mid, treble, highMid } = audio.bands;
+      const gain = (v: number) => Math.min(1, v * s.sensitivity);
+      smoothedBass = ema(smoothedBass, gain((sub + bass) / 2), 0.2, dt);
+      smoothedMids = ema(smoothedMids, gain(mid), 0.15, dt);
+      smoothedHighs = ema(smoothedHighs, gain((highMid + treble) / 2), 0.15, dt);
+      level = ema(level, gain(audio.level.rms * 3), 0.24, dt);
 
-      const bandEnergy = (start: number, end: number) => {
-        if (end <= start) return 0;
-        let sum = 0;
-        for (let i = start; i < end; i++) sum += freqData[i];
-        return sum / ((end - start) * 255);
-      };
+      const advance = dt * BASE_GLOBAL_SPEED * s.speed * (1 + smoothedBass * 2.5);
+      globalTime += advance;
+      dotPhase += advance * DOT_SPEED * (1 + smoothedHighs * 2.5);
+      surge.x += dt * s.speed * 1.46;
+      surge.y *= Math.exp(-dt * 4.2);
+      if (beatHit(audio)) surge.set(0, gain(beatStrength(audio)));
 
-      const subBass = bandEnergy(0, subBassEnd) * s.sensitivity;
-      const bass = bandEnergy(subBassEnd, bassEnd) * s.sensitivity;
-      const mids = bandEnergy(bassEnd, midEnd) * s.sensitivity;
-      const highMids = bandEnergy(midEnd, highMidEnd) * s.sensitivity;
-      const highs = bandEnergy(highMidEnd, freqBins) * s.sensitivity;
-
-      smoothedSubBass += (subBass - smoothedSubBass) * 0.25;
-      smoothedBass += (bass - smoothedBass) * 0.20;
-      smoothedMids += (mids - smoothedMids) * 0.15;
-      smoothedHighs += ((highMids + highs) * 0.5 - smoothedHighs) * 0.15;
-
-      // Bass boosts forward flow
-      globalTime += dt * BASE_GLOBAL_SPEED * s.speed * (1 + smoothedBass * 2.5);
-
-      // --- Effective values ---
-      bloomPass.strength = Math.min(MAX_BLOOM_STRENGTH, BASE_BLOOM_STRENGTH + smoothedSubBass * 0.20);
-      const brightness = BASE_BRIGHTNESS * (1 + smoothedSubBass * 0.9);
-      const dotSpeed = DOT_SPEED * (1 + smoothedHighs * 2.5);
-      const dotSize = DOT_SIZE * (1 + smoothedBass * 0.6);
-      const tailLengthMul = 1 + smoothedMids * 0.9;
-
-      // --- Hue-shifted palette this frame ---
-      const hueDelta = s.hueShift / 360;
-      const shifted: THREE.Color[] = baseHSL.map((hsl) => {
-        tmpColor.setHSL(((hsl.h + hueDelta) % 1 + 1) % 1, hsl.s, hsl.l);
-        return tmpColor.clone();
-      });
+      bloomPass.strength = Math.min(MAX_BLOOM_STRENGTH, BASE_BLOOM_STRENGTH + 0.11 * level + 0.12 * surge.y);
+      const brightness = BASE_BRIGHTNESS * (0.49 + 0.93 * level + 0.61 * surge.y + 0.36 * gain(audio.onsets.kick.envelope));
+      const dotSize = DOT_SIZE * (1 + smoothedHighs + gain(audio.onsets.hat.envelope));
+      const tailLengthMul = 0.91 + smoothedMids * 0.65;
+      baseHSL.forEach((hsl, i) => shifted[i].setHSL(hsl.h + s.hueShift / 360, hsl.s, hsl.l));
 
       // --- Push to every trail uniform ---
       for (let i = 0; i < trails.length; i++) {
@@ -567,10 +563,13 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
         const tailLen = Math.min(0.95, t.baseTailLength * tailLengthMul);
         main.uTime.value = globalTime;
         ref.uTime.value = globalTime;
-        main.uBrightness.value = brightness;
-        ref.uBrightness.value = brightness;
-        main.uDotSpeed.value = dotSpeed;
-        ref.uDotSpeed.value = dotSpeed;
+        // Bass through the middle, treble along both verges.
+        t.energy = ema(t.energy, gain(spectrum[t.bin] / 255), 0.26, dt);
+        const intensity = brightness * (0.42 + 1.22 * t.energy ** 2);
+        main.uBrightness.value = intensity;
+        ref.uBrightness.value = intensity;
+        main.uDotPhase.value = dotPhase;
+        ref.uDotPhase.value = dotPhase;
         main.uDotSize.value = dotSize;
         ref.uDotSize.value = dotSize;
         main.uTailLength.value = tailLen;
@@ -592,13 +591,11 @@ const TrailsStream: VisualizerFactory = ({ container, width: w, height: h }) => 
       floorMat.dispose();
       for (const t of trails) {
         t.mainGeo.dispose();
-        t.refGeo.dispose();
         t.mainMat.dispose();
         t.refMat.dispose();
       }
       for (const pass of composer.passes) pass.dispose();
       composer.dispose();
-      renderTarget.dispose();
       disposeRenderer(renderer);
     },
   };

@@ -1,38 +1,17 @@
 import * as THREE from 'three';
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import { createRenderer, disposeRenderer } from '../lib/three';
 import type { VisualizerFactory } from '../runtime/types';
 
-const vertexShader = `
-  void main() {
-    gl_Position = vec4(position, 1.0);
-  }
-`;
-
 const fragmentShader = `
-  uniform float u_time;
-  uniform float u_rotPhaseX;
-  uniform float u_rotPhaseY;
-  uniform float u_warpReact;
-  uniform vec2 u_resolution;
-
-  uniform vec3 u_color1;
-  uniform vec3 u_color2;
-  uniform vec3 u_color3;
-
-  uniform float u_warpFreq;
-  uniform float u_warpAmp;
-  uniform vec3 u_fold;
-  uniform vec3 u_rot;
-  uniform float u_scaleMult;
-  uniform float u_scaleAccum;
-  uniform vec3 u_rays;
-
-  vec3 orbitTrap;
+  uniform vec2 resolution;
+  uniform vec3 lime, green, jade;
+  uniform float phase, pulse, bass, treble, zoom;
 
   float hash(vec2 p) {
-    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-    p3 += dot(p3, p3.yzx + 33.33);
-    return fract((p3.x + p3.y) * p3.z);
+    vec3 n = fract(p.xyx * 0.1031);
+    n += dot(n, n.yzx + 33.33);
+    return fract((n.x + n.y) * n.z);
   }
 
   mat2 rot(float a) {
@@ -40,253 +19,92 @@ const fragmentShader = `
     return mat2(c, -s, s, c);
   }
 
-  float map(vec3 p) {
-    p.xz *= rot(u_rotPhaseX);
-    p.xy *= rot(u_rotPhaseY);
-
-    vec3 q = p;
-    float scale = 0.26;
-    orbitTrap = vec3(1000.0);
-
-    for (int i = 1; i < 2; i++) {
-      q += sin(q.zxy * u_warpFreq) * (u_warpAmp + u_warpReact);
-      q = abs(q) - u_fold;
-      q.xy *= rot(u_rot.x);
-      q.xz *= rot(u_rot.y);
-      q.yz *= rot(u_rot.z);
-      q *= u_scaleMult;
-      scale *= u_scaleAccum;
-      orbitTrap = min(orbitTrap, abs(q));
-    }
-
-    float raysX = length(q.yz) - u_rays.x;
-    float raysY = length(q.xz) - u_rays.y;
-    float raysZ = length(q.xy) - u_rays.z;
-
-    float k = 0.1;
-
-    float h1 = clamp(6.7 + 0.1 * (raysX - raysY) / k, 0.1, 0.4);
-    float mergedRays = mix(raysX, raysY, h1) - k * h1 * (1.0 - h1);
-
-    float h2 = clamp(0.1 + 0.1 * (mergedRays - raysZ) / k, 0.0, 0.8);
-    mergedRays = mix(mergedRays, raysZ, h2) - k * h2 * (-7.3 - h2);
-
-    float core = length(p) - 0.44;
-
-    mergedRays /= scale;
-
-    float h3 = clamp(0.5 + 0.5 * (core - mergedRays) / 0.3, 0.0, 1.0);
-    float d = mix(core, mergedRays, h3) - 0.3 * h3 * (1.0 - h3);
-
-    return d * 0.3;
-  }
-
+  // Distort a family of nested shells. March only the luminous region near
+  // the nucleus, with the same sample spacing as it expands and contracts.
   void main() {
-    vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution.xy) / u_resolution.y;
-
-    vec3 ro = vec3(0.0, 0.0, -4.5);
-    vec3 rd = normalize(vec3(uv, 1.0));
-
-    float t = hash(gl_FragCoord.xy + mod(u_time, 100.0) * 10.0) * 0.05;
-
-    // Each step adds mix(mix(c1, c2, a), c3, b) * g. That is linear in the three colours, so the loop
-    // only sums scalar weights (total g, g*b, g*(1-b)*a) and the colours are applied once afterwards.
-    // The 0.0035 glow factor is applied once at the end too.
-    float wSum = 0.0, w3 = 0.0, w2 = 0.0;
-
-    for (int i = 0; i < 90; i++) {
-      vec3 p = ro + rd * t;
-      float d = map(p);
-
-      float a = smoothstep(0.0, 1.0, orbitTrap.x);
-      float b = smoothstep(0.0, 1.0, orbitTrap.y);
-
-      float g = 1.0 / (abs(d) + 0.005);
-      float gb = g * b;
-      wSum += g;
-      w3 += gb;
-      w2 += (g - gb) * a;
-
-      t += abs(d) * 0.45 + 0.015;
-      if (t > 10.0) break;
+    vec2 uv = (gl_FragCoord.xy - 0.5 * resolution) / min(resolution.x, resolution.y);
+    uv /= zoom;
+    float r = length(uv);
+    float radius = 0.093 + 0.026 * bass + 0.015 * pulse;
+    vec2 xy = uv / radius;
+    float d = length(xy);
+    float grain = hash(gl_FragCoord.xy);
+    float t = phase;
+    mat2 xz = rot(0.37 * t), yz = rot(0.27 * t);
+    float skin = 0., filaments = 0.;
+    if (d < 2.45) {
+      for (int i = 0; i < 32; ++i) {
+        vec3 p = vec3(xy, (float(i) + grain) * 0.127 - 2.03);
+        p.xz *= xz;
+        p.yz *= yz;
+        vec3 q = p + 0.13 * sin(4.5 * p.yzx + 0.6 * t);
+        q += 0.042 * sin(13.0 * q.zxy - t);
+        float surface = length(p) - 1.0;
+        float folds = length(q) + 0.028 * sin(q.y * 24.0 + t);
+        float veins = sin(17.0 * folds + 2.0 * t);
+        skin += 0.055 / (1.0 + 420. * surface * surface);
+        filaments += 0.13 / ((1. + 55. * veins * veins) * (1. + 8. * surface * surface));
+      }
+      filaments *= 1. - smoothstep(1.75, 2.45, d);
     }
 
-    vec3 finalGlow = 0.0035 * (u_color1 * (wSum - w3 - w2) + u_color2 * w2 + u_color3 * w3);
-
-    float vignette = 1.0 - dot(uv, uv) * 0.4;
-    finalGlow *= vignette;
-
-    finalGlow = (finalGlow * (2.38 * finalGlow + -0.04)) / (finalGlow * (2.35 * finalGlow + 1.52) + 0.14);
-
-    float grain = hash(gl_FragCoord.xy + mod(u_time, 1000.0) * 15.0);
-    finalGlow += (grain - 0.5) * 0.10;
-
-    float colorDither = (hash(gl_FragCoord.xy + 123.456) * 2.0 - 1.0) / 255.0;
-    finalGlow += colorDither;
-
-    gl_FragColor = vec4(finalGlow, 1.0);
+    // Thin, twisting fans of light. All angular frequencies are integral
+    // so the threads meet across atan's seam.
+    float a = atan(uv.y, uv.x) + 0.19 * t;
+    float twist = a + 0.75 * log(1. + d) + 0.19 * sin(3. * a + d - t);
+    float fan = 0.5 + 0.5 * cos(4. * twist + 1.3 * sin(a * 3. - t));
+    float flow = 17. * twist + 2. * sin(5. * a - 1.8 * d + t);
+    float threads = 0.045 / (0.045 + abs(sin(flow + 0.7 * sin(3. * flow - t))));
+    float halo = 1. / (1. + 0.82 * d * d);
+    float rays = fan * fan * (0.19 + threads * (0.85 + treble)) * smoothstep(0.67, 1.25, d);
+    float edge = 0.012 / (0.012 + abs(d - 1.));
+    vec3 color = jade * (halo * 0.92 + rays * 2.5 / (0.9 + d));
+    color += green * (0.52 * halo + skin + rays / (1. + d) + 1.25 * filaments);
+    color += lime * (0.68 * edge + filaments * (2.1 + treble) + 0.23 * skin);
+    color += vec3(0.86, 0.98, 0.92) * (0.25 * edge + 0.9 * skin * skin + filaments * filaments * 2.);
+    color *= (1. + 0.92 * pulse) * (1. - smoothstep(0.32, 1.12, r));
+    color = 1. - exp(-color * 1.35);
+    color += (grain - 0.5) * (0.024 + 0.095 * color.g);
+    gl_FragColor = vec4(color, 1.);
   }
 `;
 
-// Convert RGB float array [r,g,b] (0-1) to HSL {h,s,l}
-function rgbToHsl(r: number, g: number, b: number): { h: number; s: number; l: number } {
-  const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return { h: 0, s: 0, l };
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  else if (max === g) h = ((b - r) / d + 2) / 6;
-  else h = ((r - g) / d + 4) / 6;
-  return { h, s, l };
-}
-
-// Convert HSL to RGB float array [r,g,b] (0-1)
-function hslToRgb(h: number, s: number, l: number): [number, number, number] {
-  if (s === 0) return [l, l, l];
-  const hue2rgb = (p: number, q: number, t: number) => {
-    if (t < 0) t += 1;
-    if (t > 1) t -= 1;
-    if (t < 1 / 6) return p + (q - p) * 6 * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-    return p;
-  };
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
-}
-
-const InsideQuantum: VisualizerFactory = ({ container, width: w, height: h, dpr }) => {
-  // Renderer
-  // One opaque fullscreen quad (alpha 1, no depth use) overwrites every pixel, so no depth/stencil
-  // buffers and no clear before it are needed.
-  const renderer = createRenderer(container, w, h, Math.min(dpr, 1.0), { antialias: false, powerPreference: 'high-performance', depth: false, stencil: false });
+const InsideQuantum: VisualizerFactory = ({ container, width, height, dpr }) => {
+  const renderer = createRenderer(container, width, height, Math.min(dpr, 1), { antialias: false, depth: false });
   renderer.autoClear = false;
-
   const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
-  camera.position.z = 1;
-
-  // Base colors (green palette from the original)
-  const baseColor1: [number, number, number] = [0.016, 1.000, 0.000];
-  const baseColor2: [number, number, number] = [0.784, 1.000, 0.000];
-  const baseColor3: [number, number, number] = [0.000, 0.620, 0.239];
-
-  const BASE_WARP_AMP = 0.29;
-  const BASE_CAM_ROT_X = 0.15;
-  const BASE_CAM_ROT_Y = 0.10;
-  const BASE_RAY_X = 0.30;
-  const BASE_RAY_Y = 0.25;
-  const BASE_RAY_Z = 0.55;
-  const BASE_SCALE_MULT = 2.65;
-
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 2);
   const uniforms = {
-    u_time: { value: 0.0 },
-    u_rotPhaseX: { value: 0.0 },
-    u_rotPhaseY: { value: 0.0 },
-    u_warpReact: { value: 0.0 },
-    u_resolution: { value: new THREE.Vector2(w, h) },
-    u_color1: { value: new THREE.Vector3(...baseColor1) },
-    u_color2: { value: new THREE.Vector3(...baseColor2) },
-    u_color3: { value: new THREE.Vector3(...baseColor3) },
-    u_warpFreq: { value: 56.3 },
-    u_warpAmp: { value: BASE_WARP_AMP },
-    u_fold: { value: new THREE.Vector3(0.5, 0.4, 0.4) },
-    u_rot: { value: new THREE.Vector3(0.2, 1.6, -2.9) },
-    u_scaleMult: { value: BASE_SCALE_MULT },
-    u_scaleAccum: { value: 7.48 },
-    u_rays: { value: new THREE.Vector3(BASE_RAY_X, BASE_RAY_Y, BASE_RAY_Z) },
+    resolution: { value: new THREE.Vector2() },
+    lime: { value: new THREE.Color() }, green: { value: new THREE.Color() }, jade: { value: new THREE.Color() },
+    phase: { value: 0 }, pulse: { value: 0 }, bass: { value: 0 }, treble: { value: 0 }, zoom: { value: 1 },
   };
-
-  const material = new THREE.ShaderMaterial({
-    vertexShader,
-    fragmentShader,
-    uniforms,
-    depthWrite: false,
-    depthTest: false,
-  });
-
   const geometry = new THREE.PlaneGeometry(2, 2);
-  const plane = new THREE.Mesh(geometry, material);
-  scene.add(plane);
-
-  let smoothedBass = 0;
-  let smoothedMids = 0;
-  let smoothedHighs = 0;
-  let rotPhaseX = 0;
-  let rotPhaseY = 0;
+  const material = new THREE.ShaderMaterial({
+    uniforms, fragmentShader, depthWrite: false, depthTest: false,
+    vertexShader: 'void main() { gl_Position = vec4(position, 1.0); }',
+  });
+  scene.add(new THREE.Mesh(geometry, material));
 
   return {
-    resize(width, height, pr) {
-      renderer.setPixelRatio(Math.min(pr, 1.0));
-      renderer.setSize(width, height);
-      uniforms.u_resolution.value.set(width, height);
+    resize(w, h, pr) {
+      renderer.setPixelRatio(Math.min(pr, 1));
+      renderer.setSize(w, h);
+      renderer.getDrawingBufferSize(uniforms.resolution.value);
     },
     frame({ audio, settings: s, dt }) {
-      // Audio analysis
-      const dataArray = audio.spectrum({ fftSize: 2048, smoothing: 0.7 });
-      const bufferLength = dataArray.length;
-      const sampleRate = audio.sampleRate;
-      const binHz = sampleRate / 2048;
-
-      const bassEnd = Math.min(Math.floor(250 / binHz), bufferLength);
-      const midEnd = Math.min(Math.floor(2000 / binHz), bufferLength);
-
-      const bandEnergy = (start: number, end: number) => {
-        let sum = 0;
-        for (let i = start; i < end; i++) sum += dataArray[i];
-        return end > start ? (sum / ((end - start) * 255)) : 0;
-      };
-
-      const bass = bandEnergy(0, bassEnd) * s.sensitivity;
-      const mids = bandEnergy(bassEnd, midEnd) * s.sensitivity;
-      const highs = bandEnergy(midEnd, bufferLength) * s.sensitivity;
-
-      smoothedBass += (bass - smoothedBass) * 0.2;
-      smoothedMids += (mids - smoothedMids) * 0.15;
-      smoothedHighs += (highs - smoothedHighs) * 0.15;
-
-      // Update time and accumulate rotation phases
-      const delta = dt;
-      uniforms.u_time.value += delta * s.speed;
-
-      const midBoost = 1.0 + smoothedMids * 2.0;
-      rotPhaseX += delta * s.speed * BASE_CAM_ROT_X * midBoost;
-      rotPhaseY += delta * s.speed * BASE_CAM_ROT_Y * midBoost;
-      uniforms.u_rotPhaseX.value = rotPhaseX;
-      uniforms.u_rotPhaseY.value = rotPhaseY;
-
-      // Audio-reactive: bass drives warp amplitude
-      uniforms.u_warpAmp.value = BASE_WARP_AMP * (1.0 + smoothedBass * 1.5);
-
-      // Direct audio-reactive warp offset (time-independent)
-      uniforms.u_warpReact.value = smoothedMids * 0.15 + smoothedBass * 0.1;
-
-      // Audio-reactive: highs drive ray thickness
-      uniforms.u_rays.value.set(
-        BASE_RAY_X * (1.0 + smoothedHighs * 1.0),
-        BASE_RAY_Y * (1.0 + smoothedHighs * 1.0),
-        BASE_RAY_Z * (1.0 + smoothedHighs * 0.8),
-      );
-
-      // Scale controls fractal zoom/intensity
-      uniforms.u_scaleMult.value = BASE_SCALE_MULT * s.scale;
-
-      // Hue shift: rotate all three base colors
-      const hueDelta = s.hueShift / 360;
-      const applyHueShift = (base: [number, number, number]): [number, number, number] => {
-        const hsl = rgbToHsl(base[0], base[1], base[2]);
-        return hslToRgb((hsl.h + hueDelta) % 1, hsl.s, hsl.l);
-      };
-      const c1 = applyHueShift(baseColor1);
-      const c2 = applyHueShift(baseColor2);
-      const c3 = applyHueShift(baseColor3);
-      uniforms.u_color1.value.set(c1[0], c1[1], c1[2]);
-      uniforms.u_color2.value.set(c2[0], c2[1], c2[2]);
-      uniforms.u_color3.value.set(c3[0], c3[1], c3[2]);
-
+      const { bass, sub, mid, treble, highMid } = audio.bands;
+      const level = (v: number) => Math.min(1, v * s.sensitivity);
+      uniforms.phase.value += dt * s.speed * (0.48 + 1.4 * level(mid));
+      uniforms.bass.value = ema(uniforms.bass.value, level((bass + sub) * 0.5), 0.22, dt);
+      uniforms.treble.value = ema(uniforms.treble.value, level(highMid + treble), 0.26, dt);
+      uniforms.pulse.value *= Math.exp(-dt * 8);
+      if (beatHit(audio)) uniforms.pulse.value = level(beatStrength(audio));
+      uniforms.zoom.value = s.scale;
+      const h = s.hueShift / 360;
+      uniforms.lime.value.setHSL(h + 0.21, 1, 0.52);
+      uniforms.green.value.setHSL(h + 0.32, 1, 0.46);
+      uniforms.jade.value.setHSL(h + 0.41, 1, 0.34);
       renderer.render(scene, camera);
     },
     dispose() {

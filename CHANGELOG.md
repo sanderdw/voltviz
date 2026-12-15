@@ -1,6 +1,13 @@
 # Changelog
 
-## [0.39.1] - Unreleased
+## [0.40.0] - Unreleased
+
+### Changed
+- **Fireworks Show** lights up a night sky over water. Snares draw rings, strong downbeats open double blooms, and sustained notes send golden willows across the reflections.
+- **Moss Ball** ripples with the music, and **Trails Stream** carries the spectrum around its bend. **Sheet Music** draws glowing notes across two staves. The two maps are listed as **Dutch Grid** and **Dutch Grid Classic**.
+- **Sungalizer** keeps its amber 2D display with clearer traces, peak hold and a compact layout. **Inside Quantum** and **Anunaki Sphere** pulse with the beat, **Hex Globe** reveals more of its coastlines and **3D Equalizer** lights up a ripple of bars from bass to treble.
+
+## [0.39.1] - 2026-12-12
 
 Everything new since 0.37.0, combining the 0.38.0 and 0.39.0 releases.
 

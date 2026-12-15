@@ -1,245 +1,171 @@
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import { mountCanvas2D } from '../lib/canvas2d';
 import type { VisualizerFactory } from '../runtime/types';
 
+// Each staff carries five registers. Low notes are amber, voices mint,
+// and the upper harmonics blue, as on the original two staves.
+const frequencies = [35, 75, 135, 235, 380, 600, 960, 1550, 2600, 5200, 14000];
+const hues = [19, 151, 215];
+const laneX = [-1, -0.78, -0.56, -0.34, -0.12, 0.12, 0.34, 0.56, 0.78, 1];
+type Note = { lane: number; ink: number; born: number; weight: number; tied: boolean };
+
+// Cache the soft ink around each notehead. Per-note shadowBlur is very
+// expensive when a sustained chord fills both staves.
+function notehead(hue: number) {
+  const sprite = document.createElement('canvas');
+  sprite.width = sprite.height = 192;
+  const ctx = sprite.getContext('2d')!;
+  ctx.translate(96, 96);
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 96);
+  glow.addColorStop(0, `hsla(${hue},100%,65%,0.9)`);
+  glow.addColorStop(0.28, `hsla(${hue},100%,55%,0.48)`);
+  glow.addColorStop(1, `hsla(${hue},100%,55%,0)`);
+  ctx.fillStyle = glow;
+  ctx.fillRect(-96, -96, 192, 192);
+  ctx.fillStyle = `hsl(${hue},100%,62%)`;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 31, 19, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.ellipse(-1, -1, 21, 12, -0.35, 0, Math.PI * 2);
+  ctx.fill();
+  return sprite;
+}
+
 const SheetMusic: VisualizerFactory = ({ container }) => {
-  const c = mountCanvas2D(container);
-  const canvas = c.canvas;
-  const ctx = c.ctx;
-
-  // Game state
-  const notes: { id: number, lineIndex: number, staff: 'left' | 'right', z: number, baseHue: number, arcTo?: number }[] = [];
-  let noteIdCounter = 0;
-  const lastNoteOnLine: Record<string, number> = {};
-
-  const leftStaffOffsets = [-1, -0.75, -0.5, -0.25, -0.05];
-  const rightStaffOffsets = [0.05, 0.25, 0.5, 0.75, 1];
-  const maxZ = 2600;
-  const baseSpeed = 12;
-
-  const project = (x: number, y: number, z: number, w: number, horizonY: number) => {
-    const fov = 600;
-    if (z < -fov + 10) return null;
-    const scale = fov / (fov + z);
-    return {
-      x: x * scale + w / 2,
-      y: y * scale + horizonY,
-      scale
-    };
-  };
-
-  let lastSpawnTime = 0;
+  const c = mountCanvas2D(container, { hiDpi: true, alpha: false });
+  const { ctx } = c;
+  const notes: Note[] = [];
+  const energy = new Float32Array(10);
+  const last = new Float64Array(10).fill(-1);
+  let sprites: HTMLCanvasElement[] = [];
+  let shift = -1;
+  let scroll = 0, cooldown = 0, pulse = 0, level = 0;
+  let background: CanvasGradient;
 
   return {
-    resize: (w, h, dpr) => c.resize(w, h, dpr),
-    frame({ audio, settings }) {
-      const w = canvas.width;
-      const h = canvas.height;
-      const currentSettings = settings;
-      const safeScale = Math.max(currentSettings.scale, 0.1);
-      const horizonY = h * 0.08;
-      const groundY = (h * 0.95 - horizonY) / safeScale;
-      const laneSpread = (w * 0.48) / safeScale;
-      const leftStaffX = leftStaffOffsets.map(offset => offset * laneSpread);
-      const rightStaffX = rightStaffOffsets.map(offset => offset * laneSpread);
+    resize(w, h, dpr) {
+      c.resize(w, h, dpr);
+      background = ctx.createLinearGradient(0, 0, 0, h);
+      background.addColorStop(0, '#050508');
+      background.addColorStop(0.42, '#10111c');
+      background.addColorStop(1, '#22212d');
+    },
+    frame({ audio, settings: s, dt }) {
+      const w = c.cssWidth, h = c.cssHeight;
+      if (shift !== s.hueShift) {
+        shift = s.hueShift;
+        sprites = hues.map(hue => notehead(hue + shift));
+      }
+      const hit = beatHit(audio);
+      const accent = Math.min(1, beatStrength(audio) * s.sensitivity);
+      pulse = Math.max(pulse * Math.exp(-dt * 8), accent);
+      level = ema(level, Math.min(1, audio.level.rms * 3 * s.sensitivity), 0.22, dt);
+      scroll += dt * s.speed / 3.5;
+      cooldown -= dt;
+      while (notes.length && scroll - notes[0].born > 1.06) notes.shift();
 
-      const dataArray = audio.spectrum({ fftSize: 256, smoothing: 0.8 });
-      const bufferLength = dataArray.length;
+      const data = audio.spectrum({ fftSize: 2048, smoothing: 0.75 });
+      const bin = (hz: number) => Math.round(hz * 2048 / audio.sampleRate);
+      for (let lane = 0; lane < 10; lane++) {
+        const end = Math.min(data.length, bin(frequencies[lane + 1]));
+        let peak = 0;
+        for (let j = bin(frequencies[lane]); j < end; j++) peak = Math.max(peak, data[j]);
+        energy[lane] = Math.min(1, peak * s.sensitivity / 255);
+      }
 
-      // Clear with dark gradient
-      const bgGradient = ctx.createLinearGradient(0, 0, 0, h);
-      bgGradient.addColorStop(0, '#050505');
-      bgGradient.addColorStop(1, '#1a1a24');
-      ctx.fillStyle = bgGradient;
-      ctx.fillRect(0, 0, w, h);
-
-      // Draw floor reflection/glow across the full viewport.
-      const floorGradient = ctx.createLinearGradient(0, 0, 0, h);
-      floorGradient.addColorStop(0, 'rgba(255,255,255,0.01)');
-      floorGradient.addColorStop(0.35, 'rgba(255,255,255,0.015)');
-      floorGradient.addColorStop(1, 'rgba(255,255,255,0.04)');
-      ctx.fillStyle = floorGradient;
-      ctx.fillRect(0, 0, w, h);
-
-      // Draw staves
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-      ctx.lineWidth = 2 * currentSettings.scale;
-
-      const drawLine = (x: number) => {
-        ctx.beginPath();
-        for (let z = 0; z <= maxZ; z += 100) {
-          const p = project(x * currentSettings.scale, groundY * currentSettings.scale, z, w, horizonY);
-          if (!p) continue;
-          if (z === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
+      // Each voice picks the strongest active register. Briefly favour new
+      // notes over repeated ones, and leave actual rests between phrases.
+      const voice = (start: number, end: number, ink: number) => {
+        let best = -1, score = 0.22;
+        for (let i = start; i < end; i++) {
+          const gap = scroll - last[i];
+          if (gap < 0.038) continue;
+          const strength = energy[i] * Math.min(1, 0.68 + gap * 1.8);
+          if (strength > score) { best = i; score = strength; }
         }
-        ctx.stroke();
+        if (best < 0) return;
+        notes.push({ lane: best, born: scroll, ink, weight: Math.max(energy[best], accent),
+          tied: scroll - last[best] < 0.24 });
+        last[best] = scroll;
       };
-
-      leftStaffX.forEach(drawLine);
-      rightStaffX.forEach(drawLine);
-
-      // Draw horizontal bar lines moving towards us
-      const timeOffset = (Date.now() * 0.05 * currentSettings.speed) % 400;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-      ctx.lineWidth = 1 * currentSettings.scale;
-      for (let z = timeOffset; z <= maxZ; z += 400) {
-        ctx.beginPath();
-        const pL1 = project(leftStaffX[0] * currentSettings.scale, groundY * currentSettings.scale, z, w, horizonY);
-        const pL2 = project(leftStaffX[4] * currentSettings.scale, groundY * currentSettings.scale, z, w, horizonY);
-        if (pL1 && pL2) {
-          ctx.moveTo(pL1.x, pL1.y);
-          ctx.lineTo(pL2.x, pL2.y);
+      if (!audio.silent && (hit || cooldown <= 0)) {
+        const { kick, snare, hat } = audio.onsets;
+        if (hit || kick.hit || snare.hit || hat.hit || cooldown < -0.15) {
+          if (hit || kick.hit || cooldown < -0.15) voice(0, 3, 0);
+          voice(3, 7, 1);
+          if (hat.hit || snare.hit || hit || cooldown < -0.15) voice(7, 10, 2);
+          cooldown = 0.09;
         }
-        const pR1 = project(rightStaffX[0] * currentSettings.scale, groundY * currentSettings.scale, z, w, horizonY);
-        const pR2 = project(rightStaffX[4] * currentSettings.scale, groundY * currentSettings.scale, z, w, horizonY);
-        if (pR1 && pR2) {
-          ctx.moveTo(pR1.x, pR1.y);
-          ctx.lineTo(pR2.x, pR2.y);
+      }
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = background;
+      ctx.fillRect(0, 0, w, h);
+      const x = (lane: number, k: number) => w * (0.5 + laneX[lane] * 0.47 * k);
+      const y = (k: number) => h * (0.06 + 0.89 * k);
+      const perspective = (age: number) => 1 / (4.8 - age * 3.8);
+      const far = perspective(0);
+      const path = new Path2D();
+      for (let i = 0; i < 10; i++) {
+        path.moveTo(x(i, far), y(far));
+        path.lineTo(x(i, 1), y(1));
+      }
+      ctx.lineWidth = Math.max(1, w / 950);
+      ctx.strokeStyle = `rgba(194,210,255,${0.17 + level * 0.19 + pulse * 0.36})`;
+      ctx.stroke(path);
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 10; i++) {
+        const hue = hues[i < 3 ? 0 : i < 7 ? 1 : 2] + shift;
+        ctx.strokeStyle = `hsla(${hue},95%,58%,${energy[i] ** 3 * (0.18 + pulse * 0.5)})`;
+        ctx.lineWidth = (2 + 5 * pulse) * s.scale;
+        ctx.beginPath();
+        ctx.moveTo(x(i, far), y(far));
+        ctx.lineTo(x(i, 1), y(1));
+        ctx.stroke();
+      }
+      for (let i = 0; i < 12; i++) {
+        const k = perspective((i + (scroll * 12) % 1) / 12);
+        ctx.strokeStyle = `rgba(195,204,245,${i % 3 === 0 ? 0.23 : 0.09})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (const lane of [0, 5]) {
+          ctx.moveTo(x(lane, k), y(k));
+          ctx.lineTo(x(lane + 4, k), y(k));
         }
         ctx.stroke();
       }
-
-      // Spawn notes based on balanced bass/mid/treble energy.
-      const now = Date.now();
-      if (now - lastSpawnTime > 80) {
-        const bassStart = 1;
-        const bassEnd = Math.max(bassStart + 1, Math.floor(bufferLength * 0.16));
-        const midEnd = Math.max(bassEnd + 1, Math.floor(bufferLength * 0.58));
-        const trebleEnd = bufferLength;
-
-        const avgRange = (start: number, end: number) => {
-          const clampedStart = Math.max(0, Math.min(start, bufferLength - 1));
-          const clampedEnd = Math.max(clampedStart + 1, Math.min(end, bufferLength));
-          let sum = 0;
-          for (let i = clampedStart; i < clampedEnd; i++) sum += dataArray[i];
-          return sum / (clampedEnd - clampedStart);
-        };
-
-        const bassNorm = avgRange(bassStart, bassEnd) / 255;
-        const midNorm = avgRange(bassEnd, midEnd) / 255;
-        const trebleNorm = avgRange(midEnd, trebleEnd) / 255;
-
-        const sampleBand = (band: 'bass' | 'mid' | 'treble', t: number) => {
-          let start = bassStart;
-          let end = bassEnd;
-          if (band === 'mid') {
-            start = bassEnd;
-            end = midEnd;
-          } else if (band === 'treble') {
-            start = midEnd;
-            end = trebleEnd;
-          }
-          const span = Math.max(1, end - start);
-          const idx = Math.min(end - 1, start + Math.floor(t * span));
-          return dataArray[Math.max(0, Math.min(idx, bufferLength - 1))];
-        };
-
-        for (let i = 0; i < 10; i++) {
-          const staff = i < 5 ? 'left' : 'right';
-          const lineIndex = i < 5 ? i : i - 5;
-
-          const band: 'bass' | 'mid' | 'treble' = lineIndex <= 1 ? 'bass' : lineIndex <= 3 ? 'mid' : 'treble';
-          const laneT = lineIndex <= 1
-            ? lineIndex / 1
-            : lineIndex <= 3
-              ? (lineIndex - 2) / 1
-              : 0.5;
-
-          const value = sampleBand(band, laneT);
-          const bandNorm = band === 'bass' ? bassNorm : band === 'mid' ? midNorm : trebleNorm;
-          const bandBoost = band === 'bass' ? 1.3 : band === 'mid' ? 1.05 : 1.25;
-          const gateBase = band === 'bass' ? 138 : band === 'mid' ? 124 : 112;
-          const gate = gateBase - bandNorm * 38;
-
-          if (value * currentSettings.sensitivity * bandBoost > gate + Math.random() * 42) {
-            const baseHue = band === 'bass' ? 18 : band === 'mid' ? 142 : 218;
-
-            const id = noteIdCounter++;
-            const key = `${staff}-${lineIndex}`;
-            const lastId = lastNoteOnLine[key];
-
-            let arcTo = undefined;
-            if (lastId !== undefined && Math.random() > 0.2) {
-               const lastNote = notes.find(n => n.id === lastId);
-               if (lastNote && lastNote.z > maxZ - 1000) {
-                 arcTo = lastId;
-               }
-            }
-
-            notes.push({ id, lineIndex, staff, z: maxZ, baseHue, arcTo });
-            lastNoteOnLine[key] = id;
-            lastSpawnTime = now;
-          }
-        }
-      }
-
-      // Draw arcs
-      ctx.lineCap = 'round';
-      notes.forEach(note => {
-        if (note.arcTo !== undefined) {
-          const target = notes.find(n => n.id === note.arcTo);
-          if (target) {
-            const x = note.staff === 'left' ? leftStaffX[note.lineIndex] : rightStaffX[note.lineIndex];
-            const p1 = project(x * currentSettings.scale, groundY * currentSettings.scale, note.z, w, horizonY);
-            const p2 = project(x * currentSettings.scale, groundY * currentSettings.scale, target.z, w, horizonY);
-
-            if (p1 && p2) {
-              ctx.beginPath();
-              ctx.moveTo(p1.x, p1.y);
-              const midZ = (note.z + target.z) / 2;
-              const arcHeight = Math.min(200, Math.abs(note.z - target.z) * 0.5);
-              const midP = project(x * currentSettings.scale, (groundY - arcHeight) * currentSettings.scale, midZ, w, horizonY);
-              if (midP) {
-                const color = `hsl(${(note.baseHue + currentSettings.hueShift) % 360}, 100%, 65%)`;
-                ctx.quadraticCurveTo(midP.x, midP.y, p2.x, p2.y);
-                ctx.strokeStyle = color;
-                ctx.lineWidth = Math.max(1, 4 * p1.scale) * currentSettings.scale;
-                ctx.shadowBlur = 15 * currentSettings.scale;
-                ctx.shadowColor = color;
-                ctx.stroke();
-                ctx.shadowBlur = 0;
-              }
-            }
-          }
-        }
-      });
-
-      // Draw notes
+      const next = new Array<Note | undefined>(10);
+      const unit = Math.min(w * 0.024, h * 0.047) * Math.sqrt(s.scale);
       for (let i = notes.length - 1; i >= 0; i--) {
-        const note = notes[i];
-        note.z -= baseSpeed * currentSettings.speed;
-
-        if (note.z < -200) {
-          notes.splice(i, 1);
-          continue;
+        const n = notes[i];
+        const k = perspective(scroll - n.born);
+        const px = x(n.lane, k), py = y(k);
+        const r = unit * k * (0.7 + 0.3 * n.weight + 0.19 * pulse);
+        const other = next[n.lane];
+        ctx.strokeStyle = `hsl(${hues[n.ink] + shift},100%,70%)`;
+        ctx.lineWidth = Math.max(1, 0.13 * r);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        if (other?.tied) {
+          const k2 = perspective(scroll - other.born);
+          const tx = x(n.lane, k2), ty = y(k2);
+          ctx.moveTo(tx, ty);
+          ctx.quadraticCurveTo((tx + px) / 2, ty - Math.min(unit * 3, (py - ty) * 1.4), px, py);
         }
-
-        const x = note.staff === 'left' ? leftStaffX[note.lineIndex] : rightStaffX[note.lineIndex];
-        const p = project(x * currentSettings.scale, groundY * currentSettings.scale, note.z, w, horizonY);
-
-        if (p) {
-          const radiusX = 24 * p.scale * currentSettings.scale;
-          const radiusY = 10 * p.scale * currentSettings.scale;
-          const color = `hsl(${(note.baseHue + currentSettings.hueShift) % 360}, 100%, 65%)`;
-
-          ctx.beginPath();
-          ctx.ellipse(p.x, p.y, radiusX, radiusY, 0, 0, Math.PI * 2);
-          ctx.fillStyle = color;
-          ctx.shadowBlur = 25 * p.scale * currentSettings.scale;
-          ctx.shadowColor = color;
-          ctx.fill();
-
-          ctx.beginPath();
-          ctx.ellipse(p.x, p.y, radiusX * 0.5, radiusY * 0.5, 0, 0, Math.PI * 2);
-          ctx.fillStyle = '#ffffff';
-          ctx.shadowBlur = 0;
-          ctx.fill();
-        }
+        next[n.lane] = n;
+        // The stems point inward on the outer lanes.
+        const side = n.lane < 5 ? 1 : -1;
+        const stem = px + side * r * 0.9;
+        ctx.moveTo(stem, py);
+        ctx.lineTo(stem, py - r * 3.1);
+        if (n.ink === 2) ctx.quadraticCurveTo(stem + side * r, py - r * 2.9, stem + side * r * 0.8, py - r * 1.9);
+        ctx.stroke();
+        ctx.drawImage(sprites[n.ink], px - 3 * r, py - 2.3 * r, 6 * r, 4.6 * r);
       }
     },
-    dispose() {
-      canvas.remove();
-    },
+    dispose() { c.canvas.remove(); },
   };
 };
 
