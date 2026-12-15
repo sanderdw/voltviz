@@ -1,5 +1,5 @@
 /**
- * The Night Garden. A single fleet in three poses over a winter garden.
+ * The Night Garden. A single fleet in seven poses over a winter garden.
  * All distances are metres. Y is up, the promenade is on positive Z.
  */
 import { avg, beatHit, beatStrength, binFor, STRONG_BEAT } from '../lib/audio';
@@ -496,6 +496,66 @@ function seed(): Path[] {
     stroke(0.1, -29, 1, -19, 4, -9, 12, -5, 15, 0, 14, 1, 16, 3),
   ];
 }
+
+// The four point clouds from v0.38.0, centred on the garden's flight plane.
+// Seed the samples once so the same drones return to each figure on every visit.
+function classicPoses(droneCount: number) {
+  const rand = randomSequence();
+  // Mickey Head
+  const mickey: V[] = [];
+  for (let i = 0; i < droneCount; i++) {
+    const r = rand();
+    let center: V, radius: number;
+    if (r < 0.5) { center = [0, 15, 0]; radius = 20; }
+    else if (r < 0.75) { center = [-22, 37, 0]; radius = 10; }
+    else { center = [22, 37, 0]; radius = 10; }
+
+    const theta = rand() * TAU;
+    const phi = Math.acos(2 * rand() - 1);
+    const rCube = Math.cbrt(rand()) * radius;
+
+    mickey.push([
+      center[0] + rCube * sin(phi) * cos(theta),
+      center[1] - 21 + rCube * sin(phi) * sin(theta),
+      center[2] + rCube * cos(phi)
+    ]);
+  }
+
+  const castle: V[] = [], heart: V[] = [], spiral: V[] = [];
+  for (let i = 0; i < droneCount; i++) {
+    // The keep, three towers and their tapered roofs.
+    const part = rand();
+    let x: number, y: number;
+    if (part < 0.4) {
+      x = (rand() - 0.5) * 50;
+      y = rand() * 20 - 20;
+    } else {
+      const roof = part >= 0.9;
+      const tower = roof ? Math.floor(rand() * 3) : part < 0.6 ? 0 : part < 0.75 ? 1 : 2;
+      const h = rand();
+      const centre = [0, -18, 18][tower];
+      x = centre + (rand() - 0.5) * (tower ? 8 : 12) * (roof ? 1 - h : 1);
+      const top = tower ? 15 : 25;
+      y = roof ? top + h * (tower ? 15 : 20) : top * h;
+    }
+    castle.push([x, (y - 12.5) * 0.84, (rand() - 0.5) * 10]);
+
+    const t = rand() * TAU;
+    const r = rand() * 3;
+    const hx = 16 * sin(t) ** 3;
+    const hy = 13 * cos(t) - 5 * cos(2 * t) - 2 * cos(3 * t) - cos(4 * t);
+    heart.push([hx * 1.8 + (rand() - 0.5) * r, hy * 1.8 + 4 + (rand() - 0.5) * r, (rand() - 0.5) * 15]);
+
+    // Tilt the six turns of fairy dust towards the level lake camera.
+    const angle = rand() * PI * 12;
+    const radius = angle * 2;
+    const spread = (rand() - 0.5) * 3;
+    const depth = sin(angle) * radius + spread;
+    spiral.push([(cos(angle) * radius + spread) * 0.74, depth * 0.35 + (rand() - 0.5) * 2, depth * 0.48]);
+  }
+  return [mickey, castle, heart, spiral];
+}
+
 function poses() {
   const slots: Slot[] = [];
   const petals = orchid(),
@@ -585,7 +645,11 @@ function poses() {
   line(11, Row.Gold, stroke(0.15, 2, 0.56, -2, 0.38, -5, 0.16, -9));
   bank = 3;
   line(32, Row.Dust, stroke(0, -29, 10, -25, -7, -13, 1, -7, 6, -3, 17, -9, 23, -8));
-  return { slots, positions: [slots.map(({ x, y }): Point => [x, y]), flower, bud] };
+  const garden = [slots.map(({ x, y }): Point => [x, y]), flower, bud];
+  // Expand the two wings into individual flights so the spiral can be asymmetric.
+  const positions = garden.map((half) => [-1, 1].flatMap((sign) => half.map(([x, y]): V => [sign * x, y, 0])));
+  positions.push(...classicPoses(slots.length * 2));
+  return { slots, positions };
 }
 
 const palettes: V[][] = [
@@ -610,22 +674,32 @@ const palettes: V[][] = [
     [1, 0.54, 0.32],
     [0.13, 1, 0.81],
   ],
+  // Gold, blue, pink and violet, in the order of the original show.
+  [[1, 0.61, 0.14], [1, 0.87, 0.42], [1, 0.34, 0.05], [1, 0.91, 0.69], [1, 0.49, 0.08]],
+  [[0.09, 0.44, 1], [0.03, 0.86, 1], [0.16, 0.15, 1], [0.44, 0.9, 1], [1, 0.62, 0.18]],
+  [[1, 0.02, 0.12], [1, 0.04, 0.36], [0.84, 0.02, 0.19], [1, 0.24, 0.45], [1, 0.75, 0.53]],
+  [[0.54, 0.08, 1], [0.94, 0.04, 0.86], [0.26, 0.12, 1], [0.85, 0.44, 1], [0.26, 0.92, 1]],
 ];
+
+const gardenFigures = ['moth', 'orchid', 'seed'];
+const classicFigures = ['mickey', 'castle', 'heart', 'spiral'];
+const figures = [...gardenFigures, ...classicFigures];
+// The seed grows back into the orchid and moth after the classic sequence.
+const programme = ['moth', ...classicFigures, 'seed', 'orchid'].map((name) => figures.indexOf(name));
 
 function flight(bulbs: number[], params: URLSearchParams) {
   const { slots: shape, positions } = poses();
   const data = new Float32Array(bulbs.length + shape.length * 14);
   data.set(bulbs);
-  const fixedPalette = ['lagoon', 'ember', 'frost'].indexOf(params.get('palette') ?? '');
-  const fixedFigure = ['moth', 'orchid', 'seed'].indexOf(params.get('figure') ?? '');
+  const fixedPalette = ['lagoon', 'ember', 'frost', 'gold', 'blue', 'pink', 'violet'].indexOf(params.get('palette') ?? '');
+  const fixedFigure = figures.indexOf(params.get('figure') ?? '');
   const fixedShot = ['lake', 'bank', 'canopy'].indexOf(params.get('shot') ?? '');
   const holdDrop = params.get('drop') === '1';
   const rest = params.get('rest') === '1';
   let figure = max(0, fixedFigure),
     target = figure,
-    lastOuter = 0,
     turn = 1,
-    reprises = 0;
+    cue = 0;
   let shot = max(0, fixedShot),
     cuts = 0,
     age = 0,
@@ -726,14 +800,8 @@ function flight(bulbs: number[], params: URLSearchParams) {
       age += step;
       shotAge += step;
       if (fixedFigure < 0 && turn === 1 && !drop && ((bar && (bars >= 8 || age > 13) && age >= 9) || age > 21)) {
-        if (figure === 1) {
-          const reprise = bass > 0.72 && mid > 0.42 && lastOuter === 0 && reprises === 0;
-          target = lastOuter === 2 || reprise ? 0 : 2;
-          reprises = Number(reprise);
-        } else {
-          lastOuter = figure;
-          target = 1;
-        }
+        cue = (cue + 1) % programme.length;
+        target = programme[cue];
         turn = age = bars = 0;
       }
       if (fixedShot < 0 && turn === 1 && (drop || (bar && shotBars >= 4 && shotAge > 5) || shotAge > 19)) {
@@ -784,37 +852,46 @@ function flight(bulbs: number[], params: URLSearchParams) {
     for (let i = 0; i < palette.length; i++) {
       for (let c = 0; c < 3; c++) palette[i][c] = follow(palette[i][c], desired[i][c], warm < dt * 2 ? 0.001 : 0.66);
     }
+    const fromClassic = Number(figure >= gardenFigures.length);
+    const toClassic = Number(target >= gardenFigures.length);
+    let drone = 0;
     for (const sign of [-1, 1]) {
       let red = 0,
         green = 0,
         blue = 0;
       for (let i = 0; i < shape.length; i++) {
         const { bank, row, t, band } = shape[i];
-        const from = positions[figure][i],
-          to = positions[target][i];
+        const from = positions[figure][drone],
+          to = positions[target][drone++];
         const f = ease((turn - 0.049 * bank - 0.07 * t) / 0.78);
+        const classic = mix(fromClassic, toClassic, f);
+        const garden = 1 - classic;
         const travel = 4 * f * (1 - f);
         const x = mix(from[0], to[0], f),
           y = mix(from[1], to[1], f);
-        const span = sat(x / (bank === 1 ? 47 : 61));
+        const span = sat(abs(x) / mix(bank === 1 ? 47 : 61, 32, classic));
         const moth = mix(Number(figure === 0), Number(target === 0), f);
         const angle =
           0.105 + (0.105 + 0.255 * bass) * sin(flap - span * 0.98 - bank * 0.56) + travel * (bank === 0 ? 0.37 : -0.43);
         let px = x,
           py = y,
-          z = 0;
+          z = mix(from[2], to[2], f);
         if (bank < 2) {
-          px = x * cos(angle);
-          py += span * ((1.4 + 1.6 * moth) * sin(flap - 0.95 * span - bank * 0.47) - 1.35 * bass);
+          px = x * cos(angle * garden);
+          py += garden * span * ((1.4 + 1.6 * moth) * sin(flap - 0.95 * span - bank * 0.47) - 1.35 * bass);
           py += travel * (bank === 0 ? 2.3 : -2.3) * span;
-          z = x * sin(angle) + (bank === 1 ? 2 : -2);
+          z += garden * (abs(x) * sin(angle) + (bank === 1 ? 2 : -2));
         }
-        if (row === Row.Feelers) py += t * (2 + 3 * moth) * (pitch - 0.5);
+        if (row === Row.Feelers) py += garden * t * (2 + 3 * moth) * (pitch - 0.5);
         if (bank === 3) {
-          px += sin(4 * t + time) * 1.4 * sin(PI * t);
-          py = mix((13.5 - cy) / size, py, ease(t * 2.7));
-          z = 14 * (1 - t);
+          px += sign * garden * sin(4 * t + time) * 1.4 * sin(PI * t);
+          py = mix(py, (13.5 - cy) / size, garden * (1 - ease(t * 2.7)));
+          z += garden * 14 * (1 - t);
         }
+        // Keep the clouds intact on sustained bass, then expand briefly on each hit.
+        const swell = mix(1, 0.96 + 0.034 * bass + 0.055 * pulse, classic);
+        px *= swell;
+        py *= swell;
         const rim = row === Row.Edge || row === Row.Fringe;
         const dust = row === Row.Dust;
         const gold = row === Row.Gold || row === Row.Body || dust;
@@ -834,12 +911,16 @@ function flight(bulbs: number[], params: URLSearchParams) {
         if (row === Row.Body) power += 6 * strike;
         const pulseGold = bank === Math.floor(beat / 4) % 2 && row === Row.Gold ? pulse * 5 : 0;
         power = (power + pulseGold) * (rim ? 0.089 + 0.911 * awake : awake);
+        if (classic > 0) {
+          const twinkle = 0.4 * sin(time * 2.1 + i * 7.3) + 0.65 * bands[i % bands.length];
+          power = mix(power, 0.08 + awake * (1.19 + twinkle + 3.8 * pulse + strike), classic);
+        }
         const gain = power * (1 - 0.88 * chase) * (1 - travel * (rim ? 0.16 : 0.86));
         let amber = 0;
         if (ring > 0) {
           const k = bank === 0 ? 0 : 2;
-          const dx = x - mix(centres[figure][k], centres[target][k], f);
-          const dy = y - mix(centres[figure][k + 1], centres[target][k + 1], f);
+          const dx = x - sign * mix(centres[figure]?.[k] ?? 0, centres[target]?.[k] ?? 0, f);
+          const dy = y - mix(centres[figure]?.[k + 1] ?? 0, centres[target]?.[k + 1] ?? 0, f);
           const front = (sqrt(dx * dx + dy * dy) - 52 * finale) * 0.16;
           amber = ring * ((row === Row.Eye ? 5 : 0) + 10 * exp(-front * front));
         }
@@ -849,7 +930,7 @@ function flight(bulbs: number[], params: URLSearchParams) {
         red += r + amber;
         green += g + amber * 0.41;
         blue += b + amber * 0.04;
-        data[at++] = sign * px * size;
+        data[at++] = px * size;
         data[at++] = cy + py * size;
         data[at++] = z * size;
         data[at++] = r + amber;

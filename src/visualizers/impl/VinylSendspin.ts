@@ -1,5 +1,4 @@
-import type { TrackMetadata } from '../../types';
-import dummyCover from '../../../images/dummycover.jpg';
+import { coverImage } from '../lib/coverImage';
 import { imageUploadOverlay } from '../lib/imageUpload';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -24,30 +23,8 @@ const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata
   const offCanvas = document.createElement('canvas');
   const offCtx = offCanvas.getContext('2d');
 
-  let currentImage: HTMLImageElement | null = null;
-  let disposed = false;
-  let requestedUrl: string | null = null;
-  let uploaded: string | null = null;
-  let lastMetadata = initialMetadata;
-
-  // An uploaded image, else the artwork of the Sendspin track, else the dummy cover
-  const applyMetadata = (m: TrackMetadata | null) => {
-    lastMetadata = m;
-    const url = uploaded ?? m?.artwork_url ?? dummyCover;
-    if (url === requestedUrl) return;
-    requestedUrl = url;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (!disposed && requestedUrl === url) currentImage = img;
-    };
-    img.src = url;
-  };
-  applyMetadata(initialMetadata);
-  const setImage = (url: string) => {
-    uploaded = url;
-    applyMetadata(lastMetadata);
-  };
+  let image: HTMLImageElement | null = null;
+  const cover = coverImage(initialMetadata, next => { image = next; });
 
   return {
     resize(w, h) {
@@ -56,9 +33,7 @@ const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata
       offCanvas.width = w;
       offCanvas.height = h;
     },
-    metadata: applyMetadata,
     frame({ audio, settings, metadata }) {
-      applyMetadata(metadata);
       const w = canvas.width;
       const h = canvas.height;
       const currentSettings = settings;
@@ -68,8 +43,6 @@ const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata
       const dataArray = audio.waveform({ fftSize: FFT_SIZE, smoothing: 0.8 }).subarray(0, bufferLength);
 
       ctx.clearRect(0, 0, w, h);
-
-      const image = currentImage;
 
       // 1. Blurred Background
       if (image) {
@@ -275,13 +248,14 @@ const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata
       }
     },
     dispose() {
-      disposed = true;
-      currentImage = null;
+      cover.dispose();
+      image = null;
       offCanvas.width = 0;
       offCanvas.height = 0;
       wrapper.remove();
     },
-    api: { setImage },
+    metadata: cover.metadata,
+    api: { setImage: cover.setImage },
   };
 };
 

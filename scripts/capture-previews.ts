@@ -21,7 +21,7 @@ const PORT = Number(process.env.PREVIEW_PORT ?? 3100);
 const BASE_URL = process.env.PREVIEW_BASE_URL ?? `http://127.0.0.1:${PORT}`;
 const WARMUP_MS = 3500;
 /** Simulations that need longer to take shape (this browser renders in software, a few frames a second). */
-const LONG_WARMUP_MS: Record<string, number> = { cybergridcanvas: 12_000, fluidsmoke: 12_000, murmuration: 9000, lamptheatre: 14_000, cymatics: 25000 };
+const LONG_WARMUP_MS: Record<string, number> = { sheetmusic: 6500, fireworksshow: 6500, sungalizer: 7300, cybergridcanvas: 12_000, fluidsmoke: 12_000, murmuration: 9000, lamptheatre: 14_000, cymatics: 25000 };
 
 // Extra query params for visualizers that need tweaking to screenshot well.
 // cybermatrix: its bloom pass saturates to white under headless software GL;

@@ -361,6 +361,7 @@ const ParticlesStream: VisualizerFactory = ({ container, width, height, dpr, met
       const next = m?.artwork_url ?? null;
       if (next === artworkUrl) return;
       artworkUrl = next;
+      failedArtworkUrl = null;
       loadImage();
     },
     // --- Animation loop ---

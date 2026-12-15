@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { beatHit, beatStrength } from '../lib/audio';
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import { createRenderer, disposeRenderer } from '../lib/three';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -17,7 +17,9 @@ const fragmentShader = `
   precision highp float;
 
   uniform vec2 uResolution;
-  uniform float uTime;
+  uniform float uSpin;
+  uniform float uPulse;
+  uniform float uLightPhase;
   #define MAX_STEPS ${MAX_STEPS}
   #define FOLD_STEPS ${FOLD_STEPS}
   uniform float uKifsScale;
@@ -28,8 +30,6 @@ const fragmentShader = `
   uniform float uInnerRadius;
   uniform vec3 uSphereCenter;
   uniform vec3 uBaseColor;
-  uniform float uLightSpeed;
-  uniform float uAutoRotationSpeed;
   uniform float uZoom;
   uniform vec3 uReflectionAxes[MAX_STEPS];
 
@@ -50,7 +50,7 @@ const fragmentShader = `
   }
 
   void main() {
-    vec2 uvCenter = (2.0 * gl_FragCoord.xy - uResolution.xy) / uResolution.y;
+    vec2 uvCenter = (2.0 * gl_FragCoord.xy - uResolution.xy) / min(uResolution.x, uResolution.y);
 
     vec3 rayOriginWorld = vec3(0.0, 0.0, 0.0);
     vec3 rayDirectionWorld = normalize(vec3(uvCenter * uZoom, -1.0));
@@ -60,8 +60,14 @@ const fragmentShader = `
 
     vec2 hitOuter = intersectSphere(localRayOrigin, localRayDirection, vec3(0.0), uSphereRadius);
 
+    // Projected radius of a sphere seen from the camera, in screen coordinates.
+    float radius = uSphereRadius / sqrt(dot(localRayOrigin, localRayOrigin) - uSphereRadius*uSphereRadius);
+    float r = length(uvCenter) * uZoom / radius;
+    float rim = abs(1.0 - r);
+    vec3 light = sqrt(uBaseColor / 3.0);
+    vec3 aura = light * (0.13 + 0.17 * uPulse) * exp(-rim * 10.);
     if (hitOuter.x < 0.0) {
-      gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = vec4(aura, 1.0);
       return;
     }
 
@@ -78,14 +84,16 @@ const fragmentShader = `
     vec2 hitInner = intersectSphere(localRayOrigin, localRayDirection, vec3(0.0), uInnerRadius + 0.05);
 
     // Uniform-only rotations and fold scale, hoisted out of the loop
-    mat2 rotXY = rotate2D(uTime * 0.15 * uAutoRotationSpeed);
-    mat2 rotXZ = rotate2D(uTime * 0.10 * uAutoRotationSpeed);
+    mat2 rotXY = rotate2D(uSpin * 0.15);
+    mat2 rotXZ = rotate2D(uSpin * 0.10);
     float accumulatedScale = 0.1;
     for (int k = 0; k < 2 * FOLD_STEPS; k++) accumulatedScale *= uKifsScale;
 
     for (int i = 0; i < MAX_STEPS; i++) {
       if (currentDistance > hitInner.x && currentDistance < hitInner.y) {
-        int j = int(ceil((hitInner.y - tStart) / stepSize));
+        // Rounding can put a skipped sample just inside the sphere again.
+        // Always advance, even when ceil returns the current index.
+        int j = max(i + 1, int(ceil((hitInner.y - tStart) / stepSize)));
         i = j - 1;
         currentDistance = tStart + float(j) * stepSize;
         continue;
@@ -95,7 +103,7 @@ const fragmentShader = `
       float distFromCenter = length(localPos);
 
       float wallMask = smoothstep(uInnerRadius, uInnerRadius + 1.0, distFromCenter)
-                     * smoothstep(uSphereRadius, uSphereRadius - 0.2, distFromCenter);
+                     * (1.0 - smoothstep(uSphereRadius - 0.2, uSphereRadius, distFromCenter));
 
       if (wallMask > 0.01) {
         vec3 currentPos = localPos * uTextureScale;
@@ -126,7 +134,7 @@ const fragmentShader = `
         float currentDensity = max(length(currentPos.xz) / accumulatedScale, 0.001);
 
         vec3 spatialPhase = currentPos.xyz;
-        vec3 lightIntensity = exp(sin(uTime * uLightSpeed + spatialPhase)) / currentDensity;
+        vec3 lightIntensity = exp(sin(uLightPhase + spatialPhase)) / currentDensity;
 
         accumulatedColor.rgb += uBaseColor * lightIntensity * stepSize * uBrightness * wallMask;
       }
@@ -134,13 +142,14 @@ const fragmentShader = `
       currentDistance += stepSize;
     }
 
-    gl_FragColor.rgb = tanh(accumulatedColor.rgb);
-    gl_FragColor.a = 1.0;
-
-    vec3 localHitPoint = localRayOrigin + localRayDirection * hitOuter.x;
-    vec3 surfaceNormalLocal = normalize(localHitPoint);
-    float edgeHighlight = 0.7 - max(dot(-localRayDirection, surfaceNormalLocal), 0.5);
-    gl_FragColor.rgb += uBaseColor * 0.08 * pow(edgeHighlight, 4.0);
+    // Separate the brightest branching filaments from the translucent wall.
+    // The light rolls toward ice-white only where the folds overlap.
+    vec3 energy = accumulatedColor.rgb;
+    float peak = max(energy.r, max(energy.g, energy.b));
+    vec3 plasma = tanh(energy * (0.78 + 0.74 * smoothstep(0.12, 0.75, peak)));
+    plasma += light * smoothstep(0.47, 1.7, peak) * (0.38 + 0.32 * uPulse);
+    plasma += light * (0.24 + 0.4 * uPulse) * exp(-rim * 65.);
+    gl_FragColor = vec4(aura + plasma * smoothstep(0., 0.006, rim), 1.0);
   }
 `;
 
@@ -161,7 +170,6 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
   const BASE_TEXTURE_SCALE = 1.45;
   const BASE_BRIGHTNESS = 1.423;
   const BASE_LIGHT_SPEED = 5.5;
-  const BASE_AUTO_SPIN = 1.0;
   const BASE_COLOR_BOOST = 3.0;
   const SPHERE_RADIUS = 15.0;
   const INNER_RADIUS = 14.0;
@@ -181,7 +189,9 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
 
   const uniforms = {
     uResolution: { value: new THREE.Vector2(w * DPR, h * DPR) },
-    uTime: { value: 0.0 },
+    uSpin: { value: 0 },
+    uLightPhase: { value: 0 },
+    uPulse: { value: 0 },
     uKifsScale: { value: BASE_KIFS_SCALE },
     uKifsOffset: { value: BASE_KIFS_OFFSET },
     uTextureScale: { value: BASE_TEXTURE_SCALE },
@@ -190,8 +200,6 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
     uInnerRadius: { value: INNER_RADIUS },
     uSphereCenter: { value: new THREE.Vector3(0.0, 0.0, SPHERE_CENTER_Z) },
     uBaseColor: { value: new THREE.Vector3() },
-    uLightSpeed: { value: BASE_LIGHT_SPEED },
-    uAutoRotationSpeed: { value: BASE_AUTO_SPIN },
     uZoom: { value: 1.0 },
     uReflectionAxes: { value: reflectionAxes },
   };
@@ -211,63 +219,33 @@ const AnunakiSphere: VisualizerFactory = ({ container, width: w, height: h, dpr 
   let smoothedBass = 0;
   let smoothedMids = 0;
   let smoothedHighs = 0;
-  let lastKickTime = 0;
-  let kickAmp = 1;
+  let kickFlash = 0;
 
   return {
     resize(width, height, d) {
       DPR = Math.min(d, 1.0) * 0.8;
       renderer.setPixelRatio(DPR);
       renderer.setSize(width, height);
-      uniforms.uResolution.value.set(width * DPR, height * DPR);
+      renderer.getDrawingBufferSize(uniforms.uResolution.value);
     },
     frame({ audio, settings: s, dt }) {
-      const now = performance.now();
+      const { sub, bass, mid, lowMid, highMid, treble } = audio.bands;
+      const level = (v: number) => Math.min(1, v * s.sensitivity);
+      smoothedBass = ema(smoothedBass, level((sub + bass) / 2), 0.2, dt);
+      smoothedMids = ema(smoothedMids, level((lowMid + mid) / 2), 0.15, dt);
+      smoothedHighs = ema(smoothedHighs, level((highMid + treble) / 2), 0.15, dt);
+      kickFlash *= Math.exp(-dt * 9);
+      if (beatHit(audio)) kickFlash = level(beatStrength(audio));
 
-      const freqData = audio.spectrum({ fftSize: 2048, smoothing: 0.75 });
-      const freqBins = freqData.length;
-      const sampleRate = audio.sampleRate;
-      const binHz = sampleRate / 2048;
-
-      const subBassEnd = Math.min(Math.floor(60 / binHz), freqBins);
-      const bassEnd = Math.min(Math.floor(250 / binHz), freqBins);
-      const midEnd = Math.min(Math.floor(2000 / binHz), freqBins);
-      const highMidEnd = Math.min(Math.floor(6000 / binHz), freqBins);
-
-      const bandEnergy = (start: number, end: number) => {
-        let sum = 0;
-        for (let i = start; i < end; i++) sum += freqData[i];
-        return end > start ? sum / ((end - start) * 255) : 0;
-      };
-
-      const subBass = bandEnergy(0, subBassEnd) * s.sensitivity;
-      const bass = bandEnergy(subBassEnd, bassEnd) * s.sensitivity;
-      const mids = bandEnergy(bassEnd, midEnd) * s.sensitivity;
-      const highMids = bandEnergy(midEnd, highMidEnd) * s.sensitivity;
-      const highs = bandEnergy(highMidEnd, freqBins) * s.sensitivity;
-
-      smoothedBass += ((subBass + bass) * 0.5 - smoothedBass) * 0.2;
-      smoothedMids += (mids - smoothedMids) * 0.15;
-      smoothedHighs += ((highMids + highs) * 0.5 - smoothedHighs) * 0.15;
-
-      // Beat-driven kick flash (heard beats, accents as fallback)
-      if (beatHit(audio)) {
-        lastKickTime = now;
-        kickAmp = beatStrength(audio);
-      }
-      const kickFlash = lastKickTime > 0 ? kickAmp * Math.max(0, 1 - (now - lastKickTime) / 200) : 0;
-
-      const delta = dt;
-
-      uniforms.uTime.value += delta * s.speed;
-      uniforms.uAutoRotationSpeed.value = BASE_AUTO_SPIN * s.speed * (1.0 + smoothedMids * 0.3);
-      uniforms.uLightSpeed.value = BASE_LIGHT_SPEED * s.speed * (1.0 + smoothedMids * 0.5);
-      uniforms.uKifsScale.value = BASE_KIFS_SCALE + smoothedBass * 0.04 + kickFlash * 0.03;
-      uniforms.uTextureScale.value = BASE_TEXTURE_SCALE + smoothedHighs * 0.25;
-      uniforms.uBrightness.value = BASE_BRIGHTNESS * (1.0 + smoothedBass * 0.6) + kickFlash * 1.2;
-
-      const scaleClamped = Math.max(0.5, Math.min(3.0, s.scale));
-      uniforms.uZoom.value = 1.0 / scaleClamped;
+      // Integrate light travel and spin separately so a tempo or speed change
+      // never jumps to a new orientation mid-song.
+      uniforms.uSpin.value += dt * s.speed * (1.0 + smoothedMids * 0.55);
+      uniforms.uLightPhase.value += dt * s.speed * BASE_LIGHT_SPEED * (1.0 + smoothedMids * 0.5);
+      uniforms.uPulse.value = kickFlash;
+      uniforms.uKifsScale.value = BASE_KIFS_SCALE + smoothedBass * 0.032 + kickFlash * 0.012;
+      uniforms.uTextureScale.value = BASE_TEXTURE_SCALE + smoothedHighs * 0.15;
+      uniforms.uBrightness.value = BASE_BRIGHTNESS * (1.15 + smoothedBass * 0.45 + kickFlash * 0.68);
+      uniforms.uZoom.value = 1 / (s.scale * (1 + kickFlash * 0.038));
 
       const hueDelta = s.hueShift / 360;
       tmpColor.setHSL((baseHSL.h + hueDelta + 1) % 1, baseHSL.s, baseHSL.l);

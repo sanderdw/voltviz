@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { createRenderer, disposeRenderer } from '../lib/three';
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import type { VisualizerFactory } from '../runtime/types';
 
 // Adapted from https://github.com/ledhieu/imoss by ledhieu, licensed CC BY-NC 4.0
 // (https://creativecommons.org/licenses/by-nc/4.0/) — NOT MIT, see THIRD_PARTY_NOTICES.md.
-// Changes: shaders kept as-is, host code rewritten to plain Three.js with audio-reactive uniforms.
+// Changes: adapted blade motion and lighting, with an audio-reactive Three.js host.
 
 const vertexShader = `
   uniform float uTime;
-  uniform float uWindSpeed;
+  uniform float uPulse;
+  uniform float uFront;
   uniform float uWindAmplitude;
   uniform float uLengthMultiplier;
   uniform float uClumpStrength;
@@ -19,11 +21,11 @@ const vertexShader = `
   attribute vec3 aTangent;
   attribute vec3 aBitangent;
   attribute vec2 aBendState;
+  varying float vSurge;
   attribute float aHeightScale;
   attribute float aLengthScale;
 
   varying float vHeight;
-  varying vec3 vViewPos;
   varying vec3 vNormal;
   varying vec3 vWorldPos;
   varying float vLengthScale;
@@ -37,15 +39,20 @@ const vertexShader = `
     pos.x *= taper;
     pos.z *= taper;
 
-    pos.y *= aHeightScale * aLengthScale * uLengthMultiplier;
+    // A gust crosses the ball from crown to roots. Adjacent tufts lean
+    // together, with a small delay along the grain of the moss.
+    vec3 n = normalize(mat3(modelMatrix) * aNormal);
+    float wave = n.y + uFront - 1.12 + 0.075 * sin(aBasePos.x * 4.);
+    vSurge = uPulse * exp(-wave * wave * 9.);
+    pos.y *= aHeightScale * aLengthScale * (uLengthMultiplier + 0.26 * vSurge);
 
     float strandThin = 0.5 - smoothstep(1.5, 3.5, aLengthScale * uLengthMultiplier) * 0.7;
     pos.x *= strandThin;
     pos.z *= strandThin;
 
-    float w1 = sin(aBasePos.x * 2.0 + aBasePos.y * 1.5 + uTime * uWindSpeed);
-    float w2 = cos(aBasePos.z * 1.8 + uTime * uWindSpeed * 0.7);
-    float windX = (w1 + w2) * uWindAmplitude * 0.5;
+    float w1 = sin(aBasePos.x * 2.0 + aBasePos.y * 1.5 + uTime);
+    float w2 = cos(aBasePos.z * 1.8 + uTime * 0.7);
+    float windX = (w1 + w2) * uWindAmplitude * 0.5 + 0.34 * vSurge;
     float windZ = (w1 - w2) * uWindAmplitude * 0.3;
 
     float bendFactor = pow(t, 1.8);
@@ -68,12 +75,11 @@ const vertexShader = `
 
     vec3 orientedPos = aTangent * pos.x + aNormal * pos.y + aBitangent * pos.z;
     vec3 worldPos = aBasePos + orientedPos;
-    vWorldPos = worldPos;
-    vNormal = normalize((modelMatrix * vec4(aNormal, 0.0)).xyz);
+    vWorldPos = (modelMatrix * vec4(worldPos, 1.0)).xyz;
+    vNormal = n;
     vLengthScale = aLengthScale;
 
     vec4 viewPos = modelViewMatrix * vec4(worldPos, 1.0);
-    vViewPos = viewPos.xyz;
     gl_Position = projectionMatrix * viewPos;
   }
 `;
@@ -81,74 +87,28 @@ const vertexShader = `
 const fragmentShader = `
   uniform vec3 uBaseColor;
   uniform vec3 uTipColor;
-  uniform vec3 uFogColor;
-  uniform float uFogStart;
-  uniform float uFogEnd;
-
+  uniform float uLight;
+  uniform float uDew;
+  varying float vSurge;
   varying float vHeight;
-  varying vec3 vViewPos;
   varying vec3 vNormal;
   varying vec3 vWorldPos;
   varying float vLengthScale;
 
   void main() {
-    float t = vHeight;
-    float shade = smoothstep(0.0, 0.85, t);
-    vec3 color = mix(uBaseColor, uTipColor, shade);
-
-    float longFactor = smoothstep(1.0, 3.5, vLengthScale);
-    color *= 1.0 + longFactor * 0.35;
-
-    vec3 normal = normalize(vNormal);
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-
-    vec3 topLightDir = normalize(vec3(0.0, 1.0, -0.35));
-    float topDiff = dot(normal, topLightDir) * 0.5 + 0.5;
-    vec3 topLight = vec3(1.0, 0.92, 0.72) * topDiff * 1.15;
-
-    float backDiff = (-normal.z) * 0.5 + 0.5;
-    vec3 backLight = vec3(0.88, 0.80, 0.60) * backDiff * 1.20;
-
-    float rim = 1.0 - abs(dot(normal, viewDir));
-    vec3 rimLight = vec3(0.75, 0.68, 0.50) * pow(rim, 3.0) * 1.20;
-
-    float rawLight = topDiff * 1.15 + backDiff * 0.90 + pow(rim, 3.0) * 0.70;
-    float lightLevel = rawLight / 2.75;
-    vec3 gray = vec3(dot(color, vec3(0.299, 0.587, 0.114)));
-    color = mix(color, gray * 0.18, smoothstep(0.5, 0.0, lightLevel) * 0.75);
-    color = mix(color, vec3(1.0, 0.88, 0.22), smoothstep(0.20, 0.75, lightLevel) * 0.30);
-    float backLit = smoothstep(0.55, 0.95, backDiff) * smoothstep(0.2, 0.7, rim);
-    color = mix(color, vec3(1.0, 0.78, 0.12), backLit * 0.45);
-
-    float frontFacing = normal.z * 0.5 + 0.5;
-    float noBackLight = 1.0 - smoothstep(0.0, 0.5, backDiff);
-    color *= mix(1.0, 0.35, frontFacing * noBackLight * 0.15);
-
-    float isLong = step(1.0, vLengthScale);
-    float radialDist = length(vWorldPos);
-    float centerMask = (1.0 - smoothstep(2.5, 6.0, radialDist)) * (1.0 - isLong);
-    color *= mix(1.0, 0.82, centerMask);
-    vec3 lum = vec3(dot(color, vec3(0.299, 0.587, 0.114)));
-    color = mix(lum, color, 1.0 + centerMask * 0.2);
-
-    vec3 ambient = vec3(0.08);
-    vec3 lighting = ambient + topLight + backLight + rimLight;
-
-    vec3 litColor = color * lighting;
-
-    float glow = smoothstep(0.55, 0.95, lightLevel);
-    float multiplier = 1.5;
-    vec3 subsurface = vec3(1.0, 0.78, 0.3) * glow * multiplier;
-    litColor += subsurface;
-
-    litColor *= 1.0 + longFactor * 0.6;
-
-    float dist = length(vViewPos);
-    float fogFactor = smoothstep(uFogStart, uFogEnd, dist);
-    litColor = mix(litColor, uFogColor, fogFactor);
-
-    float alpha = step(0.03, t);
-    gl_FragColor = vec4(litColor, alpha);
+    vec3 n = normalize(vNormal);
+    vec3 eye = normalize(cameraPosition - vWorldPos);
+    float rim = pow(1.0 - abs(dot(n, eye)), 2.5);
+    float key = max(0., dot(n, normalize(vec3(-0.45, 0.85, 0.32))));
+    float shade = smoothstep(0.06, 0.94, vHeight);
+    float tuft = smoothstep(0.45, 1.05, vLengthScale);
+    vec3 moss = mix(uBaseColor, uTipColor, shade * (0.6 + 0.4 * tuft));
+    vec3 light = moss * (0.38 + 1.4 * key + rim) * (0.7 + 0.83 * uLight);
+    light += sqrt(uTipColor) * (0.18 + 0.76 * key) * rim * (0.45 + shade);
+    light += (sqrt(uTipColor) + 0.09) * vSurge * (0.33 + 1.15 * shade);
+    light += vec3(1., 1., 0.8) * uDew * smoothstep(0.95, 1., vLengthScale)
+           * smoothstep(0.8, 1., vHeight);
+    gl_FragColor = vec4(light, 1.);
   }
 `;
 
@@ -215,23 +175,22 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
 
   const uniforms = {
     uTime: { value: 0 },
-    uWindSpeed: { value: 1.2 },
+    uPulse: { value: 0 },
+    uFront: { value: 0 },
     uWindAmplitude: { value: 0.25 },
     uLengthMultiplier: { value: 1.2 },
     uClumpStrength: { value: 0.4 },
     uMotionClumpBoost: { value: 0.0 },
     uBaseColor: { value: baseColor.clone() },
     uTipColor: { value: tipColor.clone() },
-    uFogColor: { value: new THREE.Color(BG_COLOR) },
-    uFogStart: { value: 15.0 },
-    uFogEnd: { value: 40.0 },
+    uLight: { value: 0 },
+    uDew: { value: 0 },
   };
 
   const material = new THREE.ShaderMaterial({
     vertexShader,
     fragmentShader,
     side: THREE.DoubleSide,
-    alphaTest: 0.05,
     uniforms,
   });
 
@@ -308,9 +267,12 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
     bitangentArr[idx3 + 1] = bitangent.y;
     bitangentArr[idx3 + 2] = bitangent.z;
 
-    const equatorFactor = sinPhi;
+    // Keep the whole surface tufted as the ball turns.
+    bendStateArr[2 * i] = 0.14 * Math.sin(finalFlowAngle);
+    bendStateArr[2 * i + 1] = 0.14 * Math.cos(finalFlowAngle);
+    const equatorFactor = 0.45 * sinPhi + 0.55 * lockStrength;
     const heightVar = 1.2 + Math.random() * 1.3;
-    heightScaleArr[i] = heightVar * (0.4 + 0.6 * equatorFactor);
+    heightScaleArr[i] = heightVar * (0.59 + 0.43 * Math.min(1, equatorFactor));
 
     const isLongStrand = Math.random() < 0.0008;
     lengthScaleArr[i] = isLongStrand ? 1 + Math.random() * 1.2 : 0.5 + Math.random() * 0.5;
@@ -323,10 +285,6 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
   bladeGeo.setAttribute('aBendState', new THREE.InstancedBufferAttribute(bendStateArr, 2));
   bladeGeo.setAttribute('aHeightScale', new THREE.InstancedBufferAttribute(heightScaleArr, 1));
   bladeGeo.setAttribute('aLengthScale', new THREE.InstancedBufferAttribute(lengthScaleArr, 1));
-
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < BLADE_COUNT; i++) mesh.setMatrixAt(i, dummy.matrix);
-  mesh.instanceMatrix.needsUpdate = true;
 
   // Inner dark sphere fills any gaps between blades
   const darkGeo = new THREE.SphereGeometry(SPHERE_RADIUS - 0.05, 64, 64);
@@ -341,42 +299,35 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
   const tmpBase = new THREE.Color();
   const tmpTip = new THREE.Color();
   let smoothedAmp = 0;
-  let windGust = 0;
+  let zoom = 1;
 
   return {
     resize(width, height, pr) {
       renderer.setPixelRatio(Math.min(pr, 1.5));
       renderer.setSize(width, height);
       camera.aspect = width / height;
+      camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(0.31 / Math.min(1, camera.aspect)));
       camera.updateProjectionMatrix();
     },
     frame({ audio, settings: s, dt: delta }) {
-      // Audio bands
-      const dataArray = audio.spectrum({ fftSize: 512, smoothing: 0.8 });
-      const binCount = dataArray.length;
-      const bassEnd = Math.floor(binCount * 0.15);
-      const midsEnd = Math.floor(binCount * 0.55);
-      let bassSum = 0, midsSum = 0, highsSum = 0;
-      for (let i = 0; i < bassEnd; i++) bassSum += dataArray[i];
-      for (let i = bassEnd; i < midsEnd; i++) midsSum += dataArray[i];
-      for (let i = midsEnd; i < binCount; i++) highsSum += dataArray[i];
-      const bass = (bassSum / (bassEnd * 255)) * s.sensitivity;
-      const mids = (midsSum / ((midsEnd - bassEnd) * 255)) * s.sensitivity;
-      const highs = (highsSum / ((binCount - midsEnd) * 255)) * s.sensitivity;
-      const amp = (bass + mids + highs) / 3;
-      smoothedAmp += (amp - smoothedAmp) * 0.15;
-      // Kick impulse from the engine's kick onsets (comparable to the old positive bass delta on kicks)
-      const bassKick = audio.onsets.kick.hit ? 0.3 * Math.min(1, audio.onsets.kick.strength) * s.sensitivity : 0;
-
-      // Wind gust on bass kicks, decays over ~0.4s
-      windGust += bassKick * 1.6;
-      windGust *= Math.exp(-3.0 * delta);
-
-      uniforms.uTime.value += delta * (1.0 + smoothedAmp * 0.4) * s.speed;
-      uniforms.uWindSpeed.value = 1.2 + mids * 1.4;
-      uniforms.uWindAmplitude.value = 0.25 + bass * 0.55 + windGust;
-      uniforms.uLengthMultiplier.value = 1.2 + smoothedAmp * 0.35;
-      uniforms.uMotionClumpBoost.value = highs * 0.8;
+      const level = (n: number) => Math.min(1, n * s.sensitivity);
+      const { bass, sub, mid, treble } = audio.bands;
+      smoothedAmp = ema(smoothedAmp, level(audio.level.rms * 3), 0.18, delta);
+      uniforms.uTime.value += delta * s.speed * (0.8 + level(mid) * 2.4);
+      uniforms.uFront.value += delta * s.speed * 5.4;
+      uniforms.uPulse.value *= Math.exp(-delta * 2.6);
+      if (beatHit(audio)) {
+        uniforms.uFront.value = 0;
+        uniforms.uPulse.value = level(beatStrength(audio));
+      }
+      const kick = level(audio.onsets.kick.envelope);
+      uniforms.uWindAmplitude.value = 0.18 + level((sub + bass) / 2) * 0.44 + kick * 0.25;
+      uniforms.uLengthMultiplier.value = 1.13 + smoothedAmp * 0.34;
+      uniforms.uMotionClumpBoost.value = level(treble) * 0.37;
+      // Expand on the attack, followed by the slower travelling gust.
+      ballGroup.scale.setScalar(1 + 0.046 * kick);
+      uniforms.uLight.value = 0.86 * smoothedAmp + uniforms.uPulse.value * 0.53 + 0.63 * kick;
+      uniforms.uDew.value = level(audio.onsets.hat.envelope + 0.38 * treble);
 
       // Hue-shift base/tip colors
       const hueDelta = s.hueShift / 360;
@@ -384,6 +335,7 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
       tmpTip.setHSL((tipHSL.h + hueDelta + 1) % 1, tipHSL.s, tipHSL.l);
       uniforms.uBaseColor.value.copy(tmpBase);
       uniforms.uTipColor.value.copy(tmpTip);
+      darkMat.color.copy(tmpBase).multiplyScalar(0.22);
 
       // Auto-rotate, audio-boosted
       const rotSpeed = (0.15 + smoothedAmp * 0.6) * s.speed;
@@ -391,8 +343,8 @@ const MossBall: VisualizerFactory = ({ container, width: w, height: h, dpr }) =>
       ballGroup.rotation.x += delta * rotSpeed * 0.25;
 
       // Scale → camera distance (closer = larger ball)
-      const targetZ = 20 / Math.max(0.5, Math.min(3.0, s.scale));
-      camera.position.z += (targetZ - camera.position.z) * 0.08;
+      zoom = ema(zoom, s.scale, 0.08, delta);
+      camera.position.z = 18.8 / zoom;
 
       renderer.render(scene, camera);
     },

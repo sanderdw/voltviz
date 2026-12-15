@@ -68,8 +68,8 @@ export const visualizers = [
   { id: 'yourlogo', name: 'Your Logo', module: 'YourLogo' },
   { id: 'glitchdatabend', name: 'Glitch Databend', module: 'GlitchDatabend' },
   { id: 'glitchbackgroundsendspin', name: 'Glitch Background', module: 'GlitchBackgroundSendspin' },
-  { id: 'dutchgridwebgl', name: 'Dutch Grid (WebGL)', module: 'DutchGridWebGL' },
-  { id: 'dutchgrid', name: 'Dutch Grid', module: 'DutchGrid' },
+  { id: 'dutchgridwebgl', name: 'Dutch Grid', module: 'DutchGridWebGL' },
+  { id: 'dutchgrid', name: 'Dutch Grid Classic', module: 'DutchGrid' },
 ] as const satisfies readonly VisualizerEntry[];
 
 export type VisualizerType = (typeof visualizers)[number]['id'];
@@ -86,6 +86,7 @@ export function isVisualizerType(value: string | null | undefined): value is Vis
 
 /** Ids of removed visualizers that live on in another one (old links keep working). */
 const aliases: Record<string, VisualizerType> = {
+  fireworksafterglow: 'fireworksshow',
   vinyl: 'vinylsendspin',
   glitchbackground: 'glitchbackgroundsendspin',
   backgroundimage: 'backgroundimagesendspin',

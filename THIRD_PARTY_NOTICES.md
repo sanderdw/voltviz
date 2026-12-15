@@ -13,10 +13,10 @@ onnxruntime-web, @sendspin/sendspin-js and the libopus decoder of opus-encdec).
 
 ### Moss Ball visualizer (`src/visualizers/impl/MossBall.ts`)
 
-The vertex and fragment shaders are taken unchanged from **imoss** by ledhieu
+The vertex and fragment shaders are adapted from **imoss** by ledhieu
 (https://github.com/ledhieu/imoss, https://imoss.bio), licensed
 **Creative Commons Attribution-NonCommercial 4.0 International** (CC BY-NC 4.0,
-https://creativecommons.org/licenses/by-nc/4.0/). VoltViz changed the host code (plain
+https://creativecommons.org/licenses/by-nc/4.0/). VoltViz changed the blade motion, lighting and host code (plain
 three.js, audio-reactive uniforms). These shaders may not be used for commercial purposes.
 
 ### Flame visualizer (`src/visualizers/impl/Flame.ts`)

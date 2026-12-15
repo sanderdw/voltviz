@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createRenderer, disposeRenderer } from '../lib/three';
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import type { VisualizerFactory } from '../runtime/types';
 
 /* ── Noise helpers ───────────────────────────────────────────── */
@@ -118,9 +119,9 @@ function rnd(a: number, b: number) { return a + Math.random() * (b - a); }
 /* ── Constants ───────────────────────────────────────────────── */
 const SEA_RADIUS = 0.99;
 const RADIUS = 1.0;
-const CLOUD_RADIUS = 1.09;
+const CLOUD_RADIUS = 1.125;
 const CLOUD_H = 0.020;
-const CLOUD_THRESHOLD = 0.18;
+const CLOUD_THRESHOLD = 0.29;
 
 /** Map scale slider (0.5–3.0) to icosahedron detail (12–32). */
 function scaleToDetail(scale: number): number {
@@ -137,7 +138,7 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
   renderer.shadowMap.enabled = true;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#000000');
+  scene.background = new THREE.Color('#01030b');
 
   // --- Starfield background ---
   const starCount = 1500;
@@ -152,11 +153,14 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
   }
   const starGeo = new THREE.BufferGeometry();
   starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
-  const starMat = new THREE.PointsMaterial({ color: '#ffffff', size: 0.08, sizeAttenuation: true });
+  const starMat = new THREE.PointsMaterial({ color: '#adc9ff', size: 0.065, sizeAttenuation: true });
   scene.add(new THREE.Points(starGeo, starMat));
 
   const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
-  camera.position.set(0, 0, 3.4);
+  const frameGlobe = () => {
+    camera.position.z = Math.hypot(1.16, 3.12 / Math.min(1, camera.aspect));
+  };
+  frameGlobe();
   camera.lookAt(0, 0, 0);
 
   // --- Post Processing ---
@@ -170,12 +174,42 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
   composer.addPass(outputPass);
 
   // --- Lights ---
-  const ambient = new THREE.AmbientLight('#ffffff', 0.1);
+  const ambient = new THREE.HemisphereLight('#bbcfff', '#786388', 0.44);
   scene.add(ambient);
   const dirLight = new THREE.DirectionalLight('#fffefb', 2.5);
-  dirLight.position.set(8, 3, 5);
+  dirLight.position.set(7, 5, 4);
+  Object.assign(dirLight.shadow.camera, { left: -1.25, right: 1.25, top: 1.25, bottom: -1.25 });
+  dirLight.shadow.normalBias = 0.004;
   dirLight.castShadow = true;
   scene.add(dirLight);
+  const rim = new THREE.DirectionalLight('#68dfff', 2);
+  rim.position.set(-5, 2, -6);
+  scene.add(rim);
+
+  // The atmosphere sits behind the tiles. Match its projected size to
+  // the planet, keeping the foreground faces and their gaps crisp.
+  const airGeometry = new THREE.PlaneGeometry(3.6, 3.6);
+  const airMaterial = new THREE.ShaderMaterial({
+    depthWrite: false, transparent: true, blending: THREE.AdditiveBlending,
+    uniforms: { tint: { value: rim.color }, power: { value: 1 } },
+    vertexShader: `
+      varying vec2 p;
+      void main() {
+        p = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 p;
+      uniform vec3 tint;
+      uniform float power;
+      void main() {
+        float altitude = max(0., length(p) - 1.04);
+        float glow = 0.42 * exp(-altitude * 21.) + 0.07 * exp(-altitude * 6.);
+        gl_FragColor = vec4(tint * power * glow * (1. + 0.46 * p.y), 1.);
+      }`,
+  });
+  const air = new THREE.Mesh(airGeometry, airMaterial);
+  scene.add(air);
 
   // --- Build Globe ---
   const group = new THREE.Group();
@@ -196,7 +230,7 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       float wave = sin(position.x * 8.0 + uTime * 1.2) * cos(position.z * 8.0 + uTime * 0.9)
                    + sin(position.y * 8.0 + uTime * 0.7) * 0.5;
       vWave = wave;
-      transformed += normalize(position) * wave * (0.03 + uAudio * 0.04);`
+      transformed += normalize(position) * wave * (0.012 + uAudio * 0.021);`
     );
 
     shader.fragmentShader = 'varying float vWave;\nuniform float uHueShift;\n' + shader.fragmentShader;
@@ -204,7 +238,7 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-      float t = clamp(vWave * 0.9 + 0.2, 0.0, 1.0);
+      float t = clamp(vWave * 0.46 + 0.33, 0.0, 1.0);
       // Convert base colors to HSL-shifted equivalents via hue rotation
       float cs = cos(uHueShift * 6.28318);
       float sn = sin(uHueShift * 6.28318);
@@ -213,16 +247,16 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
         0.299-0.299*cs-0.328*sn, 0.587+0.413*cs+0.035*sn, 0.114-0.114*cs+0.292*sn,
         0.299-0.300*cs+1.250*sn, 0.587-0.588*cs-1.050*sn, 0.114+0.886*cs-0.203*sn
       );
-      vec3 dark  = hueRot * vec3(0.0, 0.106, 0.4);
-      vec3 light = hueRot * vec3(0.22, 0.788, 0.769);
+      vec3 dark  = hueRot * vec3(0.003, 0.055, 0.38);
+      vec3 light = hueRot * vec3(0.025, 0.72, 0.77);
       diffuseColor.rgb = mix(dark, light, t);`
     );
   };
 
   // Cloud material, shared by all cloud hexes
   const cloudMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff', metalness: 0.9, roughness: 0.8,
-    emissive: '#5f9aff', emissiveIntensity: 0.2
+    color: '#ffffff', metalness: 0.28, roughness: 0.8,
+    emissive: '#5f9aff', emissiveIntensity: 0.13
   });
 
   // Terrain material (height coloring, shared across globe rebuilds)
@@ -242,7 +276,7 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       '#include <color_fragment>',
       `#include <color_fragment>
       float h = clamp((length(vObjPos) - 1.0) / 0.13, 0.0, 1.0);
-      h = smoothstep(0.35, 0.75, h);
+      h = smoothstep(0.28, 0.83, h);
 
       float cs = cos(uHueShift * 6.28318);
       float sn = sin(uHueShift * 6.28318);
@@ -253,14 +287,14 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       );
 
       vec3 c0 = hueRot * vec3(0.737, 0.486, 0.11);
-      vec3 c1 = hueRot * vec3(0.086, 0.8, 0.204);
-      vec3 c2 = hueRot * vec3(0.1, 0.1, 0.1);
+      vec3 c1 = hueRot * vec3(0.24, 0.75, 0.08);
+      vec3 c2 = hueRot * vec3(0.035, 0.24, 0.065);
       vec3 c3 = vec3(1.0, 1.0, 1.0);
-      float s = h * 3.999;
+      float s = h * 3.0;
       vec3 topColor = s < 1.0 ? mix(c0, c1, s)
                     : s < 2.0 ? mix(c1, c2, s - 1.0)
                     :           mix(c2, c3, s - 2.0);
-      vec3 sideColor = hueRot * vec3(0.737, 0.486, 0.11);
+      vec3 sideColor = hueRot * vec3(0.37, 0.19, 0.045);
       diffuseColor.rgb = mix(sideColor, topColor, vIsTop);`
     );
   };
@@ -382,6 +416,9 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
   };
 
   let globe = buildGlobe(scaleToDetail(settings.scale));
+  let sunlight = 0;
+  let spin = 0, seaTime = 0, drift = 0, pulse = 0, cloudEnergy = 0;
+  group.rotation.z = -0.21;
 
   return {
     resize(width, height, pr) {
@@ -390,9 +427,10 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       renderer.setSize(width, height);
       composer.setSize(width, height);
       camera.aspect = width / height;
+      frameGlobe();
       camera.updateProjectionMatrix();
     },
-    frame({ audio, settings: s, time }) {
+    frame({ audio, settings: s, dt }) {
       // Scale slider → icosahedron detail: rebuild only the globe geometry
       const detail = scaleToDetail(s.scale);
       if (detail !== globe.detail) {
@@ -400,43 +438,36 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
         globe = buildGlobe(detail);
       }
 
-      const dataArray = audio.spectrum({ fftSize: 256, smoothing: 0.8 });
-      const binCount = dataArray.length; // 128 bins
-
-      // Split into frequency bands: bass (0-15%), mids (15-55%), highs (55-100%)
-      const bassEnd = Math.floor(binCount * 0.15);
-      const midsEnd = Math.floor(binCount * 0.55);
-      let bassSum = 0, midsSum = 0, highsSum = 0;
-      for (let i = 0; i < bassEnd; i++) bassSum += dataArray[i];
-      for (let i = bassEnd; i < midsEnd; i++) midsSum += dataArray[i];
-      for (let i = midsEnd; i < binCount; i++) highsSum += dataArray[i];
-      const bass = (bassSum / (bassEnd * 255)) * s.sensitivity;
-      const mids = (midsSum / ((midsEnd - bassEnd) * 255)) * s.sensitivity;
-      const highs = (highsSum / ((binCount - midsEnd) * 255)) * s.sensitivity;
-
-      const elapsed = time;
-      const t = elapsed * s.speed;
-
-      // Rotate globe – bass drives rotation intensity
-      group.rotation.y += 0.15 * s.speed * (1 / 60) * (1 + bass * 2.0);
-
-      // Sea wave uniforms – mids drive wave amplitude
+      const level = (v: number) => Math.min(1, v * s.sensitivity);
+      const { bass, sub, mid, highMid, treble } = audio.bands;
+      const delta = dt * s.speed;
+      spin = ema(spin, level((bass + sub) * 0.5), 0.12, dt);
+      cloudEnergy = ema(cloudEnergy, level((highMid + treble) * 0.5), 0.04, dt);
+      pulse *= Math.exp(-dt * 7);
+      if (beatHit(audio)) pulse = level(beatStrength(audio));
+      group.rotation.y += delta * (0.15 + spin * 0.24);
+      group.scale.setScalar(1 + 0.025 * pulse);
+      air.scale.copy(group.scale);
+      rim.color.setHSL(0.55 + s.hueShift / 360, 0.93, 0.52);
+      // Follow sustained notes between drum hits, including music without a pulse.
+      sunlight = ema(sunlight, level(audio.level.rms * 3), 0.18, dt);
+      dirLight.intensity = 1.35 + 1.7 * sunlight;
+      rim.intensity = 1.5 + sunlight + pulse * 1.8;
+      airMaterial.uniforms.power.value = 0.48 + 0.94 * sunlight + pulse + cloudEnergy * 0.6;
+      seaTime += delta;
       if (seaUniforms) {
-        seaUniforms.uTime.value = t;
-        seaUniforms.uAudio.value = mids;
+        seaUniforms.uTime.value = seaTime;
+        seaUniforms.uAudio.value = level(mid);
         seaUniforms.uHueShift.value = s.hueShift / 360;
       }
-
-      // Terrain hue shift
       if (terrainMat.userData.shader) {
         terrainMat.userData.shader.uniforms.uHueShift.value = s.hueShift / 360;
       }
 
-      // Cloud animation – mids/highs intensify movement & spread
-      const midHighEnergy = (mids + highs) * 0.5;
-      const cloudSpeed = (0.04 + midHighEnergy * 0.2) * s.speed;
-      const cosD = Math.cos(t * cloudSpeed), sinD = Math.sin(t * (0.03 + midHighEnergy * 0.12));
-      const thresholdShift = midHighEnergy * 0.25;
+      // Rotate a coherent cloud field independently of the planet.
+      drift += delta * (0.04 + cloudEnergy * 0.12);
+      const cosD = Math.cos(drift), sinD = Math.sin(drift);
+      const thresholdShift = cloudEnergy * 0.09;
       globe.showClouds(({ nx, ny, nz }) => {
         const rx = nx * cosD - nz * sinD, rz = nx * sinD + nz * cosD;
         return fbm(rx * 2.4, ny * 2.4, rz * 2.4, 4) > CLOUD_THRESHOLD - thresholdShift;
@@ -450,6 +481,9 @@ const HexGlobe: VisualizerFactory = ({ container, width: w, height: h, dpr, sett
       terrainMat.dispose();
       cloudMat.dispose();
       starGeo.dispose();
+      dirLight.shadow.dispose();
+      airGeometry.dispose();
+      airMaterial.dispose();
       starMat.dispose();
       for (const pass of composer.passes) pass.dispose();
       composer.dispose();

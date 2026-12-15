@@ -1,3 +1,4 @@
+import { beatHit, beatStrength, ema } from '../lib/audio';
 import type { VisualizerFactory } from '../runtime/types';
 
 type Rect = { x: number; y: number; w: number; h: number };
@@ -36,7 +37,8 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
   let phase = 0;
   let smLevel = 0;
   let vuNeedle = 0;
-  let smPeakHz = 440;
+  let flash = 0;
+  const peaks = new Float32Array(180);
   let waterfallAccum = 0;
   let spectroAccum = 0;
 
@@ -89,6 +91,7 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
       canvas.height = Math.max(1, Math.round(cssH * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       vignette = null;
+      peaks.fill(0);
     },
     frame({ audio, settings, dt }) {
       const s = settings;
@@ -100,26 +103,22 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
       sampleRate = audio.sampleRate;
 
       // Level + peak tracking
-      let sum = 0;
       let maxV = 0;
       let maxI = 1;
       for (let i = 1; i < bufferLength; i++) {
-        sum += freqData[i];
         if (freqData[i] > maxV) {
           maxV = freqData[i];
           maxI = i;
         }
       }
-      const level = Math.min(1, (sum / bufferLength / 255) * 2.5 * s.sensitivity);
-      smLevel += (level - smLevel) * 0.12;
-      if (maxV > 12) {
-        const hz = (maxI * sampleRate) / FFT_SIZE;
-        smPeakHz += (hz - smPeakHz) * 0.2;
-      }
-
-      // VU ballistics: fast attack, slow release, frame-rate independent
-      const vuRate = smLevel > vuNeedle ? 12 : 4;
-      vuNeedle += (smLevel - vuNeedle) * Math.min(1, delta * vuRate * s.speed);
+      // Map the RMS level after the gain knob to a -36 to 0 dBFS meter.
+      const db = 20 * Math.log10(Math.max(1e-6, audio.level.rms * s.sensitivity));
+      const level = Math.min(1, Math.max(0, 1 + db / 36));
+      smLevel = ema(smLevel, level, 0.12, delta);
+      const peakHz = maxV > 12 ? Math.round((maxI * sampleRate) / FFT_SIZE) : 0;
+      vuNeedle = ema(vuNeedle, smLevel, smLevel > vuNeedle ? 0.26 : 0.055, delta);
+      flash *= Math.exp(-delta * 9);
+      if (beatHit(audio)) flash = Math.min(1, beatStrength(audio) * s.sensitivity);
 
       // Waterfall history push
       waterfallAccum += delta * 20 * s.speed;
@@ -135,10 +134,10 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
       const w = cssW;
       const h = cssH;
       const hue = (30 + s.hueShift) % 360;
-      const bright = `hsl(${hue}, 100%, 62%)`;
-      const mid = `hsl(${hue}, 100%, 46%)`;
-      const dim = `hsla(${hue}, 100%, 38%, 0.6)`;
-      const faint = `hsla(${hue}, 100%, 34%, 0.3)`;
+      const bright = `hsl(${hue}, 100%, 70%)`;
+      const mid = `hsl(${hue}, 100%, 53%)`;
+      const dim = `hsla(${hue}, 100%, 46%, 0.76)`;
+      const faint = `hsla(${hue}, 100%, 40%, 0.36)`;
       const glow = `hsla(${hue}, 100%, 50%, 0.28)`;
       const bg = `hsl(${hue}, 60%, 3%)`;
       const red = `hsl(${(hue + 330) % 360}, 100%, 55%)`;
@@ -151,25 +150,37 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
       ctx.fillRect(0, 0, w, h);
 
       // --- Layout: quad displays left, hardware side panel right ---
-      const m = 10;
-      const g = 8;
-      const sideW = Math.min(300, Math.max(150, w * (w < 700 ? 0.3 : 0.35)));
-      const quadW = w - sideW - m * 3;
-      const quadH = h - m * 2;
-      const cellW = (quadW - g) / 2;
-      const cellH = (quadH - g) / 2;
-      const specRect: Rect = { x: m, y: m, w: cellW, h: cellH };
-      const depthRect: Rect = { x: m + cellW + g, y: m, w: cellW, h: cellH };
-      const sgramRect: Rect = { x: m, y: m + cellH + g, w: cellW, h: cellH };
-      const scopeRect: Rect = { x: m + cellW + g, y: m + cellH + g, w: cellW, h: cellH };
-      const sideRect: Rect = { x: m * 2 + quadW, y: m, w: sideW, h: h - m * 2 };
+      const m = Math.max(4, Math.min(16, Math.round(Math.min(w, h) * 0.018)));
+      const compact = w < 660 || h < 360;
+      const sideW = compact ? 0 : Math.min(310, Math.round(w * 0.23));
+      const g = m;
+      const cellW = (w - sideW - m * (compact ? 3 : 4)) / 2;
+      const cellH = (h - m * 3) / 2;
       if (cellW < 40 || cellH < 40) return;
-
-      const frame = (r: Rect) => {
+      const font = Math.max(8, Math.min(15, cellW / 28, cellH / 19));
+      const header = Math.round(font * 2.45);
+      const panel = (col: number, row: number, title: string, value: string): Rect => {
+        const x = m + col * (cellW + g);
+        const y = m + row * (cellH + g);
         ctx.strokeStyle = dim;
         ctx.lineWidth = 1;
-        ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+        ctx.strokeRect(x + 0.5, y + 0.5, cellW - 1, cellH - 1);
+        ctx.fillStyle = faint;
+        ctx.fillRect(x, y, cellW, header);
+        ctx.fillStyle = bright;
+        ctx.fillRect(x, y, 3, header);
+        const cy = y + header / 2;
+        if (cellW >= 84) text(title, x + font, cy, font, bright, 'left', 'middle', true);
+        if (cellW > (title.length + value.length) * font * 0.64 + 3 * font) {
+          text(value, x + cellW - font, cy, font, mid, 'right', 'middle');
+        }
+        return { x, y: y + header, w: cellW, h: cellH - header };
       };
+      const specRect = panel(0, 0, '01 SPECTRUM', peakHz ? peakHz + ' Hz' : '— Hz');
+      const depthRect = panel(1, 0, '02 WATERFALL', (WATERFALL_LEN / (20 * s.speed)).toFixed(2) + ' s');
+      const sgramRect = panel(0, 1, '03 SPECTROGRAM', (5 / s.speed).toFixed(1) + ' s');
+      const win = Math.floor(1024 / Math.max(0.5, s.scale));
+      const scopeRect = panel(1, 1, '04 SCOPE', (1000 * win / sampleRate).toFixed(1) + ' ms');
 
       const dottedLine = (x1: number, y1: number, x2: number, y2: number) => {
         ctx.beginPath();
@@ -180,34 +191,24 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
 
       const strokeGlow = (path: Path2D) => {
         ctx.strokeStyle = glow;
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 4 + flash * 3;
         ctx.stroke(path);
         ctx.strokeStyle = bright;
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = 1.35 + flash * 0.55;
         ctx.stroke(path);
       };
 
-      const footer = (r: Rect) => {
-        text(
-          `PK: ${String(Math.round(smPeakHz))}HZ  LVL: ${String(Math.round(smLevel * 100))}%`,
-          r.x + r.w / 2,
-          r.y + r.h - 18,
-          9,
-          mid,
-          'center'
-        );
-        text(
-          `RES: ${Math.round(r.w)}X${Math.round(r.h)} / RATIO: ${(r.w / r.h).toFixed(2)}`,
-          r.x + r.w / 2,
-          r.y + r.h - 7,
-          9,
-          dim,
-          'center'
-        );
+      const axis = (r: Rect) => {
+        if (r.w < 112 || r.h < 55) return;
+        for (const [i, label] of ['20', '100', '1k', '10k', '20k'].entries()) {
+          if (r.w < 26 * font && i === 3) continue;
+          const u = Math.log([20, 100, 1000, 10000, 20000][i] / FREQ_MIN) / Math.log(FREQ_MAX / FREQ_MIN);
+          text(label, r.x + 5 + u * (r.w - 10), r.y + r.h - 6, font * 0.89, mid,
+            i === 0 ? 'left' : i === 4 ? 'right' : 'center');
+        }
       };
 
       // ============ Panel 1 (top-left): 2D spectrum ============
-      frame(specRect);
       ctx.save();
       ctx.beginPath();
       ctx.rect(specRect.x + 1, specRect.y + 1, specRect.w - 2, specRect.h - 2);
@@ -227,8 +228,9 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
         }
         ctx.setLineDash([]);
 
-        const baseY = r.y + r.h - 26;
-        const N = 160;
+        const baseY = r.y + r.h - (r.h < 55 ? 3 : font * 1.9);
+        const N = peaks.length;
+        const hold = new Path2D();
         const path = new Path2D();
         const outline = new Path2D();
         path.moveTo(r.x, baseY);
@@ -236,7 +238,10 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
           const u = i / (N - 1);
           const v = Math.min(1, sampleFreq(u) * s.sensitivity);
           const x = r.x + u * r.w;
-          const y = baseY - Math.min(r.h - 30, v * r.h * 0.72 * s.scale);
+          const height = Math.min(1, v * s.scale) * (baseY - r.y - 5);
+          const y = baseY - height;
+          peaks[i] = Math.max(height, peaks[i] - delta * r.h * 0.21);
+          hold.lineTo(x, baseY - peaks[i]);
           path.lineTo(x, y);
           if (i === 0) outline.moveTo(x, y);
           else outline.lineTo(x, y);
@@ -244,25 +249,21 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
         path.lineTo(r.x + r.w, baseY);
         path.closePath();
         const grad = ctx.createLinearGradient(0, r.y, 0, baseY);
-        grad.addColorStop(0, `hsla(${hue}, 100%, 45%, 0.4)`);
+        grad.addColorStop(0, `hsla(${hue}, 100%, 51%, ${0.42 + flash * 0.32})`);
         grad.addColorStop(1, `hsla(${hue}, 100%, 35%, 0.05)`);
         ctx.fillStyle = grad;
         ctx.fill(path);
         strokeGlow(outline);
 
-        text('-30DB', r.x + 6, r.y + 12, 9, dim);
-        text('-100DB', r.x + 6, baseY - 4, 9, dim);
-        ctx.shadowColor = bright;
-        ctx.shadowBlur = 5;
-        text(`SPAN: ${(s.scale * 4.5).toFixed(1)}X   SMTH: 50%`, r.x + 10, r.y + 30, 10, bright);
-        text(`GAIN: ${s.sensitivity.toFixed(1)}X   GATE: 100%`, r.x + 10, r.y + 44, 10, bright);
-        ctx.shadowBlur = 0;
-        footer(r);
+        ctx.setLineDash([2, 4]);
+        ctx.strokeStyle = mid;
+        ctx.lineWidth = 1;
+        ctx.stroke(hold);
+        axis(r);
       }
       ctx.restore();
 
       // ============ Panel 2 (top-right): 3D depth trace ============
-      frame(depthRect);
       ctx.save();
       ctx.beginPath();
       ctx.rect(depthRect.x + 1, depthRect.y + 1, depthRect.w - 2, depthRect.h - 2);
@@ -270,8 +271,8 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
       {
         const r = depthRect;
         const cx = r.x + r.w / 2;
-        const frontY = r.y + r.h - 32;
-        const depthH = r.h * 0.5;
+        const frontY = r.y + r.h - font;
+        const depthH = r.h * 0.64;
         const rowGeom = (t: number) => ({
           y: frontY - t * depthH,
           halfW: (r.w * 0.46) * (1 - t * 0.45),
@@ -306,7 +307,7 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
             const u = i / (WATERFALL_POINTS - 1);
             const v = Math.min(1, frameData[i] * s.sensitivity);
             const x = cx - gm.halfW + u * gm.halfW * 2;
-            const y = gm.y - v * r.h * 0.32 * s.scale * gm.depthScale;
+            const y = gm.y - Math.min(1.7, v * s.scale) * r.h * 0.45 * gm.depthScale;
             poly.lineTo(x, y);
             if (i === 0) ridge.moveTo(x, y);
             else ridge.lineTo(x, y);
@@ -323,18 +324,10 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
             ctx.stroke(ridge);
           }
         }
-
-        ctx.shadowColor = bright;
-        ctx.shadowBlur = 5;
-        text(`FOV: ${(0.5 * s.scale).toFixed(2)}   ROT: 0°`, r.x + 10, r.y + 30, 10, bright);
-        text(`HGT: ${(2.3 * s.scale).toFixed(1)}    SPN: ${WATERFALL_LEN}`, r.x + 10, r.y + 44, 10, bright);
-        ctx.shadowBlur = 0;
-        footer(r);
       }
       ctx.restore();
 
       // ============ Panel 3 (bottom-left): scrolling spectrogram ============
-      frame(sgramRect);
       {
         const r = sgramRect;
         const targetW = Math.max(1, Math.round((r.w - 2) * dpr));
@@ -345,7 +338,7 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
           spectroAccum = 0;
         }
         if (sctx) {
-          spectroAccum += delta * 60 * s.speed * dpr;
+          spectroAccum += delta * targetW * s.speed / 5;
           let cols = Math.floor(spectroAccum);
           spectroAccum -= cols;
           cols = Math.min(cols, spectroCanvas.width);
@@ -359,7 +352,7 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
               const u = 1 - c / (SPECTRO_CELLS - 1);
               const v = Math.min(1, sampleFreq(u) * s.sensitivity);
               if (v < 0.02) continue;
-              const l = 4 + 56 * Math.pow(v, 1.5);
+              const l = 4 + 76 * Math.pow(v, 1.5);
               sctx.fillStyle = `hsla(${hue}, 100%, ${l.toFixed(0)}%, ${(0.15 + v * 0.85).toFixed(2)})`;
               sctx.fillRect(spectroCanvas.width - cols, c * cellH, cols, Math.ceil(cellH));
             }
@@ -371,18 +364,14 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
         ctx.beginPath();
         ctx.rect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
         ctx.clip();
-        text('20KHZ', r.x + 6, r.y + 12, 9, dim);
-        text('20HZ', r.x + 6, r.y + r.h - 7, 9, dim);
-        ctx.shadowColor = bright;
-        ctx.shadowBlur = 5;
-        text(`GAIN: ${s.sensitivity.toFixed(1)}X   DECAY: 50%`, r.x + 10, r.y + 30, 10, bright);
-        text(`SPD: ${s.speed.toFixed(1)}X    THR: -60DB`, r.x + 10, r.y + 44, 10, bright);
-        ctx.shadowBlur = 0;
+        if (r.h > 60) {
+          text('20 kHz', r.x + 6, r.y + font + 5, font, bright);
+          text('20 Hz', r.x + 6, r.y + r.h - 7, font, bright);
+        }
         ctx.restore();
       }
 
       // ============ Panel 4 (bottom-right): oscilloscope ============
-      frame(scopeRect);
       ctx.save();
       ctx.beginPath();
       ctx.rect(scopeRect.x + 1, scopeRect.y + 1, scopeRect.w - 2, scopeRect.h - 2);
@@ -400,7 +389,6 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
         dottedLine(r.x, cy, r.x + r.w, cy);
 
         // Zero-crossing trigger for a stable trace; scale acts as horizontal zoom
-        const win = Math.floor(1024 / Math.max(0.5, s.scale));
         let start = 0;
         for (let i = 0; i < timeData.length - win - 1; i++) {
           if (timeData[i] <= 128 && timeData[i + 1] > 128) {
@@ -419,221 +407,86 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
         }
         strokeGlow(trace);
 
-        text('+1.0V', r.x + 6, r.y + 12, 9, dim);
-        text('-1.0V', r.x + 6, r.y + r.h - 26, 9, dim);
-        ctx.shadowColor = bright;
-        ctx.shadowBlur = 5;
-        text(`ZOOM: ${(s.scale * 3).toFixed(1)}X   HOLD: OFF`, r.x + 10, r.y + 30, 10, bright);
-        text(`AMP: ${s.sensitivity.toFixed(1)}X    OFFS: 0.00V`, r.x + 10, r.y + 44, 10, bright);
-        ctx.shadowBlur = 0;
-        footer(r);
+        for (let i = 1; i < 60; i++) {
+          const len = i % 5 === 0 ? 4 : 1.5;
+          ctx.fillStyle = dim;
+          ctx.fillRect(r.x + r.w * i / 60, cy - len, 1, len * 2);
+        }
       }
       ctx.restore();
 
-      // ============ Side panel: hardware chrome ============
-      frame(sideRect);
-      {
-        const r = sideRect;
-        const pad = 12;
-        const innerX = r.x + pad;
-        const innerW = r.w - pad * 2;
-
-        // Clamped section heights with fixed gaps; the knob+fader zone absorbs leftover height
-        const titleH = Math.min(48, Math.max(30, r.h * 0.08));
-        const modesBlockH = 18 + 6 + 18;
-        const inputBlockH = 10 + 22;
-        const vuH = Math.min(180, Math.max(60, r.h * 0.2));
-        const abcH = 20;
-        const saveH = 20;
-        const gap = 14;
-        const knobAreaH = Math.max(
-          120,
-          r.h - pad * 2 - titleH - modesBlockH - inputBlockH - vuH - abcH - saveH - gap * 6
-        );
-        let y = r.y + pad;
-        ctx.strokeStyle = mid;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(innerX + 0.5, y + 0.5, innerW, titleH);
-        ctx.strokeStyle = dim;
-        ctx.strokeRect(innerX + 3.5, y + 3.5, innerW - 6, titleH - 6);
-        ctx.shadowColor = bright;
-        ctx.shadowBlur = 6;
-        text('S U N G A L I Z E R', innerX + innerW / 2, y + titleH / 2 - 3, 12, bright, 'center', 'middle', true);
-        ctx.shadowBlur = 0;
-        text('AUDIO ANALYZER MK-II', innerX + innerW / 2, y + titleH - 6, 6, dim, 'center');
-        y += titleH + gap;
-
-        // Mode buttons + swatches
-        const modeH = 18;
-        const modes = ['SPECTRUM', 'DEPTH', 'TRACE', 'SCOPE', 'QUAD'];
-        const mw = (innerW - 4 * 3) / 5;
-        modes.forEach((mode, i) => {
-          const bx = innerX + i * (mw + 3);
-          if (mode === 'QUAD') {
-            ctx.fillStyle = mid;
-            ctx.fillRect(bx, y, mw, modeH);
-            text(mode, bx + mw / 2, y + modeH / 2 + 1, 7, bg, 'center', 'middle', true);
-          } else {
-            ctx.strokeStyle = dim;
-            ctx.strokeRect(bx + 0.5, y + 0.5, mw - 1, modeH - 1);
-            text(mode, bx + mw / 2, y + modeH / 2 + 1, 6.5, mid, 'center', 'middle');
-          }
-        });
-        y += modeH + 6;
-        const swW = (innerW - 6 * 2) / 3;
-        ctx.fillStyle = mid;
-        ctx.fillRect(innerX + 3, y + 3, swW - 6, 12);
-        ctx.fillStyle = `hsl(${(hue + 130) % 360}, 100%, 45%)`;
-        ctx.fillRect(innerX + swW + 6 + 3, y + 3, swW - 6, 12);
-        for (let i = 0; i < 3; i++) {
-          ctx.strokeStyle = dim;
-          ctx.strokeRect(innerX + i * (swW + 6) + 0.5, y + 0.5, swW - 1, 17);
-        }
-        text('+', innerX + 2 * (swW + 6) + swW / 2, y + 10, 10, mid, 'center', 'middle');
-        y += 18 + gap;
-
-        // Input box with blinking LIVE indicator
-        text('INPUT', innerX, y + 4, 8, bright);
-        const liveOn = Math.sin(phase * 3) > -0.6;
-        ctx.fillStyle = liveOn ? bright : faint;
-        ctx.fillRect(innerX + innerW - 34, y - 3, 7, 7);
-        text('LIVE', innerX + innerW, y + 4, 8, liveOn ? bright : dim, 'right');
-        y += 10;
-        const inputH = 22;
-        ctx.strokeStyle = dim;
-        ctx.strokeRect(innerX + 0.5, y + 0.5, innerW - 1, inputH - 1);
-        text('STREAM HOST', innerX + 8, y + inputH / 2 + 1, 9, mid, 'left', 'middle');
-        text('▾', innerX + innerW - 10, y + inputH / 2 + 1, 9, mid, 'right', 'middle');
-        y += inputH + gap;
-
-        // VU meter
-        ctx.strokeStyle = mid;
-        ctx.strokeRect(innerX + 0.5, y + 0.5, innerW, vuH);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(innerX + 1, y + 1, innerW - 2, vuH - 2);
-        ctx.clip();
-        {
-          const cx = innerX + innerW / 2;
-          const cy = y + vuH - 10;
-          const R = Math.min(vuH * 0.85, innerW * 0.42);
-          const angleOf = (v: number) => -0.9 + v * 1.8;
-          const vuLabels = ['-40', '-20', '-10', '-5', '0', '+3'];
-          for (let i = 0; i <= 24; i++) {
-            const v = i / 24;
-            const a = angleOf(v);
-            const major = i % 4 === 0 || i === 24;
-            const r1 = R - (major ? 8 : 4);
-            ctx.strokeStyle = v > 0.8 ? red : mid;
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(cx + r1 * Math.sin(a), cy - r1 * Math.cos(a));
-            ctx.lineTo(cx + R * Math.sin(a), cy - R * Math.cos(a));
-            ctx.stroke();
-          }
-          vuLabels.forEach((lbl, i) => {
-            const a = angleOf(i / (vuLabels.length - 1));
-            text(lbl, cx + (R - 15) * Math.sin(a), cy - (R - 15) * Math.cos(a), 7, dim, 'center', 'middle');
-          });
-          text('VU', cx, cy - R * 0.3, 11, bright, 'center', 'middle', true);
-          const na = angleOf(Math.min(1, vuNeedle)) + Math.sin(phase * 7) * 0.01;
-          const needle = new Path2D();
-          needle.moveTo(cx, cy);
-          needle.lineTo(cx + R * 0.95 * Math.sin(na), cy - R * 0.95 * Math.cos(na));
-          strokeGlow(needle);
-          ctx.fillStyle = bright;
-          ctx.beginPath();
-          ctx.arc(cx, cy, 3, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-        y += vuH + gap;
-
-        // Knobs (left, 2x2) + fader (right); positions derived from the global sliders
+      // The hardware strip has a fixed faceplate layout. At phone widths
+      // the four live plots take the full width instead.
+      if (!compact) {
+        const x = w - m - sideW;
+        const H = h - 2 * m;
+        const cx = x + sideW / 2;
+        const size = Math.min(sideW / 16, H / 39);
+        const pad = size;
         ctx.strokeStyle = dim;
         ctx.lineWidth = 1;
-        ctx.strokeRect(innerX + 0.5, y + 0.5, innerW, knobAreaH);
-        const knobW = innerW * 0.62;
-        const knobs: [string, number][] = [
-          ['WEIGHT', normSensitivity(s.sensitivity)],
-          ['X-DIV', normScale(s.scale)],
-          ['DATA', smLevel],
-          ['Y-DIV', normSpeed(s.speed)],
-        ];
-        // Knob block is capped so tall viewports grow the fader, not the knob spacing
-        const blockH = Math.min(knobAreaH, 340);
-        const blockTop = y + (knobAreaH - blockH) * 0.35;
-        const kr = Math.min(knobW / 5.2, blockH / 6.5);
-        knobs.forEach(([label, norm], i) => {
-          const col = i % 2;
-          const row = Math.floor(i / 2);
-          const kx = innerX + knobW * (0.28 + col * 0.5);
-          const ky = blockTop + blockH * (0.24 + row * 0.5);
-          ctx.strokeStyle = mid;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(kx, ky, kr, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.strokeStyle = faint;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.arc(kx, ky, kr + 3, 0, Math.PI * 2);
-          ctx.stroke();
-          const ka = (-135 + norm * 270) * (Math.PI / 180);
-          ctx.strokeStyle = bright;
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(kx + kr * 0.35 * Math.sin(ka), ky - kr * 0.35 * Math.cos(ka));
-          ctx.lineTo(kx + kr * 0.95 * Math.sin(ka), ky - kr * 0.95 * Math.cos(ka));
-          ctx.stroke();
-          text(label, kx, ky + kr + 12, 7, mid, 'center');
-        });
-
-        // Fader track: handle follows sensitivity
-        const fx = innerX + innerW - 22;
-        const ft = y + 6;
-        const fh = knobAreaH - 12;
-        ctx.strokeStyle = dim;
-        ctx.strokeRect(fx - 6 + 0.5, ft + 0.5, 12, fh);
-        ctx.strokeStyle = faint;
-        ctx.lineWidth = 1;
-        for (let i = 0; i <= 8; i++) {
-          const ty = ft + (fh * i) / 8;
-          dottedLine(fx - 12, ty, fx - 8, ty);
-          dottedLine(fx + 8, ty, fx + 12, ty);
+        ctx.strokeRect(x + 0.5, m + 0.5, sideW - 1, H - 1);
+        text('S U N G A L I Z E R', cx, m + H * 0.055, size * 1.14, bright, 'center', 'middle', true);
+        text('AUDIO ANALYZER  MK–II', cx, m + H * 0.097, size * 0.74, mid, 'center', 'middle');
+        const top = m + H * 0.14;
+        const cy = m + H * 0.41;
+        const R = Math.min(sideW * 0.46, H * 0.238);
+        ctx.fillStyle = faint;
+        ctx.fillRect(x + pad, top, sideW - pad * 2, H * 0.3);
+        for (let i = 0; i <= 30; i++) {
+          const a = i / 15 - 1;
+          const major = i % 5 === 0;
+          const r = R - size * (major ? 0.63 : 0.28);
+          ctx.strokeStyle = i >= 25 ? red : mid;
+          dottedLine(cx + r * Math.sin(a), cy - r * Math.cos(a), cx + R * Math.sin(a), cy - R * Math.cos(a));
+          if (major) text(String(i * 1.2 - 36), cx + (R - size * 1.3) * Math.sin(a),
+            cy - (R - size * 1.3) * Math.cos(a), size * 0.66, bright, 'center', 'middle');
         }
-        ctx.strokeStyle = mid;
-        dottedLine(fx, ft, fx, ft + fh);
-        const fy = ft + (1 - normSensitivity(s.sensitivity)) * (fh - 14) + 2;
+        text('dBFS', cx, cy - R * 0.27, size * 0.8, bright, 'center', 'middle', true);
+        const needle = new Path2D();
+        needle.moveTo(cx, cy);
+        needle.lineTo(cx + R * Math.sin(2 * vuNeedle - 1), cy - R * Math.cos(2 * vuNeedle - 1));
+        strokeGlow(needle);
+
         ctx.fillStyle = bright;
-        ctx.fillRect(fx - 9, fy, 18, 4);
-        ctx.fillRect(fx - 9, fy + 6, 18, 4);
-        y += knobAreaH + gap;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+        ctx.fill();
 
-        // A / B / C preset buttons (A active)
-        const aw = (innerW - 6 * 2) / 3;
-        ['A', 'B', 'C'].forEach((lbl, i) => {
-          const bx = innerX + i * (aw + 6);
-          if (i === 0) {
-            ctx.fillStyle = mid;
-            ctx.fillRect(bx, y, aw, abcH);
-            text(lbl, bx + aw / 2, y + abcH / 2 + 1, 9, bg, 'center', 'middle', true);
-          } else {
-            ctx.strokeStyle = dim;
-            ctx.strokeRect(bx + 0.5, y + 0.5, aw - 1, abcH - 1);
-            text(lbl, bx + aw / 2, y + abcH / 2 + 1, 9, mid, 'center', 'middle');
+        const labels = ['GAIN', 'SCALE', 'SPEED', 'LEVEL'];
+        const values = [normSensitivity(s.sensitivity), normScale(s.scale), normSpeed(s.speed), smLevel];
+        const radius = Math.min(sideW * 0.127, H * 0.067);
+        for (let i = 0; i < 4; i++) {
+          const kx = x + sideW * (i % 2 ? 0.73 : 0.27);
+          const ky = m + H * (i < 2 ? 0.555 : 0.76);
+          const start = -Math.PI * 1.25;
+          const end = start + Math.PI * 1.5 * values[i];
+          ctx.lineWidth = 1;
+          ctx.strokeStyle = dim;
+          for (let j = 0; j <= 10; j++) {
+            const a = start + j * Math.PI * 0.15;
+            const dx = Math.cos(a), dy = Math.sin(a);
+            dottedLine(kx + dx * (radius + 5), ky + dy * (radius + 5),
+              kx + dx * (radius + 8), ky + dy * (radius + 8));
           }
-        });
-        y += abcH + gap;
-
-        // SAVE / LOAD
-        const sw = (innerW - 6) / 2;
-        const saveBlink = Math.sin(phase * 2) > 0.9;
-        ctx.strokeStyle = dim;
-        ctx.strokeRect(innerX + 0.5, y + 0.5, sw - 1, saveH - 1);
-        ctx.strokeRect(innerX + sw + 6 + 0.5, y + 0.5, sw - 1, saveH - 1);
-        text('SAVE', innerX + sw / 2, y + saveH / 2 + 1, 8, saveBlink ? bright : mid, 'center', 'middle');
-        text('LOAD', innerX + sw + 6 + sw / 2, y + saveH / 2 + 1, 8, mid, 'center', 'middle');
+          ctx.beginPath();
+          ctx.arc(kx, ky, radius, 0, 2 * Math.PI);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(kx, ky, radius + 3, start, end);
+          ctx.strokeStyle = mid;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          dottedLine(kx, ky, kx + Math.cos(end) * radius, ky + Math.sin(end) * radius);
+          text(labels[i], kx, ky + radius + size * 1.36, size * 0.82, bright, 'center');
+        }
+        const segment = (sideW - pad * 2) / 24;
+        for (let i = 0; i < 24; i++) {
+          ctx.fillStyle = i / 24 < smLevel ? (i > 19 ? red : bright) : faint;
+          ctx.fillRect(x + pad + i * segment, m + H * 0.894, segment * 0.76, size);
+        }
+        text((sampleRate / 1000).toFixed(1) + ' kHz', x + pad, m + H * 0.97, size * 0.82, mid);
+        text('FFT ' + FFT_SIZE, x + sideW - pad, m + H * 0.97, size * 0.82, mid, 'right');
       }
 
       // ============ CRT overlay ============
@@ -642,9 +495,9 @@ const Sungalizer: VisualizerFactory = ({ container, dpr: initialDpr }) => {
         ctx.fillRect(0, sy, w, 1.5);
       }
       if (!vignette) {
-        vignette = ctx.createRadialGradient(w / 2, h / 2, h * 0.4, w / 2, h / 2, w * 0.8);
+        vignette = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.4, w / 2, h / 2, Math.hypot(w, h) * 0.63);
         vignette.addColorStop(0, 'rgba(0,0,0,0)');
-        vignette.addColorStop(1, 'rgba(0,0,0,0.75)');
+        vignette.addColorStop(1, 'rgba(0,0,0,0.48)');
       }
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, w, h);
