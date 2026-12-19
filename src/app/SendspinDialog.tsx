@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { X } from 'lucide-react';
+import { normalizeSendspinUrl } from '../audio/sources/sendspinState';
 import type { SkinDefinition } from '../skins';
 import ModalDialog from './ModalDialog';
 
@@ -26,15 +27,16 @@ export default function SendspinDialog({ skin, setShowSendspinDialog, sendspinUr
         </button>
       </div>
       <label htmlFor={inputId} className={`block ${skin.dialogText}`}>
-        Enter the URL of your Sendspin server to stream synchronized audio.
+        Enter your Sendspin server address. Bare hostnames use HTTPS.
       </label>
       <input
         id={inputId}
         type="url"
         value={sendspinUrl}
         onChange={e => setSendspinUrl(e.target.value)}
+        onBlur={e => setSendspinUrl(normalizeSendspinUrl(e.target.value))}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && sendspinUrl && !sendspinConnecting) {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && sendspinUrl.trim() && !sendspinConnecting) {
             startSendspin();
           }
         }}
@@ -53,7 +55,7 @@ export default function SendspinDialog({ skin, setShowSendspinDialog, sendspinUr
         <button
           type="button"
           onClick={() => startSendspin()}
-          disabled={!sendspinUrl || sendspinConnecting}
+          disabled={!sendspinUrl.trim() || sendspinConnecting}
           className={skin.dialogButtonPrimary}
         >
           {sendspinConnecting ? 'Connecting…' : 'Connect'}

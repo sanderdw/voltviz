@@ -16,6 +16,7 @@
  * URL parameters for tuning and thumbnails: `?shot=stage|house|dancer|left|right|lamp|side|sky`,
  * `?act=grove|palace|sea|night` and `?cast=1..5` hold a camera, a set and the number of puppets.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import type { VisualizerFactory } from '../runtime/types';
 import { avg, beatHit, beatStrength } from '../lib/audio';
@@ -1698,7 +1699,11 @@ const smooth = (t: number) => { const x = clamp(t); return x * x * (3 - 2 * x); 
 const LampTheatre: VisualizerFactory = async ({ container, metadata }) => {
   const params = new URLSearchParams(location.search);
   const lockAct = ACT_NAMES.find(a => a === params.get('act'));
-  const lockShot = SHOT_NAMES.find(a => a === params.get('shot'));
+  const views = createCamera(SHOT_NAMES, params.get('shot'), () => shot, (_, name) => {
+    wish = null;
+    shotBeats = 0;
+    if (name && name !== shot) enterShot(name);
+  });
   const lockCast = Number(params.get('cast')) || 0;
 
   const product = { textures: [] as string[] };
@@ -1894,7 +1899,7 @@ const LampTheatre: VisualizerFactory = async ({ container, metadata }) => {
   interface Stage { act: Act; props: Prop[]; on: boolean; there: number }
   let sets: Stage[] = [{ act, props: scenery(act, hallW, hallH, figure()), on: true, there: 0 }];
   let warm = [...ACTS[act].warm], edge = [...ACTS[act].edge];
-  let actAge = 0, castN = lockCast || 1, castWait = 0, shot: ShotName = lockShot ?? 'stage', shotBeats = 0, shotAge = 0, shotSide = 1, wish: ShotName | null = null;
+  let actAge = 0, castN = lockCast || 1, castWait = 0, shot: ShotName = views.held ?? 'stage', shotBeats = 0, shotAge = 0, shotSide = 1, wish: ShotName | null = null;
   const lamp = { x: new Spring(0, 2.1, 0.12), y: new Spring(0.12, 3, 0.4), z: new Spring(LAMP_Z, 5, 0.55) };
   const look = { x: 0, y: 0, h: 1, yaw: 0, pitch: 0 };
   let crowd = 0, shake = 0, time = 0, flare = 0, title = metadata?.title;
@@ -2051,21 +2056,29 @@ const LampTheatre: VisualizerFactory = async ({ container, metadata }) => {
     sets.push({ act, props: scenery(act, hallW, hallH, figure()), on: true, there: 0 });
   }
   function cut(to?: ShotName) {
-    if (lockShot) return;
+    if (views.held) return;
     const m = M0, calm = m.energy < 0.18 || full < 0.2;
     const seen = (r: Role) => who(r).there > 0.8;
     const ok = SHOT_NAMES.filter(n => n !== shot && (!calm || SHOTS[n].calm) && (n !== 'left' || seen(ACTS[act].left)) && (n !== 'right' || seen(ACTS[act].right)) && (n !== 'sky' || seen('dragon')));
     // every other shot is a wide one
-    shot = to ?? (shot !== 'stage' && Math.random() < 0.6 ? 'stage' : ok[Math.floor(Math.random() * ok.length)]);
+    enterShot(to ?? (shot !== 'stage' && Math.random() < 0.6 ? 'stage' : ok[Math.floor(Math.random() * ok.length)]));
+  }
+  function enterShot(name: ShotName) {
+    shot = name;
     shotBeats = 0; shotAge = 0; shotSide = Math.random() < 0.5 ? 1 : -1;
     const v = frameShot();
     Object.assign(look, v);
+  }
+  function subject(): Role | undefined {
+    if (shot === 'left' || shot === 'right') return ACTS[act][shot];
+    if (shot === 'sky') return 'dragon';
+    if (shot === 'dancer') return 'dancer';
   }
   function frameShot() {
     const s = SHOTS[shot], cover = Math.min(hallH * 0.93, (hallW * 0.95) / aspect), push = smooth(shotAge / 30);
     const fit = (w: number, h: number) => Math.min(Math.max(h, Math.min(w, hallW * 0.9) / aspect), hallH * 1.3);
     const v = { x: 0, y: 0, h: cover * (1 - 0.06 * push), yaw: s.yaw * shotSide, pitch: s.pitch };
-    const a = who(shot === 'left' ? ACTS[act].left : shot === 'right' ? ACTS[act].right : shot === 'sky' ? 'dragon' : 'dancer');
+    const a = who(subject() ?? 'dancer');
     if (shot === 'stage') { v.y = -0.02; v.x = 0.05 * Math.sin(shotAge * 0.11) * hallW * 0.4; v.yaw = 0.05 * Math.sin(shotAge * 0.13); }
     else if (shot === 'house') { v.h = Math.max(hallH * 1.36, (hallW * 1.22) / aspect) * (1 - 0.07 * push); v.y = -0.04; }
     else if (shot === 'lamp') { v.h = fit(s.w, s.h) * (1 - 0.1 * push); v.x = lamp.x.x * 0.6; v.y = 0.2; }
@@ -2101,9 +2114,11 @@ const LampTheatre: VisualizerFactory = async ({ container, metadata }) => {
 
     const { left, right } = ACTS[act], order: Role[] = act === 'sea' ? ['dancer', right, 'dragon', 'crane', left] : act === 'night' ? ['dancer', left, 'crane', right, 'dragon'] : ['dancer', right, left, 'crane', 'dragon'];
     const n = lockCast || castN, floor = -hallH + 0.135 + (act === 'sea' ? 0.02 : 0), tall = hallH > 1.3;
+    // Auto cuts only to visible actors. A viewer can also request one waiting in the wings.
+    const featured = views.held && !lockCast && !asleep ? subject() : undefined;
     for (const a of company) {
       const r = a.role as Role, i = order.indexOf(r);
-      const want = i >= 0 && i < n;
+      const want = r === featured || (i >= 0 && i < n);
       if (want && !a.on && a.there < 0.02) { // it comes from its own side
         a.face = r === right || (r === 'crane' && Math.random() < 0.5) ? -1 : 1;
         a.turn.x = a.face > 0 ? 0 : Math.PI;
@@ -2203,10 +2218,11 @@ const LampTheatre: VisualizerFactory = async ({ container, metadata }) => {
     pxPerUnit = outH / (2 * look.h);
   }
 
-  cut(lockShot ?? 'stage');
+  cut(views.held ?? 'stage');
   let born = 0;
 
   return app.instance({
+    camera: views,
     resize: build,
     metadata(md) {
       if (md?.title && md.title !== title) { if (title) changeAct(); title = md.title; }

@@ -1,5 +1,40 @@
 import { describe, expect, it, vi } from 'vitest';
-import { pickDropShot } from '../../src/visualizers/lib/shots';
+import { createCamera, pickDropShot } from '../../src/visualizers/lib/shots';
+
+describe('camera selection', () => {
+  it('uses the renderer’s shot order and reports its live view while on Auto', () => {
+    let active = 'stage';
+    const change = vi.fn();
+    const camera = createCamera([{ name: 'stage' }, { name: 'rim' }], 'missing', () => active, change);
+    expect(camera.views).toEqual(['stage', 'rim']);
+    expect(camera.held).toBeUndefined();
+    expect(camera.index).toBe(-1);
+    active = 'rim';
+    expect(camera.current).toBe('rim');
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it('applies a shared view once and makes the new lock visible before each cut', () => {
+    const changes: (string | undefined)[] = [];
+    let active = 'low';
+    const camera = createCamera(['stage', 'low'], 'low', () => active, (index, name) => {
+      expect(camera.index).toBe(index);
+      changes.push(camera.held);
+      if (name) active = name;
+    });
+    expect(camera.index).toBe(1);
+    camera.select('low');
+    expect(changes).toEqual([]);
+    camera.select('stage');
+    camera.select('stage');
+    expect(camera.current).toBe('stage');
+    camera.select(null);
+    camera.select(null);
+    expect(changes).toEqual(['stage', undefined]);
+    expect(camera.current).toBe('stage');
+    expect(camera.held).toBeUndefined();
+  });
+});
 
 describe('drop cameras', () => {
   const shots = ['top', 'near', 'tilt', 'skim', 'under'].map(name => ({ name }));

@@ -16,6 +16,7 @@
  * geometry (colour, normal, depth) → occlusion and shadows → haze → light → temporal antialiasing
  * up to the screen's resolution → depth of field → arcs → afterglow → bloom and flare → final.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { BAKE_RANGE, buildHall, EARTH, EARTH_R, GLOBE, MAT, type Part, rail, ROD_RADIUS, ROD_TOP, TORUS } from '../lib/concertHall';
@@ -1398,10 +1399,15 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
   // --- animation state -------------------------------------------------------------------------
   // `?shot=<name>` holds one shot, `?gas=<name>` one gas (tuning, preview capture).
   const params = new URLSearchParams(window.location.search);
-  const locked = SHOTS.findIndex(s => s.name === params.get('shot'));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = shotTime = 0;
+    pendingCut = -1;
+    cutFade = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
   const lockedGas = GASES.findIndex(g => g.name === params.get('gas'));
 
-  let shotIdx = Math.max(0, locked), shotTime = 0, beatsInShot = 0, mirror = 1, move = 0, cutFade = 0, pendingCut = -1;
+  let shotIdx = Math.max(0, views.index), shotTime = 0, beatsInShot = 0, mirror = 1, move = 0, cutFade = 0, pendingCut = -1;
   let quick = 0;
   let gas = Math.max(0, lockedGas), gasFrom = gas, gasMix = 1;
   let energy = 0, levelS = 0, pulse = 0, flash = 0, shake = 0, surge = 0, eye = 1, lamps = 1, arcPower = 0;
@@ -1493,7 +1499,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
     quick = 16;
     lichtenberg(1);
     if (lockedGas < 0) { gasFrom = gas; gas = (gas + 1 + Math.floor(rnd(0, GASES.length - 1))) % GASES.length; gasMix = 0; }
-    if (locked < 0) enterShot(nextShot(false, 'crown')); // the crown and the burnt figure are too much at once
+    if (!views.held) enterShot(nextShot(false, 'crown')); // the crown and the burnt figure are too much at once
     hit('kick', 1, true);
   }
 
@@ -1540,7 +1546,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
         beatsInShot++;
         hit('kick', 0.55 + 0.45 * p, one && beatsInShot > 1 && energy > 0.3);
         if (back && audio.onsets.snare.since < 0.06) hit('snare', 0.7 * p, false);
-        if (locked < 0) {
+        if (!views.held) {
           const hold = quick > 0 ? 4 : shot().name === 'rim' || shot().name === 'impact' ? 8 : energy > 0.45 ? 16 : 24;
           if (beatsInShot >= (one ? hold : hold + 4)) enterShot(nextShot(false)); // on the bar, or a bar late
         }
@@ -1579,7 +1585,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
       }
     }
 
-    if (locked < 0) {
+    if (!views.held) {
       // calm passages: a dissolve through black now and then
       if (calm) quick = 0;
       if (pendingCut < 0 && calm && shotTime > 16 / Math.max(0.3, speed)) pendingCut = nextShot(true);
@@ -1877,6 +1883,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {

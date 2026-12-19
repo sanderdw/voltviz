@@ -20,6 +20,7 @@
  * `?sky=gold|rose|ember|blue|moon|dawn` and `?form=ribbon|ball|ring|roost` hold a camera, a time of
  * day and a shape.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import type { VisualizerFactory } from '../runtime/types';
 import { avg, beatHit, beatStrength } from '../lib/audio';
@@ -836,7 +837,10 @@ function createState(gl: GL): State {
 
 const Murmuration: VisualizerFactory = async ({ container, metadata }) => {
   const params = new URLSearchParams(location.search);
-  const lockShot = SHOT_NAMES.find(a => a === params.get('shot'));
+  const views = createCamera(SHOT_NAMES, params.get('shot'), () => shot, (_, name) => {
+    shotBeats = shotAge = 0;
+    if (name && name !== shot) cut(name);
+  });
   const lockSky = LOOK_NAMES.findIndex(a => a === params.get('sky'));
   const lockForm = FORM_NAMES.find(a => a === params.get('form'));
 
@@ -1006,7 +1010,7 @@ const Murmuration: VisualizerFactory = async ({ container, metadata }) => {
   let wave = 0, split = 0, splitAt = 4, ball = 0, ballT = 0, ring = 0, ringT = 0, formAge = 0, fill = 0.6, share = 0.6, tight = 1, gust = 0, sails = 0.3;
   let day = lockSky >= 0 ? lockSky : 1, hurry = 0;
   const hawk = { p: [40, 110, 190] as V3, v: [10, 0, 0] as V3, fear: 0, prey: 4, dive: 0 };
-  let shot: ShotName = lockShot ?? 'wide', shotBeats = 0, shotAge = 0, wetness = 0.2;
+  let shot: ShotName = views.held ?? 'wide', shotBeats = 0, shotAge = 0, wetness = 0.2;
   const cam = { yaw: 0, pitch: 0.28, p: [0, 2.6, 0] as V3, focus: 200 };
   let centre: V3 = [0, 70, 215], born = 0, started = false, title = metadata?.title;
 
@@ -1017,7 +1021,7 @@ const Murmuration: VisualizerFactory = async ({ container, metadata }) => {
       let r = Math.random() * ok.reduce((s, n) => s + SHOTS[n].weight, 0);
       next = ok.find(n => (r -= SHOTS[n].weight) < 0) ?? 'wide';
     }
-    shot = lockShot ?? next;
+    shot = views.held ?? next;
     shotBeats = shotAge = 0;
     aim(0);
   }
@@ -1088,7 +1092,7 @@ const Murmuration: VisualizerFactory = async ({ container, metadata }) => {
       day = (day + dt / 62 + (hurry > 0 ? dt / 2.8 : 0)) % LOOK_NAMES.length;
     }
     const hold = SHOTS[shot].beats;
-    if (!lockShot && ((m.bar && shotBeats >= hold) || shotAge > 32)) cut();
+    if (!views.held && ((m.bar && shotBeats >= hold) || shotAge > 32)) cut();
   }
 
   function fly(dt: number, speed: number) {
@@ -1171,9 +1175,10 @@ const Murmuration: VisualizerFactory = async ({ container, metadata }) => {
     gl.disable(gl.BLEND);
   }
 
-  cut(lockShot ?? 'wide');
+  cut(views.held ?? 'wide');
 
   return app.instance({
+    camera: views,
     resize: build,
     metadata(md) {
       if (md?.title && md.title !== title) { if (title) { hurry = 1; formAge = 99; } title = md.title; }

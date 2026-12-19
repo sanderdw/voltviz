@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { MonitorUp, X, Minimize } from 'lucide-react';
 import { skins } from '../skins';
 import { captureMicrophone, captureSystemAudio } from '../audio/sources/capture';
+import { normalizeSendspinUrl } from '../audio/sources/sendspinState';
 import { startTestAudio, testAudioParams, type TestAudio } from '../audio/sources/testFile';
 import { reportUsage, type AudioSource } from './analytics';
 import Header from './Header';
@@ -23,6 +24,8 @@ export default function App() {
     activeVisualizer, setActiveVisualizer, shuffleEnabled, setShuffleEnabled, shuffleInterval, setShuffleInterval,
     shufflePool, setShufflePool, transitionMode, setTransitionMode, settings, setSettings, activeSkin,
     autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle,
+    sendspinArtwork, setSendspinArtwork,
+    shots, shot, setShot, cameraReady, cameraViews,
   } = useAppState();
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [testAudio, setTestAudio] = useState<TestAudio | null>(null);
@@ -47,6 +50,13 @@ export default function App() {
 
   const audio = useAudioEngine(stream ?? testAudio?.stream ?? null, { autoGain, neural: aiBeat, style: musicStyle });
 
+  // Keep the full track for the player. Visualizers still receive song changes without the cover.
+  const track = sendspin.state.metadata;
+  const visualizerMetadata = useMemo(() => {
+    if (sendspinArtwork || !track?.artwork_url) return track;
+    return { ...track, artwork_url: undefined };
+  }, [sendspinArtwork, track]);
+
   // Let the beat tracking start over on the new song instead of detecting the change from the audio
   useTrackChange(sendspin.state, () => audio?.engine.notifySongChange());
 
@@ -60,7 +70,7 @@ export default function App() {
   useEffect(() => {
     const sendspinParam = new URLSearchParams(window.location.search).get('sendspin');
     if (sendspinParam) {
-      setSendspinUrl(sendspinParam);
+      setSendspinUrl(normalizeSendspinUrl(sendspinParam));
       setShowSendspinDialog(true);
     }
     // development / evaluation only: ?testAudio=<url>[&testAudioStart=<s>]
@@ -165,8 +175,10 @@ export default function App() {
                 <VisualizerStage
                   host={audio.host}
                   visualizer={activeVisualizer}
+                  shots={shots}
+                  onCameraReady={cameraReady}
                   settings={settings}
-                  metadata={sendspin.state.metadata}
+                  metadata={visualizerMetadata}
                   transition={transitionMode}
                   showControls={showControls}
                 />
@@ -192,6 +204,15 @@ export default function App() {
             setShowSettings={setShowSettings}
             settings={settings}
             setSettings={setSettings}
+            sendspinArtwork={sendspinArtwork}
+            setSendspinArtwork={setSendspinArtwork}
+            cameraViews={audio ? cameraViews : []}
+            shot={shot}
+            setShot={setShot}
+            holdCurrentShot={() => {
+              const current = audio?.host.currentShot(activeVisualizer);
+              if (current) setShot(current);
+            }}
             shuffleEnabled={shuffleEnabled}
             setShuffleEnabled={setShuffleEnabled}
             shuffleInterval={shuffleInterval}
@@ -261,7 +282,11 @@ export default function App() {
           sendspinUrl={sendspinUrl}
           setSendspinUrl={setSendspinUrl}
           sendspinConnecting={sendspin.connecting}
-          startSendspin={() => sendspin.connect(sendspinUrl)}
+          startSendspin={() => {
+            const url = normalizeSendspinUrl(sendspinUrl);
+            setSendspinUrl(url);
+            void sendspin.connect(url);
+          }}
         />
       )}
     </div>

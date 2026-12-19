@@ -25,6 +25,7 @@
  *   → additive backlit aerosol motes/embers
  *   → 4-level HDR bloom pyramid → film finish (ACES, lateral CA, vignette, grain).
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import {
@@ -1086,13 +1087,14 @@ const FluidSmoke: VisualizerFactory = async ({ container }) => {
   // --- URL overrides -------------------------------------------------------------------------
   const qMode = readQueryParam('mode') as ModeName | null;
   const qPalette = readQueryParam('palette') as PaletteName | null;
-  const qShot = readQueryParam('shot') as ShotName | null;
   const qDrop = readQueryParam('drop') === '1';
 
   const modeLocked = qMode !== null && MODES.includes(qMode);
   const paletteIdxLock = PALETTES.findIndex(p => p.name === qPalette);
   const paletteLocked = paletteIdxLock >= 0;
-  const shotLocked = qShot !== null && SHOTS.includes(qShot);
+  const views = createCamera(SHOTS, readQueryParam('shot'), () => shot, (_, name) => {
+    if (name) shot = name;
+  });
 
   // --- Audio 1D texture (64×1 RG8: R = waveform, G = log-spaced spectrum) --------------------
   const audioBytes = new Uint8Array(AUDIO_TEX_W * 2);
@@ -1229,7 +1231,7 @@ const FluidSmoke: VisualizerFactory = async ({ container }) => {
   let prevPaletteIdx = paletteIdx;
   let paletteMix = 1.0;
 
-  let shot: ShotName = shotLocked ? qShot! : 'wide';
+  let shot: ShotName = views.held ?? 'wide';
   let camPanX = 0, camPanY = 0, camZoom = 1.0, camTilt = 0;
 
   let frameIdx = 0;
@@ -1404,7 +1406,7 @@ const FluidSmoke: VisualizerFactory = async ({ container }) => {
         if (dropArmed) {
           triggerDrop();
         } else {
-          if (!shotLocked && strongBeatCount % 16 === 0) {
+          if (!views.held && strongBeatCount % 16 === 0) {
             const idx = SHOTS.indexOf(shot);
             shot = SHOTS[(idx + 1) % SHOTS.length];
           }
@@ -1778,6 +1780,7 @@ const FluidSmoke: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: buildTargets,
 
     frame({ audio, settings, dt, time }) {

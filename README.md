@@ -22,7 +22,9 @@ docker run --rm -p 8080:80 ghcr.io/sanderdw/voltviz:latest
 
 ## Visualizers
 
-Choose from more than 60 visualizers. The filmed 3D scenes include Tesla Coil, Kinetic Pin-Mirrors, Cymatics Sand Plate, [Arc Loom and Hex Tide](docs/reference/renderers.md#kinetic-light-installations). You can also try particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
+Choose from more than 60 visualizers. The filmed 3D scenes include Tesla Coil, Kinetic Pin-Mirrors, Cymatics Sand Plate and six [kinetic light installations](docs/reference/renderers.md#kinetic-light-installations) including Eclipse Rings, Pendulum Wave and Prism Bloom. You can also try particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
+
+For scenes with multiple angles, open **Settings → Camera view**. Keep **Auto** for the usual camera changes, select a specific angle or click **Hold current view** to stay on the one you see. [Camera settings and shared links](docs/reference/settings.md#camera-view)
 
 ## How to connect Music Assistant
 

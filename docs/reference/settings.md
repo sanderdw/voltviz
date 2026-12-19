@@ -9,6 +9,7 @@ The [URL state](../../src/app/useAppState.ts) stores the selected look and non-d
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `viz` | Visualizer id (e.g. `tunnel`, `polysphere`, `fractalorb`) | `pinmirrors` |
+| `shot` | Name of a [camera view](#camera-view) available in the selected visualizer | Auto |
 | `sensitivity` | Audio reactivity multiplier (0.1–3.0) | `1.0` |
 | `speed` | Animation speed multiplier (0.1–3.0) | `1.0` |
 | `hueShift` | Color shift in degrees (0–360) | `0` |
@@ -22,8 +23,47 @@ The [URL state](../../src/app/useAppState.ts) stores the selected look and non-d
 | `shufflePool` | Comma-separated visualizer ids to shuffle between | all |
 | `transition` | How visualizers switch, `crossfade`, `quickcut` or `instant` | `crossfade` |
 | `sendspin` | Server URL to prefill the Sendspin connection dialog | none |
+| `artwork` | `0` turns off **Settings → Sendspin artwork** for all visualizers. The player still shows the cover and uploaded images still work. | on |
 
-[Arc Loom and Hex Tide](renderers.md#kinetic-light-installations) also accept `shot`, `figure` and `look`. For example, `?viz=hextide&shot=plan` holds the overhead camera while the columns and colours keep changing with the music.
+## Camera view
+
+Open **Settings → Camera view** while a visualizer with multiple angles is playing. **Auto** follows the scene's usual camera changes. To stay on an angle you like, click **Hold current view** or select a view by name. The lighting, animation and movement within that view continue. Choose **Back to Auto** or select **Auto** to resume switching.
+
+VoltViz remembers each visualizer’s selection while you switch or shuffle during a session. Copy the address to share the active selection. For example, `?viz=hextide&shot=plan` holds the overhead view while the columns and colours keep changing with the music. Returning to **Auto** removes `shot` from the address. Unsupported views fall back to **Auto**.
+
+Use `look` to choose a palette for the [kinetic light installations](renderers.md#kinetic-light-installations). Smoke Rings also has a fixed view of a turbine hall at `?viz=smokerings&scene=hall`. The other installations accept `figure` to choose a formation.
+
+<details>
+<summary>Camera names for shared links</summary>
+
+| Visualizer | `viz` | `shot` values |
+| --- | --- | --- |
+| Fault Cathedral | `faultcathedral` | `side`, `nave`, `floor`, `gallery`, `rift` |
+| Smoke Rings | `smokerings` | `stage`, `low`, `axis`, `fixture`, `rim` |
+| Eclipse Rings | `eclipserings` | `stage`, `rim`, `low`, `plan`, `halo` |
+| Pendulum Wave | `pendulumwave` | `stage`, `end`, `macro`, `plan`, `low` |
+| Prism Bloom | `prismbloom` | `stage`, `plan`, `low`, `macro`, `side` |
+| Arc Loom | `arcloom` | `stage`, `comb`, `low`, `axis`, `macro` |
+| Hex Tide | `hextide` | `stage`, `skim`, `plan`, `macro`, `slope` |
+| Murmuration | `murmuration` | `wide`, `mirror`, `tele`, `inside`, `under`, `reeds` |
+| Lamp Theatre | `lamptheatre` | `stage`, `house`, `dancer`, `left`, `right`, `lamp`, `side`, `sky` |
+| Cymatics Sand Plate | `cymatics` | `top`, `tilt`, `low`, `macro`, `detail` |
+| Caustics Pool | `caustics` | `top`, `near`, `tilt`, `skim`, `under`, `deep`, `up` |
+| Kinetic Pin-Mirrors | `pinmirrors` | `stage`, `plan`, `wall`, `macro`, `skim`, `under`, `low`, `side`, `reverse` |
+| Tesla Coil | `teslacoil` | `stage`, `low`, `front`, `solo`, `crown`, `ladder`, `rim`, `impact`, `globe` |
+| Pulsar | `pulsar` | `pulsar`, `magneto`, `limb`, `ring`, `eclipse`, `wide`, `wings`, `cellstar` |
+| Cyber City | `cybercity` | `canyon`, `puddle`, `skyway`, `facade`, `rooftop`, `overfly`, `vertigo` |
+| Disney Drone Show | `disneydroneshow` | `lake`, `bank`, `canopy` |
+| Defqon Mainstage | `defqonmainstage` | `wide`, `crane`, `pit`, `aerial`, `deck`, `anthem` |
+| Fluid Smoke | `fluidsmoke` | `wide`, `macro`, `low`, `drift` |
+| Cyber Grid Canvas | `cybergridcanvas` | `front`, `angle`, `close` |
+| Circular | `circular` | `hero`, `top`, `low`, `macro`, `orbit` |
+| Tunnel | `tunnel` | `rail`, `walkway`, `crown`, `skim`, `rear`, `tele` |
+| Cosmic Particles | `cosmicparticles` | `tilt`, `face`, `edge`, `core`, `arm`, `wide`, `tail` |
+
+</details>
+
+In **Cymatics Sand Plate**, you can also hold one instrument while the camera moves. Add `&plate=brass` for the tongue drum, `&plate=lacquer` for the vinyl record, `&plate=glass` for the radio dial or `&plate=violin` for the spruce top. Omit `plate` to cycle through all four.
 
 ## Playback controls
 

@@ -1,5 +1,23 @@
 import { test, expect } from '@playwright/test';
 
+for (const path of ['/', '/api/hassio_ingress/token/']) {
+  test(`Sendspin keeps the add-on proxy relative to ${path}`, async ({ page }) => {
+    // The add-on redirects here for both direct access and Home Assistant ingress.
+    let endpoint: string | undefined;
+    await page.routeWebSocket(/\/sendspin$/, socket => {
+      endpoint = socket.url();
+    });
+    await page.goto(`${path}?sendspin=./sendspin-proxy/`);
+    const input = page.getByRole('dialog').getByRole('textbox');
+    await expect(input).toHaveValue('./sendspin-proxy/');
+    await input.press('Tab');
+    await expect(input).toHaveValue('./sendspin-proxy/');
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    const host = new URL(page.url()).host;
+    await expect.poll(() => endpoint).toBe(`ws://${host}${path}sendspin-proxy/sendspin`);
+  });
+}
+
 test.describe('VoltViz – landing page (no stream)', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -70,6 +88,17 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(page.getByPlaceholder('http://homeassistant.local:8927')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Connect' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  });
+
+  test('Sendspin adds HTTPS to a bare hostname and preserves explicit HTTP', async ({ page }) => {
+    await page.getByRole('button', { name: 'Sendspin' }).click();
+    const input = page.getByRole('dialog').getByRole('textbox');
+    await input.fill('sendspin-demo.voltviz.com');
+    await input.press('Tab');
+    await expect(input).toHaveValue('https://sendspin-demo.voltviz.com');
+    await input.fill('http://homeassistant.local:8927');
+    await input.press('Tab');
+    await expect(input).toHaveValue('http://homeassistant.local:8927');
   });
 
   test('Sendspin dialog closes on Cancel', async ({ page }) => {

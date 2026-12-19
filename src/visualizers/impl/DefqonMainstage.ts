@@ -6,6 +6,7 @@
  * ?shot=wide|crane|pit|aerial|deck|anthem   &palette=cobalt|crimson|violet|emerald|amber
  * &look=canopy|crown|tunnel|crossfire|sky|anthem   &state=build|drop|calm   &pyro=1
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { buildStage, BLADES, BLADE_WIDTH, FLAME_X, RADIUS, SUN_Y, type Part } from '../lib/defqonmainstage-stage';
@@ -1378,7 +1379,10 @@ function deleteGBuffer(gl: GL, g: GBuffer) {
 
 const DefqonMainstage: VisualizerFactory = async ({ container }) => {
   const params = new URLSearchParams(window.location.search);
-  const holdShot = SHOTS.find(s => s.name === params.get('shot'))?.name;
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
   const holdPalette = PALETTES.find(p => p.name === params.get('palette'))?.name;
   const holdLook = LASER_LOOKS.find(l => l === params.get('look'));
   const holdState = ['build', 'drop', 'calm'].find(x => x === params.get('state'));
@@ -1645,7 +1649,7 @@ const DefqonMainstage: VisualizerFactory = async ({ container }) => {
   let palMix = 1;
   let lookIdx = Math.max(0, LASER_LOOKS.findIndex(l => l === holdLook));
   let ledMode = 0;
-  let shotIdx = Math.max(0, SHOTS.findIndex(s => s.name === (holdShot ?? (holdState === 'calm' ? 'anthem' : 'wide'))));
+  let shotIdx = Math.max(0, SHOTS.findIndex(s => s.name === (views.held ?? (holdState === 'calm' ? 'anthem' : 'wide'))));
   let mirror = 1;
   let beatsInShot = 0;
   let barCount = 0;
@@ -1687,7 +1691,7 @@ const DefqonMainstage: VisualizerFactory = async ({ container }) => {
   }
 
   function cutShot(isCalm: boolean, prefer?: ShotName) {
-    if (holdShot) return;
+    if (views.held) return;
     let next = shotIdx;
     if (prefer && SHOTS[shotIdx].name !== prefer) {
       const idx = SHOTS.findIndex(s => s.name === prefer);
@@ -1699,6 +1703,10 @@ const DefqonMainstage: VisualizerFactory = async ({ container }) => {
       const following = pool.find(p => p.i > shotIdx) ?? pool[0];
       if (following) next = following.i;
     }
+    enterShot(next);
+  }
+
+  function enterShot(next: number) {
     shotIdx = next;
     mirror = Math.random() > 0.5 ? 1 : -1;
     shotMove = 0;
@@ -1982,7 +1990,7 @@ const DefqonMainstage: VisualizerFactory = async ({ container }) => {
     sinceKick = Math.min(1, sinceKick + dt);
     sheet += ((currentLook() === 'sky' ? 1 - calmFactor : 0) - sheet) * (1 - Math.exp(-dt * 4));
     shotMove += dt * speed * (0.075 + 0.06 * energy);
-    if (isQuiet && calmFactor > 0.85 && !holdShot && (!SHOTS[shotIdx].calm || shotMove > 1)) cutShot(true);
+    if (isQuiet && calmFactor > 0.85 && !views.held && (!SHOTS[shotIdx].calm || shotMove > 1)) cutShot(true);
 
     // Decay propane flames (punchy ~0.28s roaring blast) & CO2 cryo jets
     for (let i = 0; i < flameEnv.length; i++) {
@@ -2278,6 +2286,7 @@ const DefqonMainstage: VisualizerFactory = async ({ container }) => {
 
   // --- Main render frame ----------------------------------------------------------------------
   return app.instance({
+    camera: views,
     resize,
 
     frame({ audio, settings, dt, time }) {

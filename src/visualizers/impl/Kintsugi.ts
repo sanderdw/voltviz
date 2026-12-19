@@ -31,6 +31,7 @@ import type { VisualizerFactory } from '../runtime/types';
 // ---------------------------------------------------------------------------------------------
 // GLSL. Plate space: y up, the view is about 2 units high on a 16:9 screen.
 
+const PLATE_X = -0.10, PLATE_Y = 0.04;
 const MAX_SHARDS = 1024;
 /** Distances in the seam map are stored up to this far from a crack. */
 const REACH = 0.075;
@@ -42,7 +43,7 @@ layout(std140) uniform U {
   vec4 ext;    // map half width, half height, units per map texel, crazing 0..1
   vec4 t;      // time, slow phase, pulse, drop
   vec4 au;     // kick, snare, hat, bass
-  vec4 tone;   // glaze 0 celadon - 0.5 ink - 1 oxblood, -, brightness, extra gold width
+  vec4 tone;   // glaze 0 celadon - 0.5 ink - 1 oxblood, artwork strength, brightness, extra gold width
   vec4 light;  // towards the light x, y; slope of the light; intensity
   vec4 pour;   // active, front y, -, ripple phase
   vec4 sweep;  // snare sweep: x, y, radius, amount
@@ -523,6 +524,20 @@ void main() {
   // the lamp stands low on one side: the plate falls off into the dark
   float fall = mix(0.42, 1.25, smoothstep(-1.7, 1.5, dot(s, L)));
   vec3 col = glaze * (dif * 2.6 * fall * u.light.w * vec3(1.0, 0.95, 0.86) + 0.16 * vec3(0.95, 1.0, 1.0)) * shade;
+  // The print runs across the whole plate under the clear coat. Replacement shards
+  // keep their own pattern, and the exposed clay and gold stay opaque.
+  float transmission = 0.0;
+  if (u.tone.y > 0.0 && !other) {
+    float pigment = u.tone.y;
+    float lamp = 0.39 + 0.58 * dif * fall * u.light.w;
+    transmission = pigment * clamp(lamp * (1.19 - 0.40 * fog) * tone * (0.9 + 0.2 * sh.seed), 0.0, 0.85);
+    transmission *= shade * edge * sh.there * (1.0 - gold) * (1.0 - 0.58 * cl) * (1.0 - rim);
+    col *= 1.0 - 0.82 * pigment;
+    // A soft strip of window light bends with the clear glaze and breaks at the seams.
+    float windowX = dot(refl, L) + 0.018 * gb.w;
+    float shine = band(windowX - 0.20, 0.057) * 0.073 + band(windowX - 0.12, 0.012) * 0.03;
+    col += vec3(0.80, 0.91, 1.0) * shine * pigment * edge * shade * (1.0 - cl);
+  }
   float gloss = 1.0 - 0.55 * cl;
   col += studio(refl, 0.0) * fres * gloss * mix(0.45, 1.0, shade) * edge;
   col += vec3(0.95, 0.85, 0.62) * creep * u.au.z * 0.13 * (0.35 + shade);
@@ -571,7 +586,7 @@ void main() {
     col *= 1.0 - 0.45 * smoothstep(0.007, 0.0, dG) * (fresh ? 0.0 : 1.0);
   }
   col += vec3(1.0, 0.85, 0.6) * ring * 0.012;
-  fragColor = vec4(max(col, 0.0), 1.0);
+  fragColor = vec4(max(col, 0.0), 1.0 - transmission);
 }
 `;
 
@@ -599,7 +614,7 @@ void main() {
   float r = dot(vQ, vQ);
   if (r > 1.0) discard;
   float f = mix((1.0 - r) * (1.0 - r), 0.35 * smoothstep(1.0, 0.8, r) * (0.7 + 0.6 * r), vA.w);
-  fragColor = vec4(mix(vec3(1.0, 0.60, 0.22), vec3(0.75, 0.72, 0.66), vA.z) * f * vA.x, 1.0);
+  fragColor = vec4(mix(vec3(1.0, 0.60, 0.22), vec3(0.75, 0.72, 0.66), vA.z) * f * vA.x, 0.0); // additive dust preserves scene alpha
 }
 `;
 
@@ -616,7 +631,8 @@ vec3 film(vec3 x) { // a soft shoulder that keeps the hue of bright gold
 }
 void main() {
   vec2 c = vUv - 0.5;
-  vec3 col = textureLod(sceneT, vUv, 0.0).rgb;
+  vec4 scene = textureLod(sceneT, vUv, 0.0);
+  vec3 col = scene.rgb;
   col += u.fin.y * (textureLod(bloom1, vUv, 0.0).rgb * 0.30 + textureLod(bloom2, vUv, 0.0).rgb * 0.45);
   col *= u.fin.x * (1.0 - 0.62 * smoothstep(0.16, 0.95, dot(c, c) * 2.3));
   col = film(col);
@@ -627,7 +643,10 @@ void main() {
   }
   float g = hash21(floor(vUv * u.res.xy) + fract(u.t.x * 5.17) * 713.0) - 0.5;
   col += g * u.fin.z * (0.5 + col);
-  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+  // Premultiplied canvas. Bright glints and molten gold obscure the print underneath.
+  col = clamp(col, 0.0, 1.0);
+  float peak = max(col.r, max(col.g, col.b));
+  fragColor = vec4(col, 1.0 - max(0.0, 1.0 - scene.a) * (1.0 - peak));
 }
 `;
 
@@ -773,9 +792,10 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
     },
     dust: { vs: DUST_VS, fs: DUST_GLSL },
     final: { fs: FINAL_GLSL, screen: true, textures: ['sceneT', 'bloom1', 'bloom2'] },
-  }, UNIFORM_FLOATS);
+  }, UNIFORM_FLOATS, { alpha: true });
   if (!app.ok) return app.notice;
   const { gl, canvas, prog: G, ubo, passes: P } = app;
+  canvas.style.position = 'relative';
 
   // --- geometry buffers --------------------------------------------------------------------------
   const attribute = (loc: number, size: number, stride: number, offset: number, divisor: number) => {
@@ -809,6 +829,7 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
 
   // --- render targets ----------------------------------------------------------------------------
   let W = 2, H = 2, SW = 2, SH = 2, halfW = 1.78, halfH = 1, viewScale = 1;
+  let cssHeight = 1;
   let targets: Target[] = [];
   let seamT!: Target, heatT!: Target, idT!: Target, emitT!: Target, heightT!: Target;
   let glaze!: { a: Target; b: Target; c: Target }[];
@@ -820,6 +841,7 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
 
   function build(w: number, h: number, dpr: number) {
     const cssW = Math.max(1, w), cssH = Math.max(1, h);
+    cssHeight = cssH;
     let s = dpr;
     if (cssW * cssH * s * s > MAX_RENDER_PIXELS) s = Math.sqrt(MAX_RENDER_PIXELS / (cssW * cssH));
     W = Math.max(2, Math.round(cssW * s));
@@ -1465,6 +1487,50 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
     newShards = [];
   }
 
+  // Display the image behind the WebGL canvas so even non-CORS Sendspin covers work.
+  // Its projection is the inverse of toPlate(), including the camera's perspective divide.
+  let artwork = '', printStrength = 0;
+  let cover: HTMLImageElement | null = null;
+  function setCover(url: string) {
+    if (url === artwork) return;
+    artwork = url;
+    printStrength = 0;
+    cover?.remove();
+    cover = null;
+    if (!url) return;
+    const image = new Image();
+    image.alt = '';
+    image.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none';
+    image.src = url;
+    cover = image;
+  }
+
+  function projectCover(image: HTMLImageElement, dt: number) {
+    if (!image.complete || !image.naturalWidth) return;
+    if (!image.isConnected) {
+      // These demo covers are printable CD inserts. The front is the upper left square.
+      if (/^https:\/\/sendspin-demo\.voltviz\.com\/artwork\/[56]\.png$/.test(image.src)) {
+        image.style.setProperty('object-view-box', 'inset(2% 35% 57% 1%)');
+        image.style.objectPosition = '50% 20%';
+      }
+      canvas.before(image);
+    }
+    printStrength = Math.min(1, printStrength + dt * 1.6);
+    const c = Math.cos(camRoll), s = Math.sin(camRoll);
+    const scale = cssHeight / (2 * halfH);
+    // Keep the print fixed to the plate with room for the camera to drift. On very
+    // tall or wide screens the rolled, far corners can reach beyond the normal margin.
+    const far = 1 / (1 - camPersp);
+    const unit = Math.max(zoom * MARGIN / viewScale,
+      far * (c + Math.abs(s) * halfH / halfW) + zoom * Math.abs(camX) / halfW,
+      far * (c + Math.abs(s) * halfW / halfH) + zoom * Math.abs(camY) / halfH) / scale;
+    const column = (a: number, b: number, w: number) => [a * scale, -b * scale, 0, w + b * camPersp / halfH];
+    image.style.transform = `matrix3d(${[
+      ...column(c * unit, -s * unit, 0), ...column(-s * unit, -c * unit, 0),
+      0, 0, 1, 0, ...column(-zoom * (c * camX + s * camY), zoom * (s * camX - c * camY), 1),
+    ].join(',')})`;
+  }
+
   // --- uniforms ----------------------------------------------------------------------------------
   function writeUniforms(time: number, hue: number) {
     const f = ubo.data;
@@ -1473,12 +1539,12 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
     f.set([extX, extY, texel, craze], 8);
     f.set([time, spin, pulse, drop], 12);
     f.set([kickS, snareS, hatS, bassS], 16);
-    f.set([way, 0, 0.35 + 0.65 * energyS, 0.0105 * Math.pow(damage(), 1.4)], 20);
+    f.set([way, printStrength, 0.35 + 0.65 * energyS, 0.0105 * Math.pow(damage(), 1.4)], 20);
     const la = 2.35 + 0.42 * Math.sin(spin * 0.21) + 0.12 * Math.sin(spin * 0.083);
     f.set([Math.cos(la), Math.sin(la), 0.42, 0.86 + 0.16 * energyS + 0.10 * pulse], 24);
     f.set([pour >= 0 ? 1 : 0, pour >= 0 ? extY * 1.35 - pour * extY * 2.75 : 0, 0, spin], 28);
     f.set([sweep.x, sweep.y, sweep.r, sweep.a], 32);
-    f.set([-0.10, 0.04, energyS, (hue * Math.PI) / 180], 36);
+    f.set([PLATE_X, PLATE_Y, energyS, (hue * Math.PI) / 180], 36);
     waves.forEach((w, i) => f.set([w.x, w.y, w.r, w.a], 40 + i * 4));
     f.set(bars, 56);
     f.set([1.22 + 0.10 * pulse + 0.12 * drop, 0.75 + 0.3 * drop, 0.035, 0], 80);
@@ -1490,14 +1556,10 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
   return app.instance({
     resize: build,
 
-    metadata(m) {
-      if (m?.title !== title) {
-        if (title && m?.title && damage() > 0.04) startPour();
-        title = m?.title;
-      }
-    },
-
-    frame({ audio, settings, dt, time }) {
+    frame({ audio, settings, dt, time, metadata }) {
+      if (title && metadata?.title && metadata.title !== title && damage() > 0.04) startPour();
+      title = metadata?.title;
+      setCover(metadata?.artwork_url?.trim() ?? '');
       const speed = settings.speed;
       if (Math.abs(viewScale - settings.scale) > 1e-3) { viewScale = settings.scale; mapsDirty = true; }
       extX = (halfW * MARGIN) / viewScale;
@@ -1528,6 +1590,7 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
       camRoll = 0.035 * Math.sin(spin * 0.061);
       camPersp = 0.085 + 0.03 * Math.sin(spin * 0.07);
       zoom = viewScale * (1.09 + 0.05 * Math.sin(spin * 0.047) + 0.014 * push + 0.03 * drop);
+      if (cover) projectCover(cover, dt);
 
       moveShards(dt * Math.min(1.5, speed));
       runPieces();
@@ -1576,6 +1639,7 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
     },
 
     dispose() {
+      cover?.remove();
       for (const t of targets) deleteTarget(gl, t);
       gl.deleteTexture(dataTex);
       gl.deleteBuffer(stamps.buf);

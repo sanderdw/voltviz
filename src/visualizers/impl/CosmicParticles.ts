@@ -24,6 +24,7 @@
  * stars (HDR points, full size) → gas and dust glow (1/2) → nebulae, nuclei and supernovae added
  * → bloom pyramid → six-point diffraction spikes → final.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type GL, type Target } from '../lib/webgl2';
@@ -770,7 +771,10 @@ const CosmicParticles: VisualizerFactory = async ({ container }) => {
   const U = ubo.data;
 
   const params = new URLSearchParams(window.location.search);
-  const lockedShot = SHOTS.findIndex(s => s.name === params.get('shot'));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    shotBeats = 0;
+    if (i >= 0 && i !== shotIdx) setShot(i);
+  });
   const lockedLook = LOOKS.findIndex(l => l.name === params.get('look'));
   const askedScene = params.get('scene') as Scene | null;
   const seedParam = params.has('seed') ? Math.floor(Number(params.get('seed')) || 0) : -1;
@@ -841,7 +845,7 @@ const CosmicParticles: VisualizerFactory = async ({ container }) => {
   let m2 = 0;
   let inc = [1, 0, 0, 0, 1, 0, 0, 0, 1];
   let lookIdx = lockedLook >= 0 ? lockedLook : 0, lookMix = 1, prevLook = lookIdx, lookBeats = 0;
-  let shotIdx = lockedShot >= 0 ? lockedShot : 0, shotBeats = 0, shotTime = 0, az = R() * TAU, drift = 1, armAim = 0;
+  let shotIdx = Math.max(0, views.index), shotBeats = 0, shotTime = 0, az = R() * TAU, drift = 1, armAim = 0;
   let energy = 0, level = 0, pulse = 0, hat = 0, bass = 0, mids = 0, hatSeed = 0, quiet = 0, twistBass = 0;
   let gasMix = 0.3, gasTarget = 0.3, centroid = 0.5;
   let eFast = -1, eSlow = 0, eWarm = 0, dropArmed = true, sinceDrop = 99, dropDue = 0;
@@ -863,7 +867,7 @@ const CosmicParticles: VisualizerFactory = async ({ container }) => {
   }
 
   function cut(wide = false) {
-    if (lockedShot >= 0) return;
+    if (views.held) return;
     const enc = scene === 'encounter';
     const pool = SHOTS.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== shotIdx && !(wide && s.close)
       && (enc || s.name !== 'wide'));
@@ -900,7 +904,7 @@ const CosmicParticles: VisualizerFactory = async ({ container }) => {
     bind1 = 0;
     gravity = 1;
     vis2 = 0;
-    if (lockedShot < 0) setShot(SHOTS.findIndex(s => s.name === 'wide'));
+    if (!views.held) setShot(SHOTS.findIndex(s => s.name === 'wide'));
   }
 
   /** After the merger the remnant settles into a new galaxy. */
@@ -1120,6 +1124,7 @@ const CosmicParticles: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: build,
 
     metadata: () => { if (scene === 'disk' && sceneTime > 40) reshape(); },

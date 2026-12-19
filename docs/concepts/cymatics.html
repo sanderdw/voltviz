@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VoltViz · Cymatics Sand Plate studies</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#141412;padding:clamp(12px,3vw,40px);color:var(--foreground,#efece3);font:15px/1.48 var(--font-sans,system-ui,sans-serif);color-scheme:dark}
+main{width:100%;max-width:1024px;margin:auto}
+nav{display:grid;grid-template-columns:repeat(4,1fr);gap:clamp(6px,1.5vw,16px);margin-bottom:14px}
+button{color:inherit;border:0;border-bottom:2px solid var(--border,#494845);padding:0 0 7px;background:none;text-align:left;font:inherit;cursor:pointer}
+button[aria-pressed=true]{border-color:var(--foreground,#efece3)}
+button:focus-visible{outline:2px solid var(--ring,#ffa257);outline-offset:3px}
+button img{opacity:.68}
+button:is(:hover,[aria-pressed=true]) img{opacity:1}
+img{display:block;width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;border-radius:var(--radius,6px)}
+button span{display:block;font:600 clamp(10px,1.75vw,12px)/1.3 var(--font-mono,monospace);letter-spacing:.06em;text-transform:uppercase;margin-top:8px}
+header{margin:14px 0 6px;display:flex;align-items:baseline;gap:4px 14px;flex-wrap:wrap}
+h2{font-size:clamp(22px,4vw,30px);letter-spacing:-.04em;margin:0;line-height:1.16;font-weight:600}
+small,footer,summary{color:var(--muted-foreground,#bfbab1);font-size:13px}
+p{margin:0 0 8px;text-wrap:pretty}
+summary{cursor:pointer;width:fit-content}
+details p{margin:5px 0 0;font-size:14px}
+footer{border-top:1px solid var(--border,#494845);margin-top:14px;padding-top:10px;font-size:12px}
+a{color:inherit}
+@media print{nav,details{display:none}article[hidden]{display:block}article{break-inside:avoid;margin-bottom:24px}}
+</style>
+</head>
+<body>
+<main>
+<nav aria-label="Plate material">
+  <button type="button" aria-controls="plate-0" aria-pressed="true" aria-label="Brass, Tongue drum"><img src="art/cymatics-brass.webp" alt=""><span>Brass</span></button>
+  <button type="button" aria-controls="plate-1" aria-pressed="false" aria-label="Lacquer, Vinyl record"><img src="art/cymatics-lacquer.webp" alt=""><span>Lacquer</span></button>
+  <button type="button" aria-controls="plate-2" aria-pressed="false" aria-label="Glass, Radio dial"><img src="art/cymatics-glass.webp" alt=""><span>Glass</span></button>
+  <button type="button" aria-controls="plate-3" aria-pressed="false" aria-label="Spruce, Violin top"><img src="../../src/images/previews/cymatics.jpg" alt=""><span>Spruce</span></button>
+</nav>
+<section aria-live="polite">
+<article id="plate-0">
+  <img src="art/cymatics-brass.webp" alt="Charcoal sand between eight U-shaped slots on a hammered brass drum.">
+  <header><h2>Tongue drum</h2><small>Closest to the violin</small></header>
+  <p>Round the corners of the square and cut eight tongues into the brass. The slots give the black sand a place to stop. Worn tips and hammer marks catch the light between ridges.</p>
+  <p><strong>Music cue</strong> &nbsp;Let a snare hit lift a small fan of grains from one tongue. Move the next strike to the opposite side so you can follow the rhythm across the drum.</p>
+  <details><summary>Prototype notes</summary><p>Include the slots in the plate outline, as the violin does with its sound holes. Check that the narrow gaps survive sampling and that the resulting patterns stay distinct.</p></details>
+</article>
+<article id="plate-1" hidden>
+  <img src="art/cymatics-lacquer.webp" alt="Golden sand crosses the grooves and vermilion label of a black record.">
+  <header><h2>Vinyl record</h2><small>First prototype</small></header>
+  <p>Keep the disc still. A faded paper label and a silver spindle give it a center. Fine grooves run across the paths of the gold grains, making even a small shift easy to see.</p>
+  <p><strong>Music cue</strong> &nbsp;On a kick, let the existing wave lift the sand in a ring around the label. Catch the ripple in a narrow reflection that travels across the grooves.</p>
+  <details><summary>Prototype notes</summary><p>Keep the disc and its current vibration patterns. Start with the label, grooves and reflection. See if the record reads without the tonearm or a modeled spindle.</p></details>
+</article>
+<article id="plate-2" hidden>
+  <img src="art/cymatics-glass.webp" alt="Pale quartz sand on green glass above a red radio needle and a fine dial scale.">
+  <header><h2>Radio dial</h2><small>Strongest sense of depth</small></header>
+  <p>Set the hexagon into walnut. Put a fine scale and a red needle behind the green glass, then let pale sand cast a second, softer shadow down onto the dial.</p>
+  <p><strong>Music cue</strong> &nbsp;When the dominant note changes, glide the needle to its new position. Hold it there while the grains settle. A low camera angle reveals the gap between the two layers.</p>
+  <details><summary>Prototype notes</summary><p>Try the current hexagon first. Draw the scale and needle on a plane below the surface so they shift against the sand as the camera moves. Keep the markings at the edge.</p></details>
+</article>
+<article id="plate-3" hidden>
+  <img src="../../src/images/previews/cymatics.jpg" alt="Dark sand on the current spruce violin top, flowing around two sound holes.">
+  <header><h2>Violin top</h2><small>Existing visualizer</small></header>
+  <p>The waist gives the body a silhouette. Two sound holes break up the surface. The grain, center seam and fine lines around the edge tell you how it was made.</p>
+  <p><strong>In motion</strong> &nbsp;Watch what happens when the sand moves across the wood grain. The grain stays put, so you can judge how far the sand traveled even in close-up.</p>
+  <details><summary>What to look for</summary><p>Use this as the test for all three concepts. Can you identify the object before the sand arrives? When the sand settles, is its pattern still the first thing you see?</p></details>
+</article>
+</section>
+<footer>VoltViz &nbsp; / &nbsp; Cymatics Sand Plate &nbsp; · &nbsp; Three concept images and the original spruce reference. <a href="cymatics-prompts.md">Image prompts</a></footer>
+</main>
+<script>
+const buttons = document.querySelectorAll('nav button')
+for (const button of buttons) {
+  button.addEventListener('click', () => {
+    for (const other of buttons) {
+      const current = other === button
+      other.setAttribute('aria-pressed', String(current))
+      document.getElementById(other.getAttribute('aria-controls')).hidden = !current
+    }
+  })
+}
+</script>
+</body>
+</html>

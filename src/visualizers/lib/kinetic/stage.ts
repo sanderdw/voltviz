@@ -1,8 +1,9 @@
 import { createFilm, filmPrograms, FilmQuality, halton, hueRotate, noisePixels } from '../film';
 import { Mesh, type V3 } from '../mesh';
-import { createTarget, deleteTarget, setSampling, startGL, type Target } from '../webgl2';
+import { createCamera } from '../shots';
+import { createTarget, deleteTarget, setSampling, startGL, type Program, type Target } from '../webgl2';
 import type { VisualizerFactory } from '../../runtime/types';
-import { COMMON, floats, FLOOR, objectProgram, offset, RAY_FS, RAY_VS, SPOT_FS, SPOT_VS } from './light';
+import { bankSize, BEAM_FS, BEAM_VS, COMMON, floats, FLOOR, objectProgram, offset, RAY_FS, RAY_VS, SPOT_FS, SPOT_VS } from './light';
 import { clamp, mix, Score, smooth } from './score';
 
 const LOOKS = {
@@ -24,6 +25,7 @@ interface Shot {
   /** Metres to either side of the aim point to keep in view on portrait screens. */
   width: number;
   aperture?: number;
+  focus?: V3;
   /** Angle of the camera's slow travel about the aim point. */
   arc?: number;
   exposure?: number;
@@ -54,12 +56,29 @@ export class Part extends Instances {
 
 class Lights {
   readonly rays: Instances;
-  readonly spots = new Instances(512);
-  constructor(capacity: number) { this.rays = new Instances(capacity); }
+  readonly beams: Instances;
+  readonly spots = new Instances(1024);
+  readonly bank = new Float32Array(bankSize);
+  // Two rectangular area lights. Position is in world space and W is emitted power.
+  readonly key = new Float32Array(4);
+  readonly fill = new Float32Array(4);
+  constructor(rayCount: number, beamCount: number) {
+    this.rays = new Instances(rayCount);
+    this.beams = new Instances(beamCount);
+  }
 
   /** t selects a point between the two light colours. Radii are in world units. */
   ray(a: V3, b: V3, radius: number, t: number, power: number, endRadius: number, endPower: number) {
     this.rays.add(a[0], a[1], a[2], radius, b[0], b[1], b[2], endRadius, t, power, endPower);
+  }
+
+  /** Volumetric projector. A target on the stage cuts the cone at the glass plane. */
+  beam(a: V3, b: V3, startRadius: number, endRadius: number, hue: number, startPower: number, endPower: number) {
+    this.beams.add(...a, startRadius, ...b, endRadius, hue, startPower, endPower);
+  }
+
+  spot(x: number, z: number, length: number, width: number, angle: number, t: number, power: number, rim = 0) {
+    this.spots.add(x, z, length, width, angle, t, power, rim);
   }
 }
 
@@ -67,11 +86,15 @@ interface Installation {
   look: Look;
   shots: Shot[];
   figures: string[];
-  part: Part;
+  parts: Part[];
   pose: string;
   shade: string;
   animate(score: Score, lights: Lights, figure: string): void;
   rayCount?: number;
+  /** Procedural additive point clouds, drawn in both the room and the glass. */
+  particles?: { vs: string; fs: string; count: number; instances: number };
+  /** Only installations with moving projectors need the volumetric lighting pass. */
+  beamCount?: number;
   reflection?: number;
   haze?: number;
   bloom?: number;
@@ -79,17 +102,22 @@ interface Installation {
 }
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Start on the signature shot and return to it between details. A locked shot does not lock
  * the sculpture. Quiet passages have longer takes and move even without a beat grid. */
-function director(scene: Installation, params: URLSearchParams) {
+export function createDirector(scene: Pick<Installation, 'shots' | 'figures' | 'look'>, params: URLSearchParams) {
   const { shots, figures } = scene;
-  const heldShot = shots.findIndex(s => s.name === params.get('shot'));
+  const views = createCamera(shots, params.get('shot'), () => shots[shot].name, i => {
+    if (i >= 0) shot = i;
+    shotTime = 0;
+  });
+  let shot = Math.max(0, views.index), previousShot = shot;
   const heldFigure = figures.indexOf(params.get('figure') ?? '');
   const heldLook = looks.find(s => s === params.get('look'));
-  let shot = Math.max(0, heldShot), figure = Math.max(0, heldFigure);
+  let figure = Math.max(0, heldFigure);
   let shotTime = 0, figureTime = 0, lookTime = 0;
   let look = heldLook ?? scene.look, oldLook = look;
   const pickLook = () => {
@@ -99,16 +127,14 @@ function director(scene: Installation, params: URLSearchParams) {
     lookTime = 0;
   };
   return {
+    views,
     advance(s: Score, downbeat: boolean, barKnown: boolean) {
       shotTime += s.step;
       figureTime += s.step;
       lookTime += s.step;
-      let cut = false;
       const change = s.strong && (downbeat || !barKnown || shotTime > 10);
-      if (heldShot < 0 && ((change && shotTime > 7) || shotTime > (s.calm ? 19 : 14) || s.dropped)) {
-        const next = s.dropped ? 0 : (shot + 1) % shots.length;
-        cut = next !== shot;
-        shot = next;
+      if (!views.held && ((change && shotTime > 7) || shotTime > (s.calm ? 19 : 14) || s.dropped)) {
+        shot = s.dropped ? 0 : (shot + 1) % shots.length;
         shotTime = 0;
       }
       if (heldFigure < 0 && ((change && figureTime > 11) || figureTime > 22)) {
@@ -116,6 +142,8 @@ function director(scene: Installation, params: URLSearchParams) {
         figureTime = 0;
       }
       if (!heldLook && ((lookTime > 38 && (change || lookTime > 50)) || (s.dropped && lookTime > 8))) pickLook();
+      const cut = shot !== previousShot;
+      previousShot = shot;
       return { shot: shots[shot], figure: figures[figure], cut };
     },
     colors(hue: number) {
@@ -137,7 +165,7 @@ function camera(shot: Shot, s: Score, aspect: number, scale: number) {
   const focus = Math.hypot(...dir);
   const fit = aspect * focus / width;
   const focal = clamp(fit, lens * 0.25, lens) * clamp(scale, 0.5, 3) * (1 + 0.012 * s.pulse + 0.022 * Math.sin(s.phase * 0.49));
-  return { pos, forward, right, up, focal, focus };
+  return { pos, forward, right, up, focal, focus: shot.focus ? dot(sub(shot.focus, pos), forward) : focus };
 }
 
 // Canvas, scene and temporal resolve. First reduce shading cost, then output bandwidth.
@@ -148,17 +176,23 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
   return async ({ container }) => {
     const scene = create();
     const params = new URLSearchParams(location.search);
-    const direct = director(scene, params), repeatDrop = params.get('drop') === '1';
-    const score = new Score(), lights = new Lights(scene.rayCount ?? 2048);
-    const app = await startGL(container, id, {
+    const direct = createDirector(scene, params), repeatDrop = params.get('drop') === '1';
+    const score = new Score(), lights = new Lights(scene.rayCount ?? 2048, scene.beamCount ?? 0);
+    const programs = {
       object: objectProgram(scene.pose, scene.shade),
       floor: { fs: FLOOR, textures: ['mirrorT', 'noiseT'] },
       ray: { vs: RAY_VS, fs: RAY_FS },
       spot: { vs: SPOT_VS, fs: SPOT_FS },
       ...filmPrograms(COMMON),
+    };
+    const app = await startGL<keyof typeof programs>(container, id, {
+      ...programs,
+      ...(scene.beamCount && { beam: { vs: BEAM_VS, fs: BEAM_FS } }),
+      ...(scene.particles && { particles: scene.particles }),
     }, floats);
     if (!app.ok) return app.notice;
-    const { gl, canvas, prog, ubo, passes } = app;
+    const { gl, canvas, ubo, passes } = app;
+    const prog: typeof app.prog & { beam?: Program; particles?: Program } = app.prog;
     const noise = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, noise);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 128, 128, 0, gl.RGBA, gl.UNSIGNED_BYTE, noisePixels(128));
@@ -171,6 +205,10 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, noise);
     gl.activeTexture(gl.TEXTURE0);
+    if (prog.particles) {
+      passes.use(prog.particles);
+      gl.uniform1i(prog.particles.loc('noiseT'), 7);
+    }
 
     const buffers: WebGLBuffer[] = [];
     function buffer() {
@@ -215,8 +253,9 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
         },
       };
     }
-    const object = batch(scene.part, scene.part.mesh);
+    const objects = scene.parts.map(p => batch(p, p.mesh));
     const rays = batch(lights.rays), spots = batch(lights.spots);
+    const beams = prog.beam ? { program: prog.beam, ...batch(lights.beams) } : null;
     const reflection = scene.reflection ?? 1;
 
     const targets: Target[] = [], depths: WebGLRenderbuffer[] = [];
@@ -284,16 +323,35 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
       gl.frontFace(side > 0 ? gl.CW : gl.CCW);
       passes.use(prog.object);
       gl.uniform1f(prog.object.loc('side'), side);
-      if (!scene.part.twoSided) gl.enable(gl.CULL_FACE);
-      object.draw();
+      for (let i = 0; i < objects.length; i++) {
+        if (scene.parts[i].twoSided) gl.disable(gl.CULL_FACE);
+        else gl.enable(gl.CULL_FACE);
+        objects[i].draw();
+      }
       gl.disable(gl.CULL_FACE);
-      if (lights.rays.count) {
+      if (lights.rays.count || lights.beams.count || scene.particles) {
         gl.depthMask(false);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE);
-        passes.use(prog.ray);
-        gl.uniform1f(prog.ray.loc('side'), side);
-        rays.draw();
+        if (lights.rays.count) {
+          passes.use(prog.ray);
+          gl.uniform1f(prog.ray.loc('side'), side);
+          rays.draw();
+        }
+        if (beams && lights.beams.count) {
+          passes.use(beams.program);
+          gl.uniform1f(beams.program.loc('side'), side);
+          beams.draw();
+        }
+        if (scene.particles && prog.particles) {
+          const { count, instances } = scene.particles;
+          const samples = Math.ceil(count * (side < 0 ? .26 : 1) * (1 - .13 * quality));
+          passes.use(prog.particles);
+          gl.uniform1f(prog.particles.loc('side'), side);
+          gl.uniform1f(prog.particles.loc('samples'), samples);
+          gl.bindVertexArray(null);
+          gl.drawArraysInstanced(gl.POINTS, 0, samples, instances);
+        }
         gl.depthMask(true);
         gl.disable(gl.BLEND);
       }
@@ -304,6 +362,7 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
     const u = ubo.data;
     const set = (key: keyof typeof offset, data: ArrayLike<number>) => u.set(data, offset[key]);
     return app.instance({
+      camera: direct.views,
       resize(w, h, dpr) {
         size = [w, h, dpr];
         profiles.clear();
@@ -321,11 +380,12 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
         }
         if (time > 1.2 && !cut) profile.update(dt);
         if (profile.index !== quality) allocate(profile.index);
-        lights.rays.count = lights.spots.count = 0;
-        scene.part.count = 0;
+        lights.rays.count = lights.spots.count = lights.beams.count = 0;
+        for (const part of scene.parts) part.count = 0;
         scene.animate(score, lights, figure);
-        object.upload();
+        for (const obj of objects) obj.upload();
         rays.upload();
+        beams?.upload();
         spots.upload();
 
         const [a, b] = direct.colors(settings.hueShift);
@@ -344,7 +404,11 @@ export function kinetic(id: string, create: () => Installation): VisualizerFacto
         set('colB', [...b, (scene.bloom ?? 0.145) * (1 + 0.18 * score.pulse)]);
         set('lens', [cam.focus, shot.aperture ?? 0, 0.16 + 0.13 * score.pulse, 0.032]);
         const power = 0.56 + 0.85 * score.level + 1.05 * score.pulse + 0.37 * score.kick;
-        set('fx', [power, scene.haze ?? 1, 1, reflection]);
+        set('fx', [power, scene.haze ?? 1, 1, score.phase]);
+        set('stage', [score.pulse, reflection]);
+        set('key', lights.key);
+        set('fill', lights.fill);
+        set('bank', lights.bank);
         ubo.upload();
 
         if (reflection) draw(mirror, -1);

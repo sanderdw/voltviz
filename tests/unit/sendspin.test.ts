@@ -69,6 +69,10 @@ describe('sendspinWebSocketUrl', () => {
   it.each([
     ['http://homeassistant.local:8927', 'ws://homeassistant.local:8927/sendspin'],
     ['https://sendspin-demo.example', 'wss://sendspin-demo.example/sendspin'],
+    ['sendspin-demo.voltviz.com', 'wss://sendspin-demo.voltviz.com/sendspin'],
+    [' host.local:8927/proxy/ ', 'wss://host.local:8927/proxy/sendspin'],
+    ['[::1]:8927', 'wss://[::1]:8927/sendspin'],
+    ['/proxy/', 'wss://ha.example/proxy/sendspin'],
     ['https://host/proxy/sendspin/', 'wss://host/proxy/sendspin'],
     ['ws://192.168.1.10:8927/sendspin', 'ws://192.168.1.10:8927/sendspin'],
     ['wss://host:8927', 'wss://host:8927/sendspin'],

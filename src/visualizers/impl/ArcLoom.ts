@@ -76,7 +76,7 @@ export default kinetic('arcloom', () => {
     ],
     rayCount: THREADS * STEPS + 2048,
     bloom: 0.14,
-    part: comb, pose: POSE, shade: SHADE,
+    parts: [comb], pose: POSE, shade: SHADE,
     animate(s, lights, figure) {
       // The left and right banks turn at different rates. The twist between them is bounded.
       spool += s.step * (0.25 + 0.45 * s.mid + 0.55 * s.pulse);
@@ -121,7 +121,7 @@ export default kinetic('arcloom', () => {
           const power = Math.max(0.05, energy) * (1 - 0.64 * knot * flash);
           if (j === 0 || j === STEPS) {
             comb.add(x, y, z, j === 0 ? 1 : -1, Math.cos(alpha), Math.sin(alpha), color, bright + glint);
-            if (i % 3 === 0) lights.spots.add(x, z, 0.52, 0.27, color, bright * 0.18);
+            if (i % 3 === 0) lights.spot(x, z, 0.52, 0.27, 0, color, bright * 0.18);
           }
           if (j) lights.rays.add(x0, y0, z0, width, x, y, z, width, color, last, power);
 
@@ -143,7 +143,7 @@ export default kinetic('arcloom', () => {
           }
           if (j % 4 === 0 && i % 8 === 0) {
             const power = bright * (0.06 + 0.38 * s.pulse) / (0.5 + y * y);
-            lights.spots.add(x, z, 1.04, 0.69, color, power);
+            lights.spot(x, z, 1.04, 0.69, 0, color, power);
             lights.ray([x, y, z], [x, 0, z], 0.25, color, power * 0.32, 0.75, 0);
           }
           x0 = x; y0 = y; z0 = z; last = power;

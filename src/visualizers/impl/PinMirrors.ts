@@ -21,7 +21,7 @@ import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createFilm, filmPrograms, FilmQuality, halton, hueRotate, noisePixels } from '../lib/film';
 import { Mesh, type P2, type V3 } from '../lib/mesh';
-import { pickDropShot } from '../lib/shots';
+import { createCamera, pickDropShot } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, type Program, setSampling, startGL, type Target } from '../lib/webgl2';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -928,8 +928,14 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
   // `?shot=`, `?figure=`, `?look=` hold one of them, `?focus=1` the point of light (tuning, preview capture).
   const params = new URLSearchParams(window.location.search);
   const index = (list: readonly { name: string }[], key: string) => list.findIndex(s => s.name === params.get(key));
-  const lockedShot = index(SHOTS, 'shot'), lockedFig = index(FIGURES, 'figure'), lockedLook = index(LOOKS, 'look'), lockedFocus = params.get('focus') === '1';
-  let shotIdx = Math.max(0, lockedShot), figIdx = lockedFig >= 0 ? lockedFig : FIGURES.findIndex(g => g.on === SHOTS[shotIdx].on && g.name !== 'sea'), look = lockedLook >= 0 ? lockedLook : Math.floor(rnd(0, LOOKS.length));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = shotTime = 0;
+    pendingCut = -1;
+    cutFade = quick = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i, calmMix > 0.5);
+  });
+  const lockedFig = index(FIGURES, 'figure'), lockedLook = index(LOOKS, 'look'), lockedFocus = params.get('focus') === '1';
+  let shotIdx = Math.max(0, views.index), figIdx = lockedFig >= 0 ? lockedFig : FIGURES.findIndex(g => g.on === SHOTS[shotIdx].on && g.name !== 'sea'), look = lockedLook >= 0 ? lockedLook : Math.floor(rnd(0, LOOKS.length));
   let shotTime = 0, move = 0, mirror = 1, beatsInShot = 0, figTime = 0, lookTime = 0;
   let pendingCut = -1, cutFade = 0, quick = 0;
   let energy = 0, level = 0, pulse = 0, shake = 0, calmMix = 1, eFast = -1, eSlow = 0, eWarm = 0, drop = 0, dropArmed = true, sinceDrop = 99;
@@ -987,7 +993,7 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
     const beat = audio.beat.confidence >= 0.3 && audio.beat.period > 0 ? audio.beat.period : 0.5;
     focusLeft = clamp(beat * (audio.beat.divisor === 2 ? 2 : 4), 1.5, 2.6);
     blow(0, 0, 14, 1.6);
-    if (lockedShot < 0) enterShot(pickDropShot(SHOTS, ['stage', 'plan'], shotIdx), false);
+    if (!views.held) enterShot(pickDropShot(SHOTS, ['stage', 'plan'], shotIdx), false);
   }
 
   /** It lets go: a ring of light runs out from the point. */
@@ -1077,7 +1083,7 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
           } else blow((blowSide = -blowSide) * (one ? 0 : rnd(0.25, 0.65)), one ? 0 : rnd(-0.5, 0.5), one ? 8 : 5, p * (one ? 1.15 : 1));
           // on the bar, or on the next beat when no bar is heard
           const hold = (quick > 0 ? 2.6 : energy > 0.45 ? 6.5 : 9) / clamp(speed, 0.4, 2);
-          if (lockedShot < 0 && beatsInShot >= 3 && shotTime > (one ? hold : hold + 2)) {
+          if (!views.held && beatsInShot >= 3 && shotTime > (one ? hold : hold + 2)) {
             if (lookTime > 32) nextLook();
             enterShot(nextShot(false), false);
           } else if (figTime > (one ? 5 : 7) || (FIGURES[figIdx].onlyCalm && pulse > 0.5)) nextFigure(false);
@@ -1117,7 +1123,7 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
     if (calm && !burning) {
       quick = 0;
       if (figTime > 14 / Math.max(0.3, speed)) nextFigure(true);
-      if (lockedShot < 0 && pendingCut < 0 && shotTime > 18 / Math.max(0.3, speed)) pendingCut = nextShot(true);
+      if (!views.held && pendingCut < 0 && shotTime > 18 / Math.max(0.3, speed)) pendingCut = nextShot(true);
     }
     if (pendingCut >= 0) {
       cutFade += dt / 0.7;
@@ -1188,6 +1194,7 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
   tiltX.set(aimX); tiltY.set(aimY); out.set(aimO);
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {

@@ -21,7 +21,7 @@
  */
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
-import { pickDropShot } from '../lib/shots';
+import { createCamera, pickDropShot } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -785,8 +785,14 @@ const Caustics: VisualizerFactory = async ({ container }) => {
   // --- animation state -------------------------------------------------------------------------
   const params = new URLSearchParams(window.location.search);
   const index = (list: readonly { name: string }[], key: string) => list.findIndex(s => s.name === params.get(key));
-  const lockedShot = index(SHOTS, 'shot'), lockedFig = index(FIGURES, 'figure'), lockedLook = index(LOOKS, 'look'), loopDrop = params.get('drop') === '1';
-  let shotIdx = Math.max(0, lockedShot), figIdx = lockedFig >= 0 ? lockedFig : 1;
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = shotTime = 0;
+    pendingCut = -1;
+    cutFade = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
+  const lockedFig = index(FIGURES, 'figure'), lockedLook = index(LOOKS, 'look'), loopDrop = params.get('drop') === '1';
+  let shotIdx = Math.max(0, views.index), figIdx = lockedFig >= 0 ? lockedFig : 1;
   let look = lockedLook >= 0 ? lockedLook : Math.floor(rnd(0, LOOKS.length)), oldLook = look;
   const front = { x: 0, z: 0, r: 99, speed: 5 };
   let sides = 6, oldFig = 0, oldSides = 6, oldLens = 0, figMix = 1;
@@ -840,7 +846,7 @@ const Caustics: VisualizerFactory = async ({ container }) => {
     wild = 1;
     front.r = 99;
     nextLook(0, 0, WAVE_SPEED);
-    if (lockedShot < 0) enterShot(pickDropShot(SHOTS, ['top', 'tilt', 'under'], shotIdx));
+    if (!views.held) enterShot(pickDropShot(SHOTS, ['top', 'tilt', 'under'], shotIdx));
     nextFigure(false);
     // the old drawing is gone at once, the new one waits for the wave to pass
     oldLens = 0;
@@ -936,7 +942,7 @@ const Caustics: VisualizerFactory = async ({ container }) => {
         }
         const hold = (energy > 0.45 ? 6.5 : 9) / clamp(speed, 0.4, 2);
         if (one && lookTime > 18) nextLook(0, 0, 5.5);
-        if (lockedShot < 0 && beatsInShot >= 3 && shotTime > (one ? hold : hold + 2)) {
+        if (!views.held && beatsInShot >= 3 && shotTime > (one ? hold : hold + 2)) {
           enterShot(nextShot(false));
           if (figTime > 10) nextFigure(false);
         } else if (figTime > (one ? 10 : 13) || (FIGURES[figIdx].id === 0 && figTime > 2)) nextFigure(false);
@@ -972,7 +978,7 @@ const Caustics: VisualizerFactory = async ({ container }) => {
     if (calm) {
       if (figTime > 16 / Math.max(0.3, speed)) nextFigure(true);
       if (lookTime > 45) nextLook(rnd(-3, 3), rnd(-2, 2), 1.6);
-      if (lockedShot < 0 && pendingCut < 0 && shotTime > 20 / Math.max(0.3, speed)) pendingCut = nextShot(true);
+      if (!views.held && pendingCut < 0 && shotTime > 20 / Math.max(0.3, speed)) pendingCut = nextShot(true);
     }
     if (pendingCut >= 0) {
       cutFade += dt / 0.7;
@@ -1017,6 +1023,7 @@ const Caustics: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {

@@ -19,6 +19,7 @@
  * URL params: `?shot=rail|walkway|crown|skim|rear|tele`, `?look=sodium|arctic|crimson|violet`,
  * `?pattern=rings|spectrum|stereo|chase`, `?bend=0..1`, `?quality=0..4`.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { circle, type Frame, Mesh, type P2, type V3 } from '../lib/mesh';
@@ -1502,7 +1503,12 @@ const Tunnel: VisualizerFactory = async ({ container }) => {
   // Render targets & adaptive quality ladder
 
   const params = new URLSearchParams(window.location.search);
-  const lockedShot = SHOTS.findIndex(s => s.name === params.get('shot'));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = shotTime = 0;
+    pendingCut = -1;
+    cutFade = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
   const lockedLook = LOOKS.findIndex(l => l.name === params.get('look'));
   const lockedPattern = PATTERNS.indexOf(params.get('pattern') as PatternName);
   const bendParam = params.get('bend') !== null ? clamp(Number(params.get('bend')), 0, 1) : null;
@@ -1640,7 +1646,7 @@ const Tunnel: VisualizerFactory = async ({ container }) => {
   // ---------------------------------------------------------------------------------------------
   // Simulation & musical state
 
-  let shotIdx = Math.max(0, lockedShot);
+  let shotIdx = Math.max(0, views.index);
   let lookIdx = Math.max(0, lockedLook);
   let lookFrom = lookIdx, lookMix = 1;
   let patIdx = Math.max(0, lockedPattern);
@@ -1846,7 +1852,7 @@ const Tunnel: VisualizerFactory = async ({ container }) => {
           patIdx = (patIdx + 1) % PATTERNS.length;
           patternBeats = 0;
         }
-        if (lockedShot < 0) {
+        if (!views.held) {
           const hold = dropRushBeats > 0 ? 8 : shot().hold;
           if (beatsInShot >= (isBarOne ? hold : hold + 4)) {
             enterShot(pickNextShot(false));
@@ -1874,7 +1880,7 @@ const Tunnel: VisualizerFactory = async ({ container }) => {
     hatChase = (hatChase + dt * speed * (1.5 + 8.0 * trebleS)) % 1000;
 
     // Quiet cuts (soft fade between calm shots: rail, skim, tele)
-    if (lockedShot < 0) {
+    if (!views.held) {
       if (pendingCut < 0 && calm && shotTime > 15 / Math.max(0.35, speed)) {
         pendingCut = pickNextShot(true);
       }
@@ -2326,6 +2332,7 @@ const Tunnel: VisualizerFactory = async ({ container }) => {
   // Main frame loop
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {

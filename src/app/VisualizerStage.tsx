@@ -4,7 +4,7 @@ import { visualizers, type VisualizerType } from '../visualizers/registry';
 import { loadVisualizer } from '../visualizers/modules';
 import type { TrackMetadata, VisualizerSettings } from '../types';
 import type { VisualizerHost, LayerHandle } from '../visualizers/runtime/VisualizerHost';
-import type { OverlayProps, VisualizerModule } from '../visualizers/runtime/types';
+import type { CameraControl, OverlayProps, VisualizerModule } from '../visualizers/runtime/types';
 
 // New layers warm up invisibly for WARMUP_MS (first frames, shader compile)
 // before the FADE_MS opacity transition starts. FADE_MS must match duration-700.
@@ -26,13 +26,14 @@ interface LayerProps {
   metadata: TrackMetadata | null;
   /** False while the app UI is hidden: the overlay's controls are hidden with it. */
   showControls: boolean;
-  onReady: () => void;
+  shot: string | null;
+  onReady: (views: readonly string[]) => void;
   /** The module failed to load or start: nothing to show. */
   onFailed: () => void;
 }
 
 /** One visualizer layer: loads the module, mounts it through the host, renders its overlay. */
-function VisualizerLayer({ id, host, settings, metadata, showControls, onReady, onFailed }: LayerProps) {
+function VisualizerLayer({ id, host, settings, metadata, shot, showControls, onReady, onFailed }: LayerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const handleRef = useRef<LayerHandle | null>(null);
   const settingsRef = useRef(settings);
@@ -44,6 +45,7 @@ function VisualizerLayer({ id, host, settings, metadata, showControls, onReady, 
   onReadyRef.current = onReady;
   onFailedRef.current = onFailed;
   const [api, setApi] = useState<OverlayProps['api']>(null);
+  const [camera, setCamera] = useState<CameraControl>();
   const [Overlay, setOverlay] = useState<ComponentType<OverlayProps> | null>(null);
 
   useEffect(() => {
@@ -61,7 +63,8 @@ function VisualizerLayer({ id, host, settings, metadata, showControls, onReady, 
           return;
         }
         setApi(inst.api ?? null);
-        onReadyRef.current();
+        setCamera(inst.camera);
+        onReadyRef.current(inst.camera?.views ?? []);
       });
     }).catch(err => {
       if (cancelled) return;
@@ -77,6 +80,7 @@ function VisualizerLayer({ id, host, settings, metadata, showControls, onReady, 
 
   useEffect(() => { handleRef.current?.setSettings(settings); }, [settings]);
   useEffect(() => { handleRef.current?.setMetadata(metadata); }, [metadata]);
+  useEffect(() => { camera?.select(shot); }, [camera, shot]);
 
   return (
     <>
@@ -96,6 +100,8 @@ interface Layer {
 interface VisualizerStageProps {
   host: VisualizerHost;
   visualizer: VisualizerType;
+  shots: Partial<Record<VisualizerType, string>>;
+  onCameraReady: (id: VisualizerType, views: readonly string[]) => void;
   settings: VisualizerSettings;
   /** The track that is playing, when the audio source knows it. */
   metadata: TrackMetadata | null;
@@ -103,7 +109,7 @@ interface VisualizerStageProps {
   showControls: boolean;
 }
 
-export default function VisualizerStage({ host, visualizer, settings, metadata, transition, showControls }: VisualizerStageProps) {
+export default function VisualizerStage({ host, visualizer, shots, onCameraReady, settings, metadata, transition, showControls }: VisualizerStageProps) {
   const keyCounter = useRef(0);
   const timeoutsRef = useRef<number[]>([]);
   const transitionRef = useRef(transition);
@@ -161,10 +167,14 @@ export default function VisualizerStage({ host, visualizer, settings, metadata, 
           <VisualizerLayer
             id={l.id}
             host={host}
+            shot={shots[l.id] || null}
             settings={settings}
             metadata={metadata}
             showControls={showControls}
-            onReady={() => { if (!l.visible) beginFade(l.key); }}
+            onReady={views => {
+              onCameraReady(l.id, views);
+              if (!l.visible) beginFade(l.key);
+            }}
             onFailed={() => dropFailed(l.key)}
           />
         </div>

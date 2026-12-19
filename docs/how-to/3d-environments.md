@@ -47,7 +47,7 @@ Define a record per shot with camera position, target, focal length, aperture, f
 - Alternate wide, low, overhead and close views. Start with 16 beats for a wide shot and eight for a detail. Avoid consecutive repeats.
 - Cut on a known downbeat. When bar position is uncertain, allow a few more beats before cutting. Keep the camera drift subtle and reserve jolts for strong impacts.
 - Recheck depth of field and surface detail at the closest distance. For portrait screens, adjust `Shot.width` or rotate the subject as Cymatics does.
-- Support a fixed view for profiling and previews. Existing examples use `?shot=`, `?gas=`, `?plate=` or `?damage=`.
+- For scenes with multiple angles, pass the shot table and the initial `?shot=` value to [createCamera](../../src/visualizers/lib/shots.ts). Return the control as `camera` on the instance so [Settings](../reference/settings.md#camera-view) can list the available views. The getter should report the live angle in Auto. On selection, cancel pending cuts and use the same camera setup as an automatic cut. Skip automatic changes, including drops, while `held` is set. See the [kinetic stage](../../src/visualizers/lib/kinetic/stage.ts) for an example.
 
 ## Give the beat a physical consequence
 

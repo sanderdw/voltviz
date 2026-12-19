@@ -13,6 +13,7 @@
  * (two levels) → anamorphic streaks (wide horizontal blurs) → final (filmic tone, contrast,
  * vignette, gradient map, white flash, grain) at full resolution.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import {
@@ -655,10 +656,14 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
   // `?shot=<name>` holds one shot, `?palette=<name>` one palette (tuning, preview capture).
   const params = new URLSearchParams(window.location.search);
   const lockedPal = PALETTES.find(p => p.name === params.get('palette')) ?? null;
-  const locked = SHOTS.findIndex(s => s.name === params.get('shot'));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = 0;
+    stutter = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
 
   let shotIdx = 0, shotTime = 0, seed = Math.random(), mirror = 1, beatsInShot = 0;
-  let zoom0 = 1, push = 0.03, pushT = 0, driftX = 0, driftY = 0, roll = 0;
+  let zoom0 = 1, push = 0.03, pushT = 0, panTime = 0, driftX = 0, driftY = 0, roll = 0;
   let focus: [number, number] = [0, 0];
   let white = 0, stutter = 0;
   let drift = 0, stepTarget = 0, stepCur = 0;
@@ -677,10 +682,10 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
     seed = Math.random();
     const r = mulberry32(Math.floor(seed * 2 ** 32));
     SHOTS[idx].enter(r);
-    mirror = locked >= 0 ? 1 : sgn(r);
+    mirror = views.held ? 1 : sgn(r);
     zoom0 = range(r, 0.92, 1.08);
     push = range(r, 0.02, 0.05);
-    pushT = 0;
+    pushT = panTime = 0;
     driftX = range(r, -0.012, 0.012);
     driftY = range(r, -0.008, 0.008);
     roll = range(r, -0.05, 0.05);
@@ -706,13 +711,13 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
       palTo = Math.random() < 0.35 ? pickPalette(palTo.name) : PALETTES[0];
       palMix = palTo === palFrom ? 1 : 0;
     }
-    if (locked < 0) {
+    if (!views.held) {
       stutter = 16;
       cut(false);
     }
   }
 
-  enterShot(locked >= 0 ? locked : 0);
+  enterShot(Math.max(0, views.index));
 
   // --- audio -----------------------------------------------------------------------------------
   function readAudio(audio: AudioFrame, sens: number, dt: number, speed: number) {
@@ -722,7 +727,7 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
       const st = Math.min(1, beatStrength(audio) * sens);
       pulse = Math.max(pulse, st);
       stepTarget += (Math.PI / 10) * st * Math.min(2, speed);
-      if (beatStrength(audio) >= STRONG_BEAT && locked < 0) {
+      if (beatStrength(audio) >= STRONG_BEAT && !views.held) {
         beatsInShot++;
         if (stutter > 0) {
           // like the reference: a new shot every other beat
@@ -764,7 +769,7 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
 
     // calm passages (or a shot held too long): the next shot after a while
     if (calm) stutter = 0;
-    if (locked < 0 && stutter === 0 && shotTime > 13 / Math.max(0.3, speed) && (calm || shotTime > 30)) cut(calm);
+    if (!views.held && stutter === 0 && shotTime > 13 / Math.max(0.3, speed) && (calm || shotTime > 30)) cut(calm);
 
     // the beams turn: a slow drift and a tick on every beat
     stepCur += (stepTarget - stepCur) * (1 - tau(0.09));
@@ -802,8 +807,8 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
     const grow = Math.exp(Math.min(pushT, 0.6)) * (1 + 0.03 * pulse + 0.02 * drop);
     const zoom = fit * scale * zoom0 * grow;
     const shake = 0.006 * drop;
-    const cx = focus[0] * (1 - 1 / grow) + driftX * shotTime + shake * Math.sin(time * 31);
-    const cy = focus[1] * (1 - 1 / grow) + driftY * shotTime + shake * Math.cos(time * 27);
+    const cx = focus[0] * (1 - 1 / grow) + driftX * panTime + shake * Math.sin(time * 31);
+    const cy = focus[1] * (1 - 1 / grow) + driftY * panTime + shake * Math.cos(time * 27);
     f.set([cx, cy, zoom, roll + 0.006 * Math.sin(time * 0.3)], 16);
     f.set([shotIdx, seed, energyS, pulse], 20);
     f.set([shot.exposure * (1 + 0.25 * pulse) * (1 + 0.15 * drop), 0.55 + 0.25 * drop, 0.12 + 0.2 * drop + 0.1 * trebleS, 0.045 + 0.015 * hatS], 24);
@@ -813,12 +818,15 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {
       readAudio(audio, settings.sensitivity, dt, settings.speed);
       readSpectrum(audio, settings.sensitivity, dt);
       shotTime += dt;
+      // Stop a held pan before it drifts off the star. The beam clock keeps running.
+      if (!views.held || panTime < 16) panTime += dt;
       // short stutter shots push in fast, like the reference
       pushT += dt * push * settings.speed * (0.6 + 1.2 * energyS + (stutter > 0 ? 4 : 0));
       const sp = uniformData.subarray(56, 88);

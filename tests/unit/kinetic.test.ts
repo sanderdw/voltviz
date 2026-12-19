@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AudioFrame } from '../../src/audio/types';
 import { FilmQuality } from '../../src/visualizers/lib/film';
-import { Score } from '../../src/visualizers/lib/kinetic/score';
+import { Score, Springs } from '../../src/visualizers/lib/kinetic/score';
+import { createDirector } from '../../src/visualizers/lib/kinetic/stage';
 
 /** Only the inputs the installations consume. No audio device or WebGL context is needed. */
 function frame() {
@@ -19,6 +20,41 @@ function frame() {
 }
 
 describe('kinetic installations', () => {
+  it('holds through silence and drops while the sculpture changes, then resumes cuts on Auto', () => {
+    const director = createDirector({
+      shots: ['stage', 'rim', 'plan'].map(name => ({ name, eye: [0, 1, 2], aim: [0, 0, 0], lens: 1, width: 1 })),
+      figures: ['orbit', 'wave'], look: 'gold',
+    }, new URLSearchParams());
+    const score = new Score();
+    const advance = (seconds: number, dropped = false) => {
+      score.step = seconds;
+      score.dropped = dropped;
+      return director.advance(score, false, false);
+    };
+    expect(director.views.current).toBe('stage');
+    director.views.select('rim');
+    expect(advance(0.1)).toMatchObject({ shot: { name: 'rim' }, cut: true });
+    expect(advance(23)).toMatchObject({ shot: { name: 'rim' }, cut: false, figure: 'wave' });
+    expect(advance(0.1, true).cut).toBe(false);
+    director.views.select(null);
+    expect(advance(0.1).cut).toBe(false);
+    expect(advance(20)).toMatchObject({ shot: { name: 'plan' }, cut: true });
+    expect(advance(0.1, true)).toMatchObject({ shot: { name: 'stage' }, cut: true });
+  });
+
+  it('keeps individual hinges stable at maximum speed even on long frames', () => {
+    const hinges = new Springs(2);
+    // At 3× speed the host's maximum 0.1 s frame advances the mechanism by 0.3 s.
+    for (let i = 0; i < 100; i++) {
+      const position = hinges.move(0, i % 2, 0.3, 16, 0.53);
+      expect(Math.abs(position)).toBeLessThan(1.5);
+    }
+    for (let i = 0; i < 10; i++) hinges.move(0, 0.35, 0.3, 16, 0.53);
+    expect(hinges.value[0]).toBeCloseTo(0.35, 5);
+    expect(hinges.velocity[0]).toBeCloseTo(0, 5);
+    expect(hinges.value[1]).toBe(0);
+  });
+
   it('only keeps reductions in resolution that improved the frame rate', () => {
     function run(rates: number[]) {
       const quality = new FilmQuality(5);

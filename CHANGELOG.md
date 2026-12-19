@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.42.0] - 2026-12-20
+
+### Added
+- [**Smoke Rings**](https://voltviz.com/?viz=smokerings) sends curling rings through four moving spotlights above black glass. The beams meet on a drop. Try a [close view of the lights](https://voltviz.com/?viz=smokerings&shot=fixture) or the [sunlit turbine hall](https://voltviz.com/?viz=smokerings&scene=hall).
+- [**Fault Cathedral**](https://voltviz.com/?viz=faultcathedral) opens 32 hinged limestone slabs to the music. Sunbeams sweep through falling dust and across the nave. A drop pulls the wall apart and floods the hall with light.
+- [**Eclipse Rings**](https://voltviz.com/?viz=eclipserings) spins five illuminated hoops around a mirrored sphere. Two moving lights sweep across the rings as they line up for an eclipse.
+- [**Pendulum Wave**](https://voltviz.com/?viz=pendulumwave) sends each drum hit down a row of 25 chrome pendulums. Their beams swing independently and converge on the drop.
+- [**Prism Bloom**](https://voltviz.com/?viz=prismbloom) opens 42 frosted glass petals in three layers. A pulse of light travels from the centre to each tip.
+- **Settings → Sendspin artwork** turns cover art on or off across all visualizers. Artwork is on by default. Turning it off keeps the cover in the player and preserves uploaded images. Shared links remember the choice.
+- **Settings → Camera view** offers **Auto**, a choice of named views and **Hold current view** in every visualizer with multiple angles. The app remembers your choice for each visualizer while you switch or shuffle. Shared links include the selected view.
+
+### Changed
+- [**Kintsugi**](https://voltviz.com/?viz=kintsugi) prints the current Sendspin cover across the entire plate, beneath the glossy glaze and gold repairs. Without artwork, the original ceramic surface returns.
+- Updated Lucide icons, Playwright, React types, Knip, TypeScript, Vite and their dependencies.
+- **Sendspin** defaults to HTTPS when you enter a bare server name such as `sendspin-demo.voltviz.com`. Explicit HTTP and WebSocket addresses still work.
+- **Cymatics Sand Plate** keeps its spruce violin top and adds a hammered brass tongue drum, a vinyl record and a glass radio dial in place of the three plain plates. Snares strike alternating drum tongues, the record label shows available Sendspin cover art and the tuning needle follows the strongest note.
+
 ## [0.40.1] - 2026-12-19
 
 ### Added

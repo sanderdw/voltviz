@@ -2,21 +2,31 @@
  * shafts through y=0 for the reflection. The floor then filters that view through its surface. */
 import { FS_IO } from '../webgl2';
 
-const fields = [
-  'res', 'rres', 'jit', // output, internal resolution, subpixel jitter
-  'cam', 'camR', 'camU', 'camF',
-  'old', 'oldR', 'oldU', 'oldF',
-  'colA', 'colB', // two lights, exposure and bloom
-  'lens', // focus, aperture, streak, grain
-  'fx', // light power, haze, fade, reflection strength
-] as const;
-export const offset = {} as Record<typeof fields[number], number>;
-fields.forEach((key, i) => { offset[key] = i * 4; });
-export const floats = fields.length * 4;
+const fields = {
+  res: 1, rres: 1, jit: 1, // output, internal resolution, subpixel jitter
+  cam: 1, camR: 1, camU: 1, camF: 1,
+  old: 1, oldR: 1, oldU: 1, oldF: 1,
+  colA: 1, colB: 1, // two lights, exposure and bloom
+  lens: 1, // focus, aperture, streak, grain
+  fx: 1, // light power, haze, fade, mechanical phase
+  stage: 1, // beat pulse, reflection strength
+  key: 1, fill: 1, // position in metres and power of each moving light
+  bank: 20, // optional shared parameters for a sculpture
+};
+export const offset = {} as Record<keyof typeof fields, number>;
+let size = 0;
+let block = 'layout(std140) uniform U {\n';
+for (const [k, n] of Object.entries(fields)) {
+  offset[k as keyof typeof fields] = size;
+  size += n * 4;
+  block += `  vec4 ${k}${n === 1 ? '' : '[' + n + ']'};\n`;
+}
+export const floats = size;
+export const bankSize = fields.bank * 4;
 
-export const COMMON = /* glsl */ `
-layout(std140) uniform U { vec4 ${fields.join(', ')}; } u;
-const float NEAR = 0.045, FAR = 64.0;
+export const COMMON = block + /* glsl */ `
+} u;
+const float NEAR = 0.045, FAR = 64.0, PI = 3.14159265;
 float sat(float x) { return clamp(x, 0.0, 1.0); }
 float sq(float x) { return x * x; }
 float p5(float x) { float y = x * x; return y * y * x; }
@@ -25,9 +35,10 @@ float ign(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * mod(u.res
 vec2 plane(vec2 uv) { return vec2((uv.x * 2.0 - 1.0) * u.res.z, 1.0 - uv.y * 2.0); }
 vec3 viewRay(vec2 q) { return (q.x * u.camR.xyz + q.y * u.camU.xyz) / u.cam.w + u.camF.xyz; }
 vec3 light(float k) { return mix(u.colA.rgb, u.colB.rgb, smoothstep(0.0, 1.0, k)); }
+mat2 turn(float t) { float c = cos(t), s = sin(t); return mat2(c, s, -s, c); }
 `;
 
-const PROJECT = COMMON + /* glsl */ `
+export const PROJECT = COMMON + /* glsl */ `
 uniform float side; // +1 facing the sculpture, -1 in the floor
 vec3 camera(vec3 p) {
   p.y *= side;
@@ -90,6 +101,21 @@ vec3 metal(vec3 n, vec3 v, float rough) {
   float blur = sqrt(rough * rough + min(dot(dn, dn) * 0.24, 0.14));
   return studio(reflect(-v, n), blur) * (0.54 + 0.46 * p5(1.0 - sat(dot(v, n))));
 }
+// A moving studio strip reflected in the direction r. The ellipse is defined relative to
+// the surface, so it travels differently on each mirror and correctly in the floor view.
+float softbox(vec3 r, vec4 lamp, vec2 extent, float angle, float rough) {
+  vec3 d = lamp.xyz - world;
+  float dist = max(0.01, length(d));
+  d /= dist;
+  vec3 side = normalize(vec3(-d.z, 0.0, d.x) + vec3(1e-5, 0, 0));
+  vec2 p = turn(angle) * vec2(dot(r, side), dot(r, cross(d, side)));
+  vec2 blur = min(vec2(0.17), 0.38 * fwidth(p)) + rough;
+  vec2 w = extent * (6.0 / (3.0 + dist)) + blur;
+  vec2 q = p / w;
+  float profile = exp(-sq(sq(q.x)) - sq(q.y));
+  return lamp.w * smoothstep(0.58, 0.98, dot(d, r)) * (1.0 - blur.y / w.y) *
+    (profile + 0.095 * exp(-0.31 * dot(q, q)));
+}
 ${shade}
 void main() {
   vec3 eye = u.cam.xyz * vec3(1.0, side, 1.0), v = normalize(eye - world);
@@ -126,7 +152,7 @@ void main() {
     vec2 w = vec2(0.0, rad * 0.55);
     vec3 refl = textureLod(mirrorT, uv, 0.0).rgb * 0.42;
     refl += (textureLod(mirrorT, uv - w, 0.0).rgb + textureLod(mirrorT, uv + w, 0.0).rgb) * 0.29;
-    col += refl * u.fx.w * fresnel * (0.65 + 0.5 * stone.b) * (1.0 - smoothstep(10.0, 23.0, length(p.xz)));
+    col += refl * u.stage.y * fresnel * (0.65 + 0.5 * stone.b) * (1.0 - smoothstep(10.0, 23.0, length(p.xz)));
     col += u.fx.x * light(0.5 + p.x * 0.16) * (0.013 + 0.014 * stone.a) * exp(-0.052 * dot(p.xz, p.xz));
   }
   fragColor = vec4(col, z);
@@ -177,22 +203,114 @@ void main() {
 }
 `;
 
-/** Pools of light below the filaments. */
+/** Project a conservative rectangle around a cone. Compute everything in camera space so
+ * the mirror pass sees the same volume and the same ellipse at the surface of the glass. */
+export const BEAM_VS = QUAD + /* glsl */ `
+flat out vec3 origin, axis, planeStep;
+flat out vec4 radiiPower;
+flat out vec2 bounds;
+out vec3 sight;
+void main() {
+  vec3 p = camera(a.xyz), q = camera(b.xyz);
+  vec3 delta = q - p;
+  float len = length(delta);
+  bool floorHit = b.y == 0.0;
+  float stretch = floorHit ? len / a.y : 1.0;
+  vec2 radius = vec2(a.w,b.w) * stretch;
+  float margin = max(radius.x, radius.y);
+  origin = p;
+  axis = delta / len;
+  planeStep = floorHit ? vec3(u.camR.y,u.camU.y,u.camF.y) * (-side/a.y) : axis / len;
+  bounds = vec2(0.5 * len, 0.5 * len + margin);
+  radiiPower = vec4(a.w, b.w, c.yz);
+  color = light(c.x) * u.fx.x;
+  vec2 corner = corners[gl_VertexID];
+  if (max(p.z + radius.x, q.z + radius.y) < NEAR) {
+    gl_Position = vec4(2.0,2.0,2.0,1.0);
+    sight = vec3(0,0,1);
+    return;
+  }
+  vec2 uv;
+  if (min(p.z - radius.x, q.z - radius.y) <= NEAR) {
+    uv = corner * vec2(u.res.z, 1.0) * (1.01 / u.cam.w);
+  } else {
+    vec2 h = p.xy / p.z, k = q.xy / q.z;
+    vec2 extent = radius * sqrt(vec2(1.0) + vec2(dot(h,h),dot(k,k))) / (vec2(p.z,q.z) - radius);
+    vec2 dir = k - h;
+    dir = dot(dir,dir) > 1e-10 ? normalize(dir) : vec2(1,0);
+    uv = mix(h, k, corner.x * 0.5 + 0.5)
+       + max(extent.x,extent.y) * (dir * corner.x + vec2(-dir.y,dir.x) * corner.y);
+  }
+  sight = vec3(uv, 1.0);
+  gl_Position = project(sight);
+}
+`;
+
+export const BEAM_FS = COMMON + /* glsl */ `
+flat in vec3 origin, axis, planeStep;
+flat in vec4 radiiPower;
+flat in vec2 bounds;
+in vec3 color, sight;
+out vec4 fragColor;
+void main() {
+  vec3 d = normalize(sight);
+  // Clip a short ray segment between the lamp face and the actual receiving plane.
+  float centre = dot(origin + axis * bounds.x, d);
+  vec3 x = d * centre - origin;
+  float a = dot(x, planeStep), b = dot(d, planeStep);
+  vec2 planes = (vec2(0.0,1.0) - a) / (abs(b) < 1e-6 ? 1e-6 : b);
+  float lo = max(max(-bounds.y, NEAR / d.z - centre), min(planes.x,planes.y));
+  float hi = min(bounds.y, max(planes.x,planes.y));
+  if (hi <= lo) discard;
+  vec2 fraction = clamp(a + b * vec2(lo,hi), 0.0, 1.0);
+  vec2 radii = mix(radiiPower.xx, radiiPower.yy, fraction);
+  // Dividing the two ends by their local radii maps the cone to a unit cylinder.
+  // The transformed line is still straight. Solve its chord, then invert that division.
+  vec3 m = cross(x + d * lo, axis) / radii.x;
+  vec3 v = cross(x + d * hi, axis) / radii.y - m;
+  float inv = 1.0 / max(dot(v,v), 1e-10);
+  float mid = -dot(m,v) * inv;
+  vec3 nearest = m + v * mid;
+  float h2 = 1.0 - dot(nearest, nearest);
+  if (h2 <= 0.0) discard;
+  float halfChord = sqrt(h2 * inv);
+  vec2 u = clamp(mid + vec2(-halfChord,halfChord),0.0,1.0);
+  if (u.y <= u.x) discard;
+  vec2 hit = mix(vec2(lo), vec2(hi), u * radii.x / mix(radii.yy,radii.xx,u));
+  float t = (hit.x + hit.y) * 0.5;
+  float along = sat(a + b*t);
+  float r = mix(radii.x,radii.y, (t - lo)/(hi - lo));
+  float impact = length(m + v * sat(mid));
+  float iris = bell((impact - 0.67) * 10.1);
+  float scatter = 0.37 * bell(2.22 * impact) + 0.14 * bell(7.5 * impact)
+    + (0.54 + 0.31 * iris) * (1.0 - smoothstep(0.50, 1.0, impact));
+  float path = (hit.y - hit.x) / (2.0 * r);
+  float amount = min(1.42, path * (0.43 + 0.57 * length(cross(d,axis))));
+  fragColor = vec4(color * mix(radiiPower.z, radiiPower.w, along) * scatter * amount, 0.0);
+  gl_FragDepth = FAR / (FAR - NEAR) * (1.0 - NEAR / ((centre + t) * d.z));
+}
+`;
+
+/** Footprints of the same lights on the floor, from a diffuse pool to a focussed caustic. */
 export const SPOT_VS = QUAD + /* glsl */ `
 out vec2 uv;
+flat out float rim;
 void main() {
   uv = corners[gl_VertexID];
-  vec2 p = a.xy + a.zw * uv;
+  vec2 p = a.xy + turn(b.x) * (a.zw * uv);
   gl_Position = project(camera(vec3(p.x, 0.0, p.y)));
-  color = light(b.x) * b.y * u.fx.x;
+  color = light(b.y) * b.z * u.fx.x;
+  rim = b.w;
 }
 `;
 export const SPOT_FS = /* glsl */ `
 in vec2 uv;
 in vec3 color;
+flat in float rim;
 out vec4 fragColor;
 void main() {
   float r = length(uv);
-  fragColor = vec4(color * exp(-5.7 * r * r), 0.0);
+  float k = exp(-5.7 * r * r) + rim * exp(-280.0 * (r - 0.65) * (r - 0.65));
+  fragColor = vec4(color * k, 0.0);
 }
 `;

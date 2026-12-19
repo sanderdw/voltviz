@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, Shuffle, Gauge, BrainCircuit } from 'lucide-react';
+import { X, Shuffle, Gauge, BrainCircuit, ChevronDown, Image } from 'lucide-react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { AnalyzerState } from '../audio/core/Analyzer';
 import { DEFAULT_STYLE, STYLE_IDS, STYLE_PROFILES, type StyleId } from '../audio/core/styles';
@@ -16,6 +16,12 @@ interface SettingsPanelProps {
   setShowSettings: (v: boolean) => void;
   settings: VisualizerSettings;
   setSettings: (s: VisualizerSettings) => void;
+  sendspinArtwork: boolean;
+  setSendspinArtwork: (v: boolean) => void;
+  cameraViews: readonly string[];
+  shot: string;
+  setShot: (name: string) => void;
+  holdCurrentShot: () => void;
   shuffleEnabled: boolean;
   setShuffleEnabled: (v: boolean) => void;
   shuffleInterval: number;
@@ -36,6 +42,7 @@ interface SettingsPanelProps {
 }
 
 export default function SettingsPanel({ skin, showSettings, showControls, setShowSettings, settings, setSettings,
+  sendspinArtwork, setSendspinArtwork, cameraViews, shot, setShot, holdCurrentShot,
   shuffleEnabled, setShuffleEnabled, shuffleInterval, setShuffleInterval, shufflePool, transitionMode, setTransitionMode,
   autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle, engine, bottomInset }: SettingsPanelProps) {
   const open = showSettings && showControls;
@@ -51,7 +58,11 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
   }, [open, setShowSettings]);
 
   return (
-    <div className={`${skin.settingsPanel} ${open ? 'translate-x-0' : 'translate-x-full'} ${bottomInset ? 'pb-36' : ''}`}>
+    <div
+      inert={!open}
+      aria-hidden={!open}
+      className={`${skin.settingsPanel} ${open ? 'translate-x-0' : 'translate-x-full'} ${bottomInset ? 'pb-36' : ''}`}
+    >
       <div className="flex justify-between items-center mb-8">
         <h3 className={skin.panelTitle}>Settings</h3>
         <button onClick={() => setShowSettings(false)} aria-label="Close panel" className={`p-2 -m-2 ${skin.panelClose}`}>
@@ -60,6 +71,38 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
       </div>
 
       <div className="space-y-8">
+        {cameraViews.length > 1 && (
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label htmlFor="viz-camera" className={skin.settingsLabel}>Camera view</label>
+              <button
+                type="button"
+                onClick={shot ? () => setShot('') : holdCurrentShot}
+                className={`${skin.settingsValue} cursor-pointer py-1 -my-1 hover:underline`}
+              >
+                {shot ? 'Back to Auto' : 'Hold current view'}
+              </button>
+            </div>
+            <div className="relative">
+              <select
+                id="viz-camera"
+                data-testid="viz-camera"
+                aria-describedby="viz-camera-help"
+                value={shot || 'auto'}
+                onChange={e => setShot(e.target.value === 'auto' ? '' : e.target.value)}
+                className={`${skin.select} w-full`}
+              >
+                <option className={skin.selectOption} value="auto">Auto</option>
+                {cameraViews.map(name => (
+                  <option key={name} className={skin.selectOption} value={name}>{viewLabel(name)}</option>
+                ))}
+              </select>
+              <ChevronDown size={16} aria-hidden="true" className={`${skin.settingsLabel} pointer-events-none absolute right-3 top-1/2 -translate-y-1/2`} />
+            </div>
+            <p id="viz-camera-help" className={skin.settingsDescription}>Auto switches views with the music. Choose a view to keep it.</p>
+          </div>
+        )}
+
         <div>
           <div className="flex justify-between mb-2">
             <label className={skin.settingsLabel}>Sensitivity</label>
@@ -126,6 +169,23 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
             className={skin.settingsSlider}
           />
           <p className={skin.settingsDescription}>Shifts the base colors across the spectrum.</p>
+        </div>
+
+        <div>
+          <div className="flex justify-between mb-2 items-center gap-2">
+            <label htmlFor="viz-artwork" className={skin.settingsLabel}>Sendspin artwork</label>
+            <button
+              id="viz-artwork"
+              data-testid="viz-artwork-toggle"
+              onClick={() => setSendspinArtwork(!sendspinArtwork)}
+              className={`${skin.buttonGhost} ${sendspinArtwork ? skin.sendspinButtonActive : ''}`}
+              aria-pressed={sendspinArtwork}
+            >
+              <Image size={14} />
+              <span>{sendspinArtwork ? 'On' : 'Off'}</span>
+            </button>
+          </div>
+          <p className={skin.settingsDescription}>Use the current track’s cover in all visualizers that support artwork. Uploaded images take priority.</p>
         </div>
 
         <div>
@@ -228,7 +288,14 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
         </div>
 
         <button
-          onClick={() => { setSettings(DEFAULT_SETTINGS); setAutoGain(false); setAiBeat(false); setMusicStyle(DEFAULT_STYLE); }}
+          onClick={() => {
+            setSettings(DEFAULT_SETTINGS);
+            setShot('');
+            setSendspinArtwork(true);
+            setAutoGain(false);
+            setAiBeat(false);
+            setMusicStyle(DEFAULT_STYLE);
+          }}
           className={skin.settingsButton}
         >
           Reset to Defaults
@@ -236,6 +303,18 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
       </div>
           </div>
   );
+}
+
+const viewLabels: Record<string, string> = {
+  plan: 'Overhead', top: 'Top down', macro: 'Close-up', low: 'Low angle', tele: 'Telephoto',
+  axis: 'Along the axis', end: 'End view', under: 'From below', skim: 'Skimming', tilt: 'Tilted',
+  angle: 'Angled', close: 'Close-up', face: 'Face-on', edge: 'Edge-on', overfly: 'Flyover',
+  magneto: 'Magnetosphere', cellstar: 'Cell star', up: 'Looking up', house: 'Auditorium',
+  left: 'Left close-up', right: 'Right close-up', sky: 'Dragon', arm: 'Spiral arm',
+};
+
+function viewLabel(name: string) {
+  return viewLabels[name] ?? name[0].toUpperCase() + name.slice(1);
 }
 
 /** What the engine currently follows, polled twice a second while Settings is open. */

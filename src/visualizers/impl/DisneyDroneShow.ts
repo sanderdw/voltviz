@@ -2,6 +2,7 @@
  * The Night Garden. A single fleet in seven poses over a winter garden.
  * All distances are metres. Y is up, the promenade is on positive Z.
  */
+import { createCamera } from '../lib/shots';
 import { avg, beatHit, beatStrength, binFor, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, startGL, type GL, type Target } from '../lib/webgl2';
 import type { FrameContext, VisualizerFactory } from '../runtime/types';
@@ -693,14 +694,18 @@ function flight(bulbs: number[], params: URLSearchParams) {
   data.set(bulbs);
   const fixedPalette = ['lagoon', 'ember', 'frost', 'gold', 'blue', 'pink', 'violet'].indexOf(params.get('palette') ?? '');
   const fixedFigure = figures.indexOf(params.get('figure') ?? '');
-  const fixedShot = ['lake', 'bank', 'canopy'].indexOf(params.get('shot') ?? '');
+  const shots = ['lake', 'bank', 'canopy'];
+  const camera = createCamera(shots, params.get('shot'), () => shots[shot], i => {
+    if (i >= 0) shot = i;
+    shotBars = shotAge = 0;
+  });
   const holdDrop = params.get('drop') === '1';
   const rest = params.get('rest') === '1';
   let figure = max(0, fixedFigure),
     target = figure,
     turn = 1,
     cue = 0;
-  let shot = max(0, fixedShot),
+  let shot = max(0, camera.index),
     cuts = 0,
     age = 0,
     shotAge = 0,
@@ -804,7 +809,7 @@ function flight(bulbs: number[], params: URLSearchParams) {
         target = programme[cue];
         turn = age = bars = 0;
       }
-      if (fixedShot < 0 && turn === 1 && (drop || (bar && shotBars >= 4 && shotAge > 5) || shotAge > 19)) {
+      if (!camera.held && turn === 1 && (drop || (bar && shotBars >= 4 && shotAge > 5) || shotAge > 19)) {
         shot = drop ? 0 : [2, 0, 1, 0][cuts++ % 4];
         shotBars = shotAge = 0;
       }
@@ -942,7 +947,7 @@ function flight(bulbs: number[], params: URLSearchParams) {
       u.set([red * factor, green * factor, blue * factor, 0], sign < 0 ? 16 : 20);
     }
   }
-  return { data, update };
+  return { data, update, camera };
 }
 
 const DisneyDroneShow: VisualizerFactory = async ({ container }) => {
@@ -1042,6 +1047,7 @@ const DisneyDroneShow: VisualizerFactory = async ({ container }) => {
     gl.disable(gl.DEPTH_TEST);
   }
   return app.instance({
+    camera: fleet.camera,
     resize(w, h, dpr) {
       const ratio = min(dpr, sqrt(3300000 / max(1, w * h)));
       canvas.width = max(2, Math.round(w * ratio));
