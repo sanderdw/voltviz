@@ -1,6 +1,14 @@
 # Changelog
 
-## [0.40.0] - Unreleased
+## [0.40.1] - 2026-12-19
+
+### Added
+- [**Arc Loom**](https://voltviz.com/?viz=arcloom) weaves the waveform into 96 glowing threads. Kicks send branching lightning along the braid, and a drop pulls it into a bright knot.
+- [**Hex Tide**](https://voltviz.com/?viz=hextide) sends ripples across 3,744 glass columns. Snares strike opposite edges, and a drop sends a wave out from the centre.
+
+Both visualizers share the lighting and camera effects of **Kinetic Pin-Mirrors**.
+
+## [0.40.0] - 2026-12-16
 
 ### Changed
 - **Fireworks Show** lights up a night sky over water. Snares draw rings, strong downbeats open double blooms, and sustained notes send golden willows across the reflections.

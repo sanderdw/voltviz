@@ -1,0 +1,198 @@
+/** The black glass stage. Coordinates are in metres, with Y up. Mirror the actual meshes and
+ * shafts through y=0 for the reflection. The floor then filters that view through its surface. */
+import { FS_IO } from '../webgl2';
+
+const fields = [
+  'res', 'rres', 'jit', // output, internal resolution, subpixel jitter
+  'cam', 'camR', 'camU', 'camF',
+  'old', 'oldR', 'oldU', 'oldF',
+  'colA', 'colB', // two lights, exposure and bloom
+  'lens', // focus, aperture, streak, grain
+  'fx', // light power, haze, fade, reflection strength
+] as const;
+export const offset = {} as Record<typeof fields[number], number>;
+fields.forEach((key, i) => { offset[key] = i * 4; });
+export const floats = fields.length * 4;
+
+export const COMMON = /* glsl */ `
+layout(std140) uniform U { vec4 ${fields.join(', ')}; } u;
+const float NEAR = 0.045, FAR = 64.0;
+float sat(float x) { return clamp(x, 0.0, 1.0); }
+float sq(float x) { return x * x; }
+float p5(float x) { float y = x * x; return y * y * x; }
+float bell(float x) { return exp(-x * x); }
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p + 5.588238 * mod(u.res.w, 64.0), vec2(0.06711056, 0.00583715)))); }
+vec2 plane(vec2 uv) { return vec2((uv.x * 2.0 - 1.0) * u.res.z, 1.0 - uv.y * 2.0); }
+vec3 viewRay(vec2 q) { return (q.x * u.camR.xyz + q.y * u.camU.xyz) / u.cam.w + u.camF.xyz; }
+vec3 light(float k) { return mix(u.colA.rgb, u.colB.rgb, smoothstep(0.0, 1.0, k)); }
+`;
+
+const PROJECT = COMMON + /* glsl */ `
+uniform float side; // +1 facing the sculpture, -1 in the floor
+vec3 camera(vec3 p) {
+  p.y *= side;
+  p -= u.cam.xyz;
+  return vec3(dot(p, u.camR.xyz), dot(p, u.camU.xyz), dot(p, u.camF.xyz));
+}
+vec4 project(vec3 p) {
+  vec2 q = p.xy * vec2(u.cam.w / u.res.z, u.cam.w) + p.z * u.jit.xy;
+  return vec4(q.x, q.y * FLIP_Y, ((FAR + NEAR) * p.z - 2.0 * NEAR * FAR) / (FAR - NEAR), p.z);
+}
+`;
+
+/** The part supplies pose() and shade(). A, B and C hold the same per-instance data in both. */
+const varyings = (io: 'in' | 'out') => /* glsl */ `
+${io} vec3 world, normal, local;
+flat ${io} float mat;
+flat ${io} vec4 A, B, C;
+`;
+
+export function objectProgram(pose: string, shade: string) {
+  const vs = PROJECT + varyings('out') + /* glsl */ `
+layout(location = 0) in vec4 aPos;
+layout(location = 1) in vec4 aNormal;
+layout(location = 2) in vec4 a;
+layout(location = 3) in vec4 b;
+layout(location = 4) in vec4 c;
+${pose}
+void main() {
+  A = a; B = b; C = c;
+  world = local = aPos.xyz;
+  normal = aNormal.xyz;
+  mat = aPos.w;
+  pose();
+  gl_Position = project(camera(world));
+}
+`;
+  const fs = COMMON + varyings('in') + /* glsl */ `
+uniform float side;
+uniform sampler2D noiseT;
+out vec4 fragColor;
+
+// Reflected strip lights. A broad panel has a narrow hot filament inside it. Widen it as
+// the normal varies over a pixel, preserving the energy of the narrowest lines in wide shots.
+float strip(float x, float w, float rough) {
+  float s = w + rough;
+  return w / s * bell(x / s);
+}
+vec3 studio(vec3 r, float rough) {
+  float y = r.y + r.x * 0.13, z = r.z - r.y * 0.15;
+  float bar = strip(y - 0.42, 0.018, rough) * 2.4 + strip(y - 0.49, 0.10, rough) * 0.34;
+  float edge = strip(z + 0.30, 0.024, rough) + 0.105 * strip(z + 0.34, 0.23, rough);
+  float lower = strip(y + 0.32, 0.025, rough) * 0.46 + strip(y + 0.34, 0.22, rough) * 0.045;
+  vec3 l = light(0.5 + 0.66 * r.x);
+  return l * (0.008 + 0.035 * max(y, 0.0) + bar + lower)
+    + light(0.5 - r.x) * edge * (0.22 + 1.25 * abs(r.x))
+    + vec3(0.48 * strip(y - 0.57, 0.012, rough) * sat(1.0 - 2.0 * abs(z)));
+}
+vec3 metal(vec3 n, vec3 v, float rough) {
+  vec3 dn = fwidth(n);
+  float blur = sqrt(rough * rough + min(dot(dn, dn) * 0.24, 0.14));
+  return studio(reflect(-v, n), blur) * (0.54 + 0.46 * p5(1.0 - sat(dot(v, n))));
+}
+${shade}
+void main() {
+  vec3 eye = u.cam.xyz * vec3(1.0, side, 1.0), v = normalize(eye - world);
+  vec3 n = normalize(normal);
+  if (dot(n, v) < 0.0) n = -n;
+  float z = 1.0 / gl_FragCoord.w;
+  vec3 c = shade(n, v) * u.fx.x * exp(-0.022 * z);
+  fragColor = vec4(clamp(c, 0.0, 120.0), z);
+}
+`;
+  return { vs, fs };
+}
+
+export const FLOOR = FS_IO + COMMON + /* glsl */ `
+uniform sampler2D mirrorT;
+uniform sampler2D noiseT;
+void main() {
+  vec2 q = plane(vUv) - u.jit.xy * vec2(u.res.z, 1.0);
+  vec3 ray = viewRay(q);
+  float z = ray.y < -0.0001 ? min(-u.cam.y / ray.y, FAR) : FAR;
+  vec3 p = u.cam.xyz + ray * z;
+  // Only a trace of air picks up the light away from the narrow beams.
+  float t = max(0.0, dot(vec3(0.0, 1.8, 0.0) - u.cam.xyz, ray) / dot(ray, ray));
+  vec3 air = u.cam.xyz + ray * min(t, z);
+  vec3 col = light(0.5 + 0.11 * air.x) * u.fx.y * u.fx.x
+    * exp(-0.043 * dot(air.xz, air.xz) - 0.18 * sq(air.y - 1.65)) * 0.024;
+  if (z < FAR) {
+    vec4 stone = texture(noiseT, p.xz * 0.065);
+    vec2 fine = texture(noiseT, p.xz * vec2(0.28, 1.14)).rg;
+    float fresnel = 0.22 + 0.67 * p5(1.0 + normalize(ray).y);
+    float rad = 0.003 + 0.009 * stone.r;
+    vec2 d = ((stone.rg - 0.5) * 0.003 + (fine - 0.5) * rad) * vec2(0.7 / u.res.z, 1.9);
+    vec2 uv = vUv + d;
+    vec2 w = vec2(0.0, rad * 0.55);
+    vec3 refl = textureLod(mirrorT, uv, 0.0).rgb * 0.42;
+    refl += (textureLod(mirrorT, uv - w, 0.0).rgb + textureLod(mirrorT, uv + w, 0.0).rgb) * 0.29;
+    col += refl * u.fx.w * fresnel * (0.65 + 0.5 * stone.b) * (1.0 - smoothstep(10.0, 23.0, length(p.xz)));
+    col += u.fx.x * light(0.5 + p.x * 0.16) * (0.013 + 0.014 * stone.a) * exp(-0.052 * dot(p.xz, p.xz));
+  }
+  fragColor = vec4(col, z);
+}
+`;
+
+const QUAD = PROJECT + /* glsl */ `
+layout(location = 0) in vec4 a;
+layout(location = 1) in vec4 b;
+layout(location = 2) in vec4 c;
+const vec2 corners[6] = vec2[6](vec2(-1.0), vec2(1.0,-1.0), vec2(1.0), vec2(-1.0), vec2(1.0), vec2(-1.0,1.0));
+out vec3 color;
+`;
+
+/** A shaft with independent width and energy at each end. Clip in view space before
+ * expanding perpendicular to the projected line, so a shaft crossing the lens stays finite. */
+export const RAY_VS = QUAD + /* glsl */ `
+out float across;
+void main() {
+  vec3 p = camera(a.xyz), q = camera(b.xyz);
+  gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+  color = vec3(0.0); across = 0.0;
+  if (max(p.z, q.z) <= NEAR) return;
+  vec2 corner = corners[gl_VertexID];
+  float t = corner.x * 0.5 + 0.5;
+  float cut = (NEAR - p.z) / (q.z - p.z + 1e-8);
+  if (p.z < NEAR) t = mix(cut, 1.0, t);
+  if (q.z < NEAR) t *= cut;
+  vec3 point = mix(p, q, t);
+  vec2 dir = q.xy * p.z - p.xy * q.z;
+  dir /= max(1e-6, length(dir));
+  float r = mix(a.w, b.w, t);
+  float pixel = 2.0 * point.z / (u.rres.y * u.cam.w) * (side < 0.0 ? 2.0 : 1.0);
+  float w = max(r, pixel * 1.6);
+  point.xy += vec2(-dir.y, dir.x) * corner.y * w + dir * (corner.x * pixel * 0.23);
+  gl_Position = project(point);
+  color = light(c.x) * mix(c.y, c.z, t) * (r / w) * u.fx.x;
+  across = corner.y;
+}
+`;
+export const RAY_FS = /* glsl */ `
+in float across;
+in vec3 color;
+out vec4 fragColor;
+void main() {
+  float a = max(exp(-5.4 * across * across) - 0.0045, 0.0);
+  fragColor = vec4(color * a, 0.0);
+}
+`;
+
+/** Pools of light below the filaments. */
+export const SPOT_VS = QUAD + /* glsl */ `
+out vec2 uv;
+void main() {
+  uv = corners[gl_VertexID];
+  vec2 p = a.xy + a.zw * uv;
+  gl_Position = project(camera(vec3(p.x, 0.0, p.y)));
+  color = light(b.x) * b.y * u.fx.x;
+}
+`;
+export const SPOT_FS = /* glsl */ `
+in vec2 uv;
+in vec3 color;
+out vec4 fragColor;
+void main() {
+  float r = length(uv);
+  fragColor = vec4(color * exp(-5.7 * r * r), 0.0);
+}
+`;

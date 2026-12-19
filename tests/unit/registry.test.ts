@@ -17,4 +17,11 @@ describe('visualizer registry', () => {
     const registered = new Set<string>(visualizers.map(v => v.module));
     expect(modules.filter(m => !registered.has(m))).toEqual([]);
   });
+
+  it('only bundles picker thumbnails for registered visualizers', () => {
+    // The picker imports every JPG in this directory, even if a card never requests it.
+    const previews = readdirSync('src/images/previews').filter(f => f.endsWith('.jpg'));
+    const registered = new Set(visualizers.map(v => `${v.id}.jpg`));
+    expect(previews.filter(f => !registered.has(f))).toEqual([]);
+  });
 });

@@ -43,6 +43,17 @@ Paths in these tables are relative to [src/visualizers](../../src/visualizers/).
 | <img src="../../src/images/previews/pinmirrors.jpg" width="280" alt="Kinetic Pin-Mirrors"> | **Kinetic Pin-Mirrors** (`?viz=pinmirrors`)<br>[`impl/PinMirrors.ts`](../../src/visualizers/impl/PinMirrors.ts), [`lib/mesh.ts`](../../src/visualizers/lib/mesh.ts) | Each of 5,152 sprung mirrors projects a patch of light according to its angle. The reflections illuminate the scene. |
 | <img src="../../src/images/previews/lamptheatre.jpg" width="280" alt="Lamp Theatre"> | **Lamp Theatre** (`?viz=lamptheatre`)<br>[`impl/LampTheatre.ts`](../../src/visualizers/impl/LampTheatre.ts) | One flame projects moving silhouettes from flat puppets onto a cloth screen. |
 
+### Kinetic light installations
+
+Arc Loom and Hex Tide share the [lens and film passes](../../src/visualizers/lib/film.ts) of Kinetic Pin-Mirrors. In Arc Loom the [stage](../../src/visualizers/lib/kinetic/stage.ts) reflects the filaments and their supports in black glass. In Hex Tide the moving mirrors form the floor.
+
+| Preview | Scene and response | Camera and figure names |
+|---|---|---|
+| <img src="../../src/images/previews/arcloom.jpg" width="240" alt="Electric filaments between two rings"> | [**Arc Loom**](../../src/visualizers/impl/ArcLoom.ts) (`?viz=arcloom`)<br>Two rotating combs weave the waveform into 96 threads. Kicks turn individual threads into branching arcs. A drop pulls the braid into a knot. | `shot` — stage, comb, low, axis, macro<br>`figure` — braid, fan, trace |
+| <img src="../../src/images/previews/hextide.jpg" width="240" alt="A circular wave lifting hexagonal glass columns"> | [**Hex Tide**](../../src/visualizers/impl/HexTide.ts) (`?viz=hextide`)<br>Each of 3,744 pistons moves with its six neighbours. Snares strike two opposite edges. A drop sends a crest out from the centre. | `shot` — stage, skim, plan, macro, slope<br>`figure` — ripple, interference, spectrum |
+
+Use `?viz=arcloom&shot=axis&figure=braid&look=aurora` to look down the length of the braid. Omit any of `shot`, `figure` or `look` to let that setting change with the music. Both accept `neon`, `ember`, `lagoon`, `aurora`, `dusk` and `gold` for `look`. Add `&drop=1` to rehearse the drop repeatedly.
+
 ### Simulation and persistent state
 
 | | Reference | Copy it for |

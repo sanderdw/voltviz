@@ -9,6 +9,8 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
+  { id: 'arcloom', name: 'Arc Loom', module: 'ArcLoom' },
+  { id: 'hextide', name: 'Hex Tide', module: 'HexTide' },
   { id: 'liquidsmoke', name: 'Liquid Smoke', module: 'LiquidSmoke' },
   { id: 'murmuration', name: 'Murmuration', module: 'Murmuration' },
   { id: 'lamptheatre', name: 'Lamp Theatre', module: 'LampTheatre' },
