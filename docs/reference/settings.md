@@ -23,6 +23,8 @@ The [URL state](../../src/app/useAppState.ts) stores the selected look and non-d
 | `transition` | How visualizers switch, `crossfade`, `quickcut` or `instant` | `crossfade` |
 | `sendspin` | Server URL to prefill the Sendspin connection dialog | none |
 
+[Arc Loom and Hex Tide](renderers.md#kinetic-light-installations) also accept `shot`, `figure` and `look`. For example, `?viz=hextide&shot=plan` holds the overhead camera while the columns and colours keep changing with the music.
+
 ## Playback controls
 
 | Control | Available behavior |

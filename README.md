@@ -22,7 +22,7 @@ docker run --rm -p 8080:80 ghcr.io/sanderdw/voltviz:latest
 
 ## Visualizers
 
-Choose from more than 50 visualizers, from filmed 3D scenes such as Tesla Coil, Kinetic Pin-Mirrors and Cymatics Sand Plate to particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
+Choose from more than 60 visualizers. The filmed 3D scenes include Tesla Coil, Kinetic Pin-Mirrors, Cymatics Sand Plate, [Arc Loom and Hex Tide](docs/reference/renderers.md#kinetic-light-installations). You can also try particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
 
 ## How to connect Music Assistant
 

@@ -27,6 +27,8 @@ const LONG_WARMUP_MS: Record<string, number> = { sheetmusic: 6500, fireworksshow
 // cybermatrix: its bloom pass saturates to white under headless software GL;
 // minimal sensitivity keeps the capture recognizable.
 const CAPTURE_PARAMS: Record<string, string> = {
+  arcloom: '&shot=stage&figure=braid&look=aurora',
+  hextide: '&shot=stage&figure=ripple&look=lagoon',
   cybermatrix: '&sensitivity=0.01',
   blobtracker: '&scene=drift',
   caustics: '&shot=top&figure=flower&look=neon',
