@@ -80,6 +80,8 @@ export class TimelineCursor {
     while (this.next < events.length && events[this.next].time <= now + lead) {
       queue.push(events[this.next++]);
     }
-    return pulses[lowerBound(pulses, now)] ?? pulses.at(-1);
+    // Only events use frame lead. Hold the most recent pulse until the next sample.
+    const index = lowerBound(pulses, now);
+    return pulses[index]?.time === now ? pulses[index] : pulses[index - 1];
   }
 }

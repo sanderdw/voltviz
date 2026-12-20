@@ -372,6 +372,10 @@ export class AudioEngine {
     };
 
     const pool = this.pool;
+    // A prepared event can precede the live audio or follow its decay. Visualizers
+    // gate beat and drum effects on frame.silent, so keep the delivery frame active.
+    const preparedHit = cursor && (isBeat || accent > 0 || this.onsetState.kick.fresh
+      || this.onsetState.snare.fresh || this.onsetState.hat.fresh);
     const sampleRate = this.context.sampleRate;
     let bandsCache: Bands | null = null;
     let levelCache: { rms: number; peak: number } | null = null;
@@ -403,7 +407,7 @@ export class AudioEngine {
       },
       beat,
       onsets: { kick: onset('kick'), snare: onset('snare'), hat: onset('hat') },
-      silent: st ? st.silent : true,
+      silent: !preparedHit && (st?.silent ?? true),
       style: this.style,
       gain: this.currentGain,
       autoGain: this.options.autoGain,

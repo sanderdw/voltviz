@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ListMusic, Pencil, Radio, X } from 'lucide-react';
 import { readStations, stationUrl, type Station } from '../audio/sources/radio';
 import type { SkinDefinition } from '../skins';
@@ -38,6 +38,10 @@ export default function RadioDialog({ skin, onClose, onPlay }: {
     if (save && !remember([selected, ...saved.filter(s => s.url !== station.url)])) return;
     onPlay(selected);
   }
+  // The user can change consent, edit the name or remove a station during a fetch.
+  const latestPlay = useRef(play);
+  useLayoutEffect(() => { latestPlay.current = play; });
+
   async function open(input: File | string) {
     request.current?.abort();
     const controller = request.current = new AbortController();
@@ -46,7 +50,7 @@ export default function RadioDialog({ skin, onClose, onPlay }: {
     try {
       const list = await readStations(input, controller.signal);
       if (controller.signal.aborted) return;
-      if (list.length === 1) play(list[0]);
+      if (list.length === 1) latestPlay.current(list[0]);
       else setStations(list);
     } catch (e) {
       if (!controller.signal.aborted) setError(e instanceof Error && !(e instanceof TypeError)

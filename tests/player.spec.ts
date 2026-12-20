@@ -64,6 +64,45 @@ test('local analysis, seeking, switching scenes, and audio cleanup on mobile', a
   expect(errors).toEqual([]);
 });
 
+test('pause during scene loading cancels the prepared track start', async ({ page }) => {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/impl/Bars.ts*', async route => { await ready; await route.continue(); });
+  await page.goto('/?viz=bars');
+  await page.getByLabel('Local music file').setInputFiles(track());
+  await expect(page.getByRole('status')).toHaveText('Loading…');
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('status')).toHaveText('Paused');
+  release();
+  await page.getByTestId('viz-layer').locator('canvas').first().waitFor();
+  // Exercise the timeout path as well, without waiting on a wall clock.
+  await page.evaluate(() => (window as any).__voltviz.engine.player.startPrepared());
+  await expect(page.getByRole('status')).toHaveText('Paused');
+  await expect(page.getByLabel('Seek')).toHaveValue('0');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Analyzed');
+});
+
+test('prepared beats advanced into live silence stay visible for their delivery frame', async ({ page }) => {
+  await page.goto('/?viz=bars');
+  await page.getByLabel('Local music file').setInputFiles(track());
+  await expect(page.getByRole('status')).toContainText('Analyzed');
+  const frames = await page.evaluate(() => {
+    const { engine } = (window as any).__voltviz;
+    const { player } = engine;
+    // Simulate one second of silence before the first hit, with the playhead at 750 ms.
+    engine.setOptions({ visualDelayMs: -250 });
+    engine.state = { ...engine.analysis, silent: true };
+    engine.audibleContextTime = () => engine.context.currentTime;
+    Object.defineProperty(player, 'position', { value: 0.75 });
+    player.passage = { offset: 0 };
+    player.timeline.map.events = [{ type: 'hit', time: 1, strength: 1, confidence: 1, bar: 0 }];
+    const now = performance.now();
+    return [engine.frame(now), engine.frame(now + 16)].map(frame => [frame.beat.isBeat, frame.silent]);
+  });
+  expect(frames).toEqual([[true, false], [false, true]]);
+});
+
 test('long tracks use bounded decoding and keep the beat timeline after forward and backward seeks', async ({ page }) => {
   await page.addInitScript(() => {
     // A whole-file fallback must not silently satisfy this test.
@@ -98,6 +137,35 @@ test('a missing streaming decoder falls back safely without decoding a long file
   await page.getByLabel('Local music file').setInputFiles(track(65, 8000));
   await expect(page.getByRole('status')).toContainText('Analyzed', { timeout: 15000 });
 });
+
+for (const save of [false, true]) {
+  test(`remote playlist honors save=${save} and the name chosen while loading`, async ({ page }) => {
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    const url = 'https://radio.example/live';
+    await page.route(url, route => route.fulfill({ body: track().buffer, contentType: 'audio/wav', headers }));
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    await page.route('https://radio.example/list.m3u', async route => {
+      await ready;
+      await route.fulfill({ body: '#EXTM3U\n#EXTINF:-1,Playlist title\n' + url, headers });
+    });
+    await page.goto('/?viz=bars');
+    await page.getByRole('button', { name: 'Radio', exact: true }).click();
+    await page.getByLabel('Stream or playlist URL').fill('https://radio.example/list.m3u');
+    const checkbox = page.getByLabel('Save station URL on this device');
+    await checkbox.setChecked(!save);
+    if (!save) await page.getByLabel('Station name').fill('Old name');
+    await page.getByRole('button', { name: 'Play station' }).click();
+    await expect(page.getByRole('button', { name: 'Opening…' })).toBeVisible();
+    await checkbox.setChecked(save);
+    if (save) await page.getByLabel('Station name').fill('New name');
+    release();
+    await expect(page.getByRole('status')).toHaveText('Live');
+    await expect(page.getByText(save ? 'New name' : 'Playlist title')).toBeVisible();
+    const stored = await page.evaluate(() => localStorage.getItem('voltviz.stations.v1'));
+    expect(JSON.parse(stored ?? '[]')).toEqual(save ? [{ url, name: 'New name' }] : []);
+  });
+}
 
 test('name, collapse, reopen and rename a saved radio station', async ({ page }) => {
   await page.route('https://radio.example/live', route => route.fulfill({

@@ -34,6 +34,19 @@ it('reuses the first channel for the mono mix and measures peaks from both chann
   expect(peaks[119]).toBe(0.5);
 });
 
+it('holds the latest pulse through gaps without previewing future metrics, even with frame lead', () => {
+  const pulses = [1, 2].map(time => ({
+    time, bpm: 60 * time, pulseDivisor: 1, pulsePeriod: 1 / time, confidence: 1 / time, beatStrength: time,
+  }));
+  const cursor = new TimelineCursor({ bpm: 120, events: [], pulses, profile: { ...DEFAULT_DETECTION, style: 'auto' } });
+  cursor.reset({ offset: 0 });
+  expect(cursor.read(0.99, 0.02, [])).toBeUndefined();
+  expect(cursor.read(1, 0, [])).toBe(pulses[0]);
+  expect(cursor.read(1.99, 0.02, [])).toBe(pulses[0]);
+  expect(cursor.read(2, 0, [])).toBe(pulses[1]);
+  expect(cursor.read(3, 0, [])).toBe(pulses[1]);
+});
+
 it('delivers prepared hits once, observes the frame lead, and skips stale events on seek and pause', () => {
   const events = [1, 2, 3].map(time => ({ type: 'kick' as const, time, strength: 1 }));
   const cursor = new TimelineCursor({ bpm: 120, events, pulses: [], profile: { ...DEFAULT_DETECTION, style: 'auto' } });

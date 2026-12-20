@@ -144,7 +144,9 @@ export class Player {
   }
 
   pause() {
-    this.passage = null;
+    // Before the first scene is ready the element is already paused and emits no event.
+    // Cancel the pending automatic start even in that case.
+    this.update('paused');
     this.element.pause();
   }
 
