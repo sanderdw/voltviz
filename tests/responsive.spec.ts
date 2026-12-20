@@ -33,6 +33,12 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 375, height: 740 }
       await page.goto('/');
       await startMicrophone(page);
       await headerFits(page);
+      const brand = page.locator('header h1');
+      await expect(brand).toBeInViewport({ ratio: 1 });
+      await expect(brand).toContainText('VoltViz');
+      await expect(brand.locator('span')).toBeVisible();
+      expect(await brand.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await expect(page.getByRole('button', { name: /Change audio source/ })).toBeInViewport({ ratio: 1 });
       await expect(page.getByRole('link', { name: 'Open GitHub profile' })).toBeInViewport({ ratio: 1 });
       for (const name of ['Hide UI', 'Settings', 'Stop']) {
         await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
@@ -67,11 +73,18 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 375, height: 740 }
 test.describe('VoltViz – responsive phone layout', () => {
   test.use({ viewport: { width: 375, height: 740 }, hasTouch: true });
 
-  test('visualizer picker button gets its own row below the actions', async ({ page }) => {
+  test('the source button sits beside the visualizer picker and opens the source dialog', async ({ page }) => {
     await page.goto('/');
     await startMicrophone(page);
     const picker = await page.getByTestId('visualizer-picker-open').boundingBox();
+    const sourceButton = page.getByRole('button', { name: /Change audio source/ });
+    const source = await sourceButton.boundingBox();
     const settings = await page.getByRole('button', { name: 'Settings', exact: true }).boundingBox();
     expect(picker!.y).toBeGreaterThanOrEqual(settings!.y + settings!.height);
+    expect(source!.y).toBe(picker!.y);
+    expect(source!.x + source!.width).toBeLessThan(picker!.x);
+    await expect(sourceButton.locator('.lucide-chevron-down')).toHaveCount(0);
+    await sourceButton.tap();
+    await expect(page.getByRole('dialog', { name: 'Change audio source' })).toBeVisible();
   });
 });

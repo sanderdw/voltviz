@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef } from 'react';
-import { X, ImageOff, Shuffle, Check } from 'lucide-react';
+import { X, ImageOff, Shuffle, Check, ChevronDown } from 'lucide-react';
 import { visualizers } from '../visualizers/registry';
 import type { VisualizerType } from '../visualizers/registry';
 import type { SkinDefinition } from '../skins';
 import ModalDialog from './ModalDialog';
+import { SHUFFLE_PRESETS } from './useAppState';
 
 // Only the hashed asset URLs are inlined here; the images themselves load
 // lazily as cards scroll into view.
@@ -20,13 +21,19 @@ interface VisualizerPickerProps {
   active: VisualizerType;
   skin: SkinDefinition;
   shufflePool: readonly VisualizerType[];
+  shuffleEnabled: boolean;
+  shuffleInterval: number;
+  onShuffleInterval: (seconds: number) => void;
+  onShuffle: (enabled: boolean) => void;
   onTogglePool: (id: VisualizerType) => void;
   onSelect: (id: VisualizerType) => void;
   onClose: () => void;
 }
 
-export default function VisualizerPicker({ active, skin, shufflePool, onTogglePool, onSelect, onClose }: VisualizerPickerProps) {
+export default function VisualizerPicker({ active, skin, shufflePool, shuffleEnabled, shuffleInterval,
+  onShuffleInterval, onShuffle, onTogglePool, onSelect, onClose }: VisualizerPickerProps) {
   const titleId = useId();
+  const count = shufflePool.length;
   const activeCardRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -61,6 +68,7 @@ export default function VisualizerPicker({ active, skin, shufflePool, onTogglePo
                 onClick={() => onTogglePool(v.id)}
                 className={`absolute top-2 right-2 z-10 ${inPool ? skin.pickerBadgeActive : skin.pickerBadge}`}
                 aria-pressed={inPool}
+                aria-label={`Include ${v.name} in shuffle`}
                 title={inPool ? 'Remove from shuffle' : 'Include in shuffle'}
                 data-testid={`viz-pool-${v.id}`}
               >
@@ -96,6 +104,36 @@ export default function VisualizerPicker({ active, skin, shufflePool, onTogglePo
           );
         })}
       </div>
+      {(count > 0 || shuffleEnabled) && (
+        <div className="flex flex-wrap shrink-0 items-center justify-between gap-2 mt-3 pt-3 border-t border-current/15">
+          <p aria-live="polite" className="flex-1 text-sm">
+            {count === 1 ? 'Select one more visualizer to shuffle.' : count ? `${count} selected` : 'All visualizers'}
+          </p>
+          {count !== 1 && (
+            <div className="relative max-sm:order-last max-sm:w-full">
+              <select aria-label="Shuffle interval" className={`${skin.select} w-full`}
+                value={shuffleInterval} onChange={e => onShuffleInterval(Number(e.target.value))}>
+                {SHUFFLE_PRESETS.map(p => (
+                  <option key={p.value} value={p.value} className={skin.selectOption}>
+                    {p.value === 60 ? 'Every minute' : `Every ${p.label}`}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"/>
+            </div>
+          )}
+          {(count >= 2 || shuffleEnabled) && (
+            <button type="button" className={`flex items-center justify-center gap-2 ${shuffleEnabled ? skin.dialogButtonSecondary : skin.dialogButtonPrimary}`}
+              onClick={() => {
+                onShuffle(!shuffleEnabled);
+                if (!shuffleEnabled) onClose();
+              }}>
+              <Shuffle size={16}/>
+              {shuffleEnabled ? 'Stop shuffle' : 'Start shuffle'}
+            </button>
+          )}
+        </div>
+      )}
     </ModalDialog>
   );
 }

@@ -33,8 +33,8 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(heading).toContainText('Music Visualizer');
   });
 
-  test('shows landing tagline', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'Visualize Your Sound' })).toBeVisible();
+  test('shows source chooser', async ({ page }) => {
+    await expect(page.getByRole('heading', { name: 'Choose an audio source' })).toBeVisible();
   });
 
   test('Microphone button is visible and enabled', async ({ page }) => {
@@ -72,7 +72,7 @@ test.describe('VoltViz – landing page (no stream)', () => {
 
   test('works on a phone without a small-screen warning', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole('heading', { name: 'Visualize Your Sound' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Choose an audio source' })).toBeVisible();
     await expect(page.getByText('Small screens are not supported')).toHaveCount(0);
   });
 
@@ -126,8 +126,11 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(link).toHaveAttribute('href', 'https://github.com/sanderdw/voltviz');
   });
 
-  test('visualizer picker is not shown before audio starts', async ({ page }) => {
-    await expect(page.getByTestId('visualizer-picker-open')).not.toBeVisible();
+  test('visualizer can be chosen before audio starts', async ({ page }) => {
+    await expect(page.getByTestId('visualizer-picker-open')).toBeVisible();
+    await page.getByTestId('visualizer-picker-open').click();
+    await page.getByTestId('viz-card-bars').click();
+    await expect(page.getByTestId('visualizer-picker-open')).toContainText('Bars');
   });
 
   test('Settings panel is hidden on load', async ({ page }) => {

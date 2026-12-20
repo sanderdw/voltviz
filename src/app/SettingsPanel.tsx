@@ -37,14 +37,17 @@ interface SettingsPanelProps {
   setMusicStyle: (s: StyleId) => void;
   /** The running engine (for the live beat status under Music style), or null. */
   engine: AudioEngine | null;
-  /** Leave room at the bottom for the fixed Sendspin bar. */
+  /** Leave room at the bottom for the fixed player. */
   bottomInset: boolean;
+  visualDelayMs: number;
+  setVisualDelayMs(ms: number): void;
+  prepared: boolean;
 }
 
 export default function SettingsPanel({ skin, showSettings, showControls, setShowSettings, settings, setSettings,
   sendspinArtwork, setSendspinArtwork, cameraViews, shot, setShot, holdCurrentShot,
   shuffleEnabled, setShuffleEnabled, shuffleInterval, setShuffleInterval, shufflePool, transitionMode, setTransitionMode,
-  autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle, engine, bottomInset }: SettingsPanelProps) {
+  autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle, engine, bottomInset, visualDelayMs, setVisualDelayMs, prepared }: SettingsPanelProps) {
   const open = showSettings && showControls;
   const beatStatus = useBeatStatus(engine, open);
 
@@ -71,6 +74,17 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
       </div>
 
       <div className="space-y-8">
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <label htmlFor="visual-delay" className={skin.settingsLabel}>Visual timing</label>
+            <button type="button" className={skin.settingsValue} title="Reset visual timing" onClick={() => setVisualDelayMs(0)}>{visualDelayMs} ms</button>
+          </div>
+          <input type="range" id="visual-delay" min="-250" max="250" step="5" className={skin.settingsSlider}
+            value={visualDelayMs} onChange={e => setVisualDelayMs(e.target.valueAsNumber)}/>
+          <p className={skin.settingsDescription}>Move hits earlier or later. {prepared
+            ? 'Changing music style or enabling AI switches to live analysis.'
+            : 'Live hits can only appear once detected.'}</p>
+        </div>
         {cameraViews.length > 1 && (
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
@@ -214,7 +228,7 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
           </select>
           <p className={skin.settingsDescription}>
             {shufflePool.length
-              ? `Shuffling ${shufflePool.length} of ${visualizers.length} visualizers — edit the selection in the gallery.`
+              ? `${shufflePool.length} of ${visualizers.length} visualizers selected for shuffle. Edit the selection in the gallery.`
               : 'Automatically switch to a random visualizer at this interval.'}
           </p>
         </div>
@@ -295,6 +309,7 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
             setAutoGain(false);
             setAiBeat(false);
             setMusicStyle(DEFAULT_STYLE);
+            setVisualDelayMs(0);
           }}
           className={skin.settingsButton}
         >

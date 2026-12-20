@@ -43,6 +43,12 @@ export function useSendspin(events: SendspinEvents) {
     };
   }, []);
 
+  useEffect(() => () => {
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    session?.cleanup();
+  }, []);
+
   const reset = () => {
     setConnecting(false);
     setState(initialSendspinState);
@@ -59,11 +65,11 @@ export function useSendspin(events: SendspinEvents) {
 
   const connect = async (serverUrl: string) => {
     const controller = new SendspinController({
-      onStream: stream => eventsRef.current.onStream(stream),
-      onState: update,
-      onError: message => eventsRef.current.onError(message),
-      onConnecting: setConnecting,
-      onActivated: () => eventsRef.current.onActivated(),
+      onStream: stream => { if (sessionRef.current === controller) eventsRef.current.onStream(stream); },
+      onState: patch => { if (sessionRef.current === controller) update(patch); },
+      onError: message => { if (sessionRef.current === controller) eventsRef.current.onError(message); },
+      onConnecting: value => { if (sessionRef.current === controller) setConnecting(value); },
+      onActivated: () => { if (sessionRef.current === controller) eventsRef.current.onActivated(); },
       onClosed: () => {
         // A newer source (or controller) has already taken over: leave its stream alone
         if (sessionRef.current !== controller) return;

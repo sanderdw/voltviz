@@ -131,10 +131,13 @@ export interface EngineDiagnostics {
 
 /** Anything that can feed the engine. */
 export type AudioInput =
+  | { kind: 'player'; player: import('./sources/player').Player }
   | { kind: 'stream'; stream: MediaStream }
   | { kind: 'element'; element: HTMLMediaElement };
 
 export interface EngineOptions {
+  /** Positive values delay visual hits. */
+  visualDelayMs?: number;
   autoGain: boolean;
   /** AI beat tracking (neural phase arbitration). */
   neural: boolean;

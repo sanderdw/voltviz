@@ -6,6 +6,7 @@ import ModalDialog from './ModalDialog';
 
 interface SendspinDialogProps {
   skin: SkinDefinition;
+  error: string | null;
   setShowSendspinDialog: (v: boolean) => void;
   sendspinUrl: string;
   setSendspinUrl: (v: string) => void;
@@ -13,7 +14,7 @@ interface SendspinDialogProps {
   startSendspin: () => void;
 }
 
-export default function SendspinDialog({ skin, setShowSendspinDialog, sendspinUrl, setSendspinUrl, sendspinConnecting, startSendspin }: SendspinDialogProps) {
+export default function SendspinDialog({ skin, error, setShowSendspinDialog, sendspinUrl, setSendspinUrl, sendspinConnecting, startSendspin }: SendspinDialogProps) {
   const titleId = useId();
   const inputId = useId();
   const close = () => setShowSendspinDialog(false);
@@ -44,6 +45,9 @@ export default function SendspinDialog({ skin, setShowSendspinDialog, sendspinUr
         className={skin.dialogInput}
         autoFocus
       />
+      {error && <p role="alert" className={skin.dialogText}>{error}</p>}
+      <button type="button" className={skin.dialogButtonSecondary} disabled={sendspinConnecting}
+        onClick={() => setSendspinUrl('https://sendspin-demo.voltviz.com')}>Use demo server</button>
       <div className="flex gap-3 justify-end">
         <button
           type="button"

@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-20
+
+### Audio and playback
+- Choose **System Audio**, **Sendspin**, **Local File**, **Radio** or **Microphone**. You can pick a visualizer before playback and switch sources without losing your scene or settings.
+- **Local File** prepares beat and drum timings on your device. Seek with the waveform, fine-tune sync in **Settings → Visual timing**, or skip preparation and play with live analysis.
+- **Radio** plays direct streams and stations from M3U and PLS playlists. Save stations by name and rename them on this device.
+- Collapse the Local File, Radio or Sendspin player to a tab showing the current track or station.
+- **Sendspin** now assumes HTTPS for bare server names. The new artwork setting lets you turn off cover art in visualizers while keeping it in the player.
+
+### Interface
+- The Modern skin uses Plus Jakarta Sans and a softly blurred, animated vinyl record behind the source chooser. You can pause the record, and it stays still with reduced motion enabled.
+- The playback header keeps VoltViz visible on phones and groups the source button with the visualizer picker. **Hide UI** also hides the version number.
+- Select two or more visualizers in the picker, choose an interval and select **Start shuffle**. **Stop shuffle** clears the selection and leaves the current scene playing.
+- **Camera view** lets you hold an angle or return to automatic cuts. VoltViz remembers each scene’s view as you switch or shuffle.
+
+### Visualizers added or updated since 0.39.1
+- Seven new scenes join the picker — **Smoke Rings**, **Fault Cathedral**, **Eclipse Rings**, **Pendulum Wave**, **Prism Bloom**, **Arc Loom** and **Hex Tide**.
+- **Cymatics Sand Plate** adds a tongue drum, vinyl record and glass radio dial. **Kintsugi** can display album art beneath the gold repairs.
+- **Tesla Coil** keeps its selected flash colour through drops. The default stays blue-violet.
+- **Kinetic Pin-Mirrors**, **Caustics Pool**, **Murmuration**, **Lamp Theatre**, **Pulsar**, **Cyber City**, **Defqon Mainstage**, **Fluid Smoke**, **Cyber Grid Canvas**, **Circular**, **Tunnel** and **Cosmic Particles** now let you choose camera angles.
+- **Fireworks Show** adds reflections over water. **Disney Drone Show** cycles through seven formations.
+- **Moss Ball**, **Trails Stream**, **Inside Quantum**, **Anunaki Sphere** and **3D Equalizer** respond more clearly to the beat and spectrum.
+- **Sheet Music** uses two staves, **Sungalizer** adds peak hold and **Hex Globe** reveals more coastline. The maps are now named **Dutch Grid** and **Dutch Grid Classic**.
+- **Blur Image**, **Background Image**, **Glitch Background**, **Vinyl**, **Halftone Pulse** and **Particles Stream** handle missing or changing album art more reliably.
+
 ## [0.42.0] - 2026-12-20
 
 ### Added

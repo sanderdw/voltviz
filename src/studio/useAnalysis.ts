@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { mono } from './audio';
-import { defaults, sameProfile, type Analysis, type Comparison, type Profile, type Reply, type Request } from './model';
+import { mono, type Reply, type Request } from '../audio/offline';
+import { defaults, sameProfile, type Analysis, type Comparison, type Profile } from './model';
 
 // Share the default analysis between views until a control changes.
 function slot(profile: Profile): Comparison {
@@ -18,7 +18,7 @@ export function useAnalysis(audio: AudioBuffer, profile: Profile) {
     setError(false);
     setCache({});
     setProgress(0);
-    const w = worker.current = new Worker(new URL('./analyze.worker.ts', import.meta.url), { type: 'module' });
+    const w = worker.current = new Worker(new URL('../audio/analyze.worker.ts', import.meta.url), { type: 'module' });
     const samples = mono(audio);
     w.onmessage = ({ data }: MessageEvent<Reply>) => {
       if (worker.current !== w || data.id !== seq.current) return;

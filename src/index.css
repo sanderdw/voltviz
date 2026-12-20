@@ -234,3 +234,82 @@ dialog::backdrop {
     height: 20px;
   }
 }
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./fonts/plus-jakarta-sans.woff2') format('woff2');
+}
+.skin-modern { font-family: "Plus Jakarta Sans", system-ui, sans-serif; word-spacing: .05em }
+.skin-modern .brand h1 { letter-spacing: .09em }
+.skin-modern .brand p { letter-spacing: .18em }
+.skin-modern .header-pickers button { font-size: 13px }
+.skin-modern .app-header .scene-toggle { background: #101010 }
+.skin-modern .app-header button:hover { background-color: #242424 }
+.app-header { gap: 10px }
+.header-pickers { display: flex; gap: inherit; min-width: 0 }
+.app-header .scene-toggle { min-width: 0; max-width: 17rem }
+.app-header .source-button { white-space: nowrap; flex-shrink: 0 }
+.app-header .brand { white-space: nowrap }
+.app-header.running .brand { flex-shrink: 0 }
+.app-header .brand p { overflow: hidden; text-overflow: ellipsis }
+.source-chooser { width: min(100%, 660px); padding: 32px 36px 64px; text-align: center }
+.source-chooser h2 { margin-bottom: 28px }
+.source-modal { max-width: 660px; padding: 0 }
+.source-modal .source-chooser { padding-block: 44px 32px }
+.skin-modern .source-modal { background: #080808 }
+.primary-sources, .other-sources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px }
+.primary-sources button { position: relative; flex-direction: column; align-items: flex-start; text-align: left; padding: 24px; gap: 5px }
+.primary-sources button > :first-child { width: 28px; height: 28px; margin-bottom: 16px }
+.primary-sources button > .sendspin-mark { width: 32px; object-fit: contain }
+.primary-sources .go { position: absolute; right: 24px; top: 26px; opacity: .6 }
+.primary-sources strong { font-weight: 500; font-size: 19px; line-height: 1.35; letter-spacing: -.015em }
+.primary-sources small { font-size: 12px; opacity: .68 }
+.other-sources { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin-top: 16px }
+.other-sources button { padding: 12px 4px; justify-content: center }
+.other-sources strong { font-weight: 400 }
+.skin-modern .primary-sources button { border-radius: 14px; background: #151515; border-color: #ffffff21 }
+.skin-modern .other-sources button { background: #0e0e0e; border-color: #ffffff21 }
+.skin-modern .source-chooser button:hover { background: #212121; border-color: #ffffff42 }
+.skin-modern :is(.source-chooser, .app-header) button:focus-visible { outline: 2px solid #4ade80; outline-offset: 3px }
+@media (max-width: 1279px) {
+  .app-header.running .brand p { display: none }
+  .app-header.running .brand h1 span { display: block; font-size: 11px; letter-spacing: .08em }
+}
+@media (max-width: 920px) {
+  .app-header .brand p { display: none }
+  .app-header .brand h1 { font-size: 17px }
+  .app-header:not(.running) .scene-toggle { max-width: 190px }
+  .app-header { gap: 6px; padding: 14px }
+}
+@media (max-width: 760px) {
+  .app-header .brand h1 span { display:block; font-size:11px; letter-spacing:.08em }
+  .app-header:not(.running) .scene-toggle { max-width: 40vw; padding-inline: 10px; gap: 6px }
+  .app-header.running .header-pickers button { padding-inline: 8px; gap: 6px; font-size: 12px }
+}
+@media (max-width: 639px) {
+  .app-header.running .header-pickers { order: 1; flex-basis: 100%; min-height: 40px }
+  .app-header.running .scene-toggle { flex: 1; max-width: none }
+  .app-header.running .scene-toggle span { flex: 1; text-align: left }
+  .app-header { padding: 12px; gap: 6px }
+  .source-chooser { padding: 24px 16px 36px }
+  .source-chooser h2 { margin-bottom: 24px }
+  .primary-sources { grid-template-columns: 1fr; gap: 10px }
+  .primary-sources button { display:grid; grid-template-columns: 27px 1fr 16px; column-gap: 13px; align-items: center; padding: 18px 14px }
+  .primary-sources button > :first-child { grid-row: 1/3; margin:0; width:25px; height:25px }
+  .primary-sources button > .sendspin-mark { width:26px }
+  .primary-sources .go { position:static; grid-row:1/3; grid-column:3 }
+  .primary-sources strong { font-size:17px }
+  .other-sources { gap:7px; margin-top:12px }
+  .other-sources button { flex-direction:column; font-size:12px; padding:14px 1px; gap:7px }
+  .skin-modern .other-sources button { border-radius:12px }
+}
+@media (max-width: 374px) {
+  .app-header.running .brand h1 span { font-size: 10px }
+  .app-header.running .header-pickers button { padding-inline: 6px; gap: 4px }
+  .app-header.running .header-pickers svg { width: 13px }
+  .app-header:not(.running) .scene-toggle { max-width: 34vw }
+  .other-sources button, .primary-sources small { font-size: 11px }
+  .source-modal .source-chooser { padding-inline: 8px }
+}

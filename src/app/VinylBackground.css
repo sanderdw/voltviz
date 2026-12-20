@@ -1,0 +1,122 @@
+/* The platter is viewed at an angle. Only the light and printed label move. */
+.vinyl-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+  opacity: .75;
+  background:
+    radial-gradient(ellipse 52% 83% at 10% 3%, #553324, transparent),
+    radial-gradient(ellipse 49% 80% at 94% 14%, #4b3b33, transparent),
+    #0d0b0c;
+}
+.vinyl-disc {
+  position: absolute;
+  left: 83%;
+  top: 74%;
+  width: 184%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  scale: 1 .7;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #100c10 39%, #161319 45%, #141216 92%, #382a25 97%, transparent);
+}
+@container (aspect-ratio < 1) {
+  .vinyl-disc { left: 76% }
+}
+.vinyl-reflection {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background:
+    repeating-radial-gradient(closest-side, transparent, #120e1312 .53%, #ebd3ba06 1.12%, transparent 1.6%),
+    repeating-radial-gradient(closest-side, transparent, #110d1214 4%, #ffebce0a 6%, transparent 11%),
+    conic-gradient(from 180deg, transparent 77deg, #6e503d24 91deg, #a7745266 99deg, #bd8561cc 107deg,
+      #cf9668 113deg, #eeb980 117deg, #bd8157d9 122deg, #75493047 131deg, transparent 143deg,
+      transparent 157deg, #51475350 168deg, #a09aa8 181deg, #d5c6bf 184deg, #91888e 190deg,
+      #5c545e60 200deg, transparent 216deg);
+  mask-image: radial-gradient(closest-side, transparent 36%, black 47% 91%, transparent 98%);
+}
+.vinyl-label {
+  position: absolute;
+  inset: 33%;
+  border-radius: 50%;
+  background: #b85331;
+  border: 1.5cqw solid #b3512c;
+  box-shadow: 0 0 2cqw #ad4b2c, inset 0 0 1.4cqw #d77e50;
+  filter: blur(clamp(3px, .52cqw, 8px));
+  color: #ffba83;
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 5.9cqw;
+  text-align: center;
+  padding-top: 22%;
+}
+.vinyl-label::before {
+  content: '';
+  position: absolute;
+  inset: 8% 33% 79%;
+  background: linear-gradient(#f9be8485 34%, transparent 34%) 0 0 / 100% 1cqw;
+}
+.vinyl-disc::after {
+  content: '';
+  position: absolute;
+  inset: 48.5%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #fff8df 6%, #e0b69d 42%, transparent);
+}
+.vinyl-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 44% 34% at 17% 12%, #dd925a52, transparent),
+    radial-gradient(ellipse 32% 36% at 82% 9%, #eb9a6b45, transparent);
+}
+.vinyl-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='144' height='144'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='white' filter='url(%23n)' d='M0 0h144v144H0z'/%3E%3C/svg%3E");
+  opacity: .13;
+}
+.vinyl-backdrop ~ .source-chooser {
+  position: relative;
+  isolation: isolate;
+}
+.vinyl-backdrop ~ .source-chooser h2 {
+  position: relative;
+  text-shadow: 0 2px 22px #000, 0 1px 5px #0006;
+}
+.vinyl-backdrop ~ .source-chooser h2::before {
+  content: '';
+  position: absolute;
+  inset: -170% -8%;
+  background: radial-gradient(ellipse, #06060aa6, #06060a78 34%, transparent 71%);
+  z-index: -1;
+  pointer-events: none;
+}
+.vinyl-motion {
+  display: none;
+  position: absolute;
+  bottom: 6px;
+  right: 8px;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 50%;
+  color: #fffc;
+  background: #0003;
+  cursor: pointer;
+}
+.vinyl-motion:is(:hover, :focus-visible) { background: #0009; color: white }
+@keyframes vinyl-turn { to { rotate: 1turn } }
+@keyframes vinyl-sweep { from { rotate: -11deg } to { rotate: 11deg } }
+@media (prefers-reduced-motion: no-preference) {
+  .vinyl-motion { display: grid }
+  .vinyl-label { animation: vinyl-turn 13.37s linear infinite }
+  .vinyl-reflection { animation: vinyl-sweep 10.83s -5.415s ease-in-out infinite alternate }
+  .vinyl-backdrop[data-paused="true"] * { animation-play-state: paused }
+}

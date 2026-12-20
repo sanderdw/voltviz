@@ -25,6 +25,12 @@ The [URL state](../../src/app/useAppState.ts) stores the selected look and non-d
 | `sendspin` | Server URL to prefill the Sendspin connection dialog | none |
 | `artwork` | `0` turns off **Settings → Sendspin artwork** for all visualizers. The player still shows the cover and uploaded images still work. | on |
 
+## Shuffle visualizers
+
+Open the visualizer picker and select the shuffle icon on two or more cards. Choose how often to switch, then select **Start shuffle**. If the current visualizer is outside the selection, VoltViz switches to the first one you picked. The timer starts when audio is active.
+
+Select **Stop shuffle** in the picker or turn off **Settings → Shuffle** to clear the selection and keep the current visualizer playing. Turn **Settings → Shuffle** back on with no selection to shuffle all visualizers.
+
 ## Camera view
 
 Open **Settings → Camera view** while a visualizer with multiple angles is playing. **Auto** follows the scene's usual camera changes. To stay on an angle you like, click **Hold current view** or select a view by name. The lighting, animation and movement within that view continue. Choose **Back to Auto** or select **Auto** to resume switching.
@@ -67,6 +73,10 @@ In **Cymatics Sand Plate**, you can also hold one instrument while the camera mo
 
 ## Playback controls
 
+**Local File** has play, pause, seek, mute and volume. **Radio** has stop, mute and volume. Select the current source in the header to switch. **Settings → Visual timing** adjusts event timing for this session by up to 250 ms in either direction. A live event can only appear after detection.
+
+### Sendspin
+
 | Control | Available behavior |
 | --- | --- |
 | Now playing | Artwork, title, artist and album. An empty player shows **Nothing playing**. |
@@ -90,6 +100,6 @@ VoltViz uses `@sendspin/sendspin-js` 6.x, which speaks the encrypted Sendspin pr
 
 ## Privacy
 
-The app analyzes audio locally. A Sendspin or Music Assistant connection exchanges playback data with the selected server. The self-hosted application sends no usage statistics. The public voltviz.com deployment adds [Plausible](https://plausible.io) for cookie-free counts of starts and visualizer selections.
+The app analyzes audio locally. Local files stay on your device. Internet radio connects directly to the chosen playlist and station servers. Saving a station stores its URL and label in local browser storage. A Sendspin or Music Assistant connection exchanges playback data with the selected server. The self-hosted application sends no usage statistics. The public voltviz.com deployment adds [Plausible](https://plausible.io) for cookie-free counts of starts and visualizer selections.
 
 [Connect a source or resolve a playback problem](../how-to/playback.md)

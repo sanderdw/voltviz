@@ -1,5 +1,5 @@
-import { Analyzer, HIT_CONFIDENCE_MIN, type AnalyzerEvent } from '../audio/core/Analyzer.ts';
-import type { Marker, Reply, Request } from './model.ts';
+import { Analyzer, DEFAULT_DETECTION, HIT_CONFIDENCE_MIN, type AnalyzerEvent } from './core/Analyzer.ts';
+import type { Timeline, Reply, Request } from './offline.ts';
 
 let samples: Float32Array;
 let rate: number;
@@ -12,10 +12,12 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
     rate = data.rate;
     return;
   }
-  const { id, profile } = data;
+  const { id } = data;
+  const profile = 'profile' in data ? data.profile : { ...DEFAULT_DETECTION, style: data.style };
   latest = id;
   const analyzer = new Analyzer(rate, { style: profile.style, detection: profile });
-  const events: Marker[] = [];
+  const events: Timeline['events'] = [];
+  const pulses: Timeline['pulses'] = [];
   const batch: AnalyzerEvent[] = [];
   const tempos: number[] = [];
   let last = performance.now();
@@ -24,11 +26,15 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   for (let i = 0; i < samples.length; i += 4096) {
     analyzer.process(samples, Math.min(4096, samples.length - i), i);
     analyzer.drainInto(batch);
+    if (data.playback) {
+      const { time, bpm, pulseDivisor, pulsePeriod, confidence, beatStrength } = analyzer.state;
+      pulses.push({ time, bpm, pulseDivisor, pulsePeriod, confidence, beatStrength });
+    }
     for (const e of batch) {
       if (e.type === 'beat') {
         if (e.confidence >= HIT_CONFIDENCE_MIN) tempos.push(e.bpm);
       } else {
-        events.push({ type: e.type, time: e.time, strength: e.strength });
+        events.push(e);
       }
     }
     batch.length = 0;
@@ -41,5 +47,5 @@ self.onmessage = async ({ data }: MessageEvent<Request>) => {
   }
   tempos.sort((a, b) => a - b);
   events.sort((a, b) => a.time - b.time);
-  send({ id, result: { events, bpm: Math.round(tempos[tempos.length >> 1] || 0), profile } });
+  send({ id, result: { events, pulses, bpm: Math.round(tempos[tempos.length >> 1] || 0), profile } });
 };

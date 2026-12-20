@@ -1,5 +1,6 @@
-import { DEFAULT_DETECTION, type DetectionSettings } from '../audio/core/Analyzer.ts';
-import { STYLE_IDS, type StyleId } from '../audio/core/styles.ts';
+import { DEFAULT_DETECTION } from '../audio/core/Analyzer.ts';
+import type { Profile } from '../audio/offline.ts';
+import { STYLE_IDS } from '../audio/core/styles.ts';
 
 export const lanes = {
   kick: { label: 'Kick', color: '#ff806b' },
@@ -36,7 +37,7 @@ export function lanePulse(points: Marker[], time: number, from: number) {
   return { marker, glow: Math.min(1, (duration - age) / (duration - 0.05)) };
 }
 
-export type Profile = DetectionSettings & { style: StyleId };
+export type { Profile } from '../audio/offline.ts';
 export const defaults: Profile = { ...DEFAULT_DETECTION, style: 'auto' };
 export type Comparison = 'Original' | 'Tuned';
 export const knobs = [
@@ -69,8 +70,6 @@ export const sameProfile = (a: Profile, b: Profile) =>
   a.style === b.style && a.percussionGate === b.percussionGate && knobs.every(({ key }) => a[key] === b[key]);
 
 export interface Analysis { events: Marker[]; bpm: number; profile: Profile }
-export type Request = { samples: Float32Array; rate: number } | { profile: Profile; id: number };
-export type Reply = { id: number; result: Analysis } | { id: number; progress: number };
 
 // Changes are local to the track. Match by stream time, never by list position
 // (a tuning change may add or remove any number of preceding detections).

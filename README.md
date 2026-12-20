@@ -1,12 +1,12 @@
 # VoltViz
 
-Turn music from your microphone, system audio or a [Music Assistant](https://music-assistant.io) player into real-time visuals in your browser. Music Assistant connects through [Sendspin](https://www.sendspin-audio.com).
+Turn music from system audio, a local file, internet radio, a microphone or a [Music Assistant](https://music-assistant.io) player into real-time visuals in your browser. Music Assistant connects through [Sendspin](https://www.sendspin-audio.com).
 
 [![VoltViz](images/voltviz-poster.png)](https://voltviz.com)
 
 ## Run VoltViz
 
-Open [voltviz.com](https://voltviz.com) and choose **Microphone** or **System Audio**. To start with music already playing, open the [demo server](https://voltviz.com/?sendspin=https://sendspin-demo.voltviz.com) and click **Connect**.
+Open [voltviz.com](https://voltviz.com) and choose an audio source. Pick **System Audio** to share a tab or screen, **Sendspin** to connect Music Assistant, or [play a local file or station](docs/how-to/playback.md#play-a-local-file). To start with music already playing, open the [demo server](https://voltviz.com/?sendspin=https://sendspin-demo.voltviz.com) and click **Connect**.
 
 For Home Assistant, [add the VoltViz App repository](https://github.com/sanderdw/hassio-addons) and install the app.
 

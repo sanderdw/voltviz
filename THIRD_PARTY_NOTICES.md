@@ -11,6 +11,14 @@ onnxruntime-web, @sendspin/sendspin-js and the libopus decoder of opus-encdec).
 
 ## Not covered by the MIT license
 
+### Sendspin
+
+The [Sendspin logo](https://www.sendspin-audio.com/images/sendspin-logo.svg) is used to identify the Sendspin connection option. Sendspin and its logo are trademarks of the Open Home Foundation. See the [Sendspin trademark policy](https://www.sendspin-audio.com/licensing/). VoltViz is an independent project.
+
+### Plus Jakarta Sans
+
+The Modern skin bundles the Latin variable font from @fontsource-variable/plus-jakarta-sans (5.3.1), copyright 2020 The Plus Jakarta Sans Project Authors. See the [SIL Open Font License 1.1](public/plus-jakarta-sans-LICENSE.txt), also distributed as plus-jakarta-sans-LICENSE.txt beside the app.
+
 ### Moss Ball visualizer (`src/visualizers/impl/MossBall.ts`)
 
 The vertex and fragment shaders are adapted from **imoss** by ledhieu

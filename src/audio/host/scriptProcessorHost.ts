@@ -5,7 +5,6 @@
  * main thread.
  */
 import type { StyleId } from '../core/styles.ts';
-import { AnalysisCore } from './analysisCore.ts';
 import type { EngineToHost, HostToEngine } from './protocol.ts';
 
 export interface AnalysisHost {
@@ -27,13 +26,14 @@ export function fallbackBlockStart(playbackTime: number, currentTime: number, du
   return Math.max(0, Math.min(playbackTime, currentTime) - duration);
 }
 
-export function createScriptProcessorHost(
+export async function createScriptProcessorHost(
   ctx: AudioContext,
   neural: boolean,
   style: StyleId,
   onMessage: (m: HostToEngine) => void,
   history = true,
-): AnalysisHost {
+): Promise<AnalysisHost> {
+  const { AnalysisCore } = await import('./analysisCore.ts');
   const node = ctx.createScriptProcessor(FALLBACK_BUFFER_SIZE, 2, 1);
   const sink = ctx.createGain();
   sink.gain.value = 0;

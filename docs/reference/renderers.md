@@ -101,7 +101,7 @@ Use `?viz=arcloom&shot=axis&figure=braid&look=aurora` to look down the length of
 | Level, bands, spectrum | Streamer length per channel, crown, organ lamps | The spectrum as a drawing. Loud mirrors blaze in the lens. Left and right strike their own edge | The cast grows with the arrangement. The fox strums on the mids | How hard the plate shakes | Bass tips loose shards, spectrum lights the rings |
 | Pitch or waveform | The string is the live waveform | The waveform as a drawing | The melody lifts the dancer's arms | Picks the figure | Melody shifts the glaze |
 | Bar | Next shot | Next shot or drawing | The elephant strikes the gong. Next shot | Next figure, shot or plate | - |
-| Drop | Fuses blow, burn on the lens, new colour | All light meets in one point for a bar, then runs out as a ring | The whole company towards the lamp, a new set | Plate thrown empty in slow motion, lights out | The big break |
+| Drop | Fuses blow and a flash burns into the lens. The arc colour stays fixed. | All light meets in one point for a bar, then runs out as a ring | The whole company towards the lamp, a new set | Plate thrown empty in slow motion, lights out | The big break |
 | Quiet | Plasma globe, dissolves | Calm drawings, slow cuts | Only a moth circles the flame | New figure on an accent | Slow ageing |
 
 [Build a screen graphic](../how-to/2d-visualizers.md) · [Stage a scene](../how-to/3d-environments.md) · [Profile a renderer](../how-to/profile-rendering.md)
