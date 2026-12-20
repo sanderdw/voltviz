@@ -115,3 +115,25 @@ export class Score {
     this.pan = follow(this.pan, gain ? (r - l) / (r + l + 0.02) : 0, 0.15);
   }
 }
+
+/** Damped servos. Subdivide long frames, including at the fastest playback setting. */
+export class Springs {
+  readonly value: Float32Array;
+  readonly velocity: Float32Array;
+
+  constructor(count: number) {
+    this.value = new Float32Array(count);
+    this.velocity = new Float32Array(count);
+  }
+
+  move(i: number, target: number, step: number, rate: number, damping = 0.74) {
+    const n = Math.max(1, Math.ceil(step * rate * 2.5)), h = step / n;
+    let x = this.value[i], v = this.velocity[i];
+    for (let j = 0; j < n; j++) {
+      v += ((target - x) * rate - 2 * damping * v) * rate * h;
+      x += v * h;
+    }
+    this.velocity[i] = v;
+    return this.value[i] = x;
+  }
+}

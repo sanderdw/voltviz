@@ -16,6 +16,7 @@
  * geometry (colour, normal, depth) → occlusion and shadows → haze → light → temporal antialiasing
  * up to the screen's resolution → depth of field → arcs → afterglow → bloom and flare → final.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { BAKE_RANGE, buildHall, EARTH, EARTH_R, GLOBE, MAT, type Part, rail, ROD_RADIUS, ROD_TOP, TORUS } from '../lib/concertHall';
@@ -1398,12 +1399,17 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
   // --- animation state -------------------------------------------------------------------------
   // `?shot=<name>` holds one shot, `?gas=<name>` one gas (tuning, preview capture).
   const params = new URLSearchParams(window.location.search);
-  const locked = SHOTS.findIndex(s => s.name === params.get('shot'));
-  const lockedGas = GASES.findIndex(g => g.name === params.get('gas'));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    beatsInShot = shotTime = 0;
+    pendingCut = -1;
+    cutFade = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
+  // Drops affect brightness, never the chosen palette. Nitrogen is the original blue-violet arc.
+  const gas = GASES.find(g => g.name === params.get('gas')) ?? GASES[0];
 
-  let shotIdx = Math.max(0, locked), shotTime = 0, beatsInShot = 0, mirror = 1, move = 0, cutFade = 0, pendingCut = -1;
+  let shotIdx = Math.max(0, views.index), shotTime = 0, beatsInShot = 0, mirror = 1, move = 0, cutFade = 0, pendingCut = -1;
   let quick = 0;
-  let gas = Math.max(0, lockedGas), gasFrom = gas, gasMix = 1;
   let energy = 0, levelS = 0, pulse = 0, flash = 0, shake = 0, surge = 0, eye = 1, lamps = 1, arcPower = 0;
   let lev: [number, number] = [0, 0];
   let eFast = -1, eSlow = 0, eWarm = 0, drop = 0, dropArmed = true, sinceDrop = 99;
@@ -1492,8 +1498,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
     shake = 1.6;
     quick = 16;
     lichtenberg(1);
-    if (lockedGas < 0) { gasFrom = gas; gas = (gas + 1 + Math.floor(rnd(0, GASES.length - 1))) % GASES.length; gasMix = 0; }
-    if (locked < 0) enterShot(nextShot(false, 'crown')); // the crown and the burnt figure are too much at once
+    if (!views.held) enterShot(nextShot(false, 'crown')); // the crown and the burnt figure are too much at once
     hit('kick', 1, true);
   }
 
@@ -1540,7 +1545,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
         beatsInShot++;
         hit('kick', 0.55 + 0.45 * p, one && beatsInShot > 1 && energy > 0.3);
         if (back && audio.onsets.snare.since < 0.06) hit('snare', 0.7 * p, false);
-        if (locked < 0) {
+        if (!views.held) {
           const hold = quick > 0 ? 4 : shot().name === 'rim' || shot().name === 'impact' ? 8 : energy > 0.45 ? 16 : 24;
           if (beatsInShot >= (one ? hold : hold + 4)) enterShot(nextShot(false)); // on the bar, or a bar late
         }
@@ -1558,7 +1563,6 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
     flash *= tau(0.1);
     shake *= tau(0.16);
     surge *= tau(0.13);
-    gasMix = Math.min(1, gasMix + dt / 0.8);
     turbPhase = (turbPhase + dt * speed) % 1000;
     crawl += dt * speed * (0.8 + 2.2 * levelS);
     spin += dt * speed * (0.04 + 0.12 * energy);
@@ -1579,7 +1583,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
       }
     }
 
-    if (locked < 0) {
+    if (!views.held) {
       // calm passages: a dissolve through black now and then
       if (calm) quick = 0;
       if (pendingCut < 0 && calm && shotTime > 16 / Math.max(0.3, speed)) pendingCut = nextShot(true);
@@ -1789,9 +1793,8 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
     // a narrow screen takes a wider lens, so that what matters still fits
     const fits = (aspect * len(sub(v.look, pos))) / s.width;
     const foc = Math.min(v.foc, Math.max(fits, v.foc * 0.3)) * clamp(scale, 0.5, 3) * (1 + 0.012 * pulse);
-    const mixG = gasMix * gasMix * (3 - 2 * gasMix);
-    const arc = hueRotate(mix3(GASES[gasFrom].arc, GASES[gas].arc, mixG), hue);
-    const lamp = hueRotate(mix3(GASES[gasFrom].lamp, GASES[gas].lamp, mixG), hue);
+    const arc = hueRotate(gas.arc, hue);
+    const lamp = hueRotate(gas.lamp, hue);
 
     // the strongest arcs are the lights; the eye narrows a little when they flash
     lights.sort((a, b) => b.w - a.w);
@@ -1877,6 +1880,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {

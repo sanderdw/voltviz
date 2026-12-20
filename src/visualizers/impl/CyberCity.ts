@@ -13,6 +13,7 @@
  *   ?scan=0..1   (locks lidar scan height)
  *   ?rain=0..2   (rain streak intensity)
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { Mesh, type P2, type V3 } from '../lib/mesh';
@@ -1857,7 +1858,12 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
   const qp = new URLSearchParams(location.search);
   const shotParam = qp.get('shot')?.toLowerCase() ?? '';
   const lookParam = qp.get('look')?.toLowerCase() ?? '';
-  const lockedShot = SHOTS.findIndex(s => s.name === shotParam);
+  const views = createCamera(SHOTS, shotParam, () => SHOTS[shotIdx].name, i => {
+    beatsInShot = shotTime = 0;
+    pendingShot = -1;
+    cutFade = 0;
+    if (i >= 0 && i !== shotIdx) enterShot(i);
+  });
   const lockedLook = LOOKS.findIndex(l => l.name === lookParam);
   const scanParam = qp.get('scan');
   const lockedScan = scanParam !== null && scanParam !== '' && Number.isFinite(Number(scanParam))
@@ -2079,7 +2085,7 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
   const waveEcho = new Float32Array(256);
 
   let tick = 0;
-  let shotIdx = lockedShot >= 0 ? lockedShot : 0;
+  let shotIdx = Math.max(0, views.index);
   let shotDir = 1;
   let shotProgress = 0;
   let shotTime = 0;
@@ -2152,7 +2158,7 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
       lookIdx = (lookIdx + 1) % LOOKS.length;
       lookMix = 0;
     }
-    if (lockedShot < 0) {
+    if (!views.held) {
       enterShot(shotIdx === 0 ? 6 : 0); // punch into `canyon` or `vertigo`
     }
   }
@@ -2277,7 +2283,7 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
           barCount++;
           if (barCount % 4 === 0) searchMode = (searchMode + 1) % 3;
         }
-        if (lockedShot < 0) {
+        if (!views.held) {
           const hold = SHOTS[shotIdx].hold;
           if (beatsInShot >= (isBarOne ? hold : hold + 4)) {
             enterShot(pickNextShot(false));
@@ -2321,7 +2327,7 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
     lookMix = Math.min(1, lookMix + dt / 1.4);
 
     // Calm passages: hold calm shots and smoothly dissolve on long stretches
-    if (lockedShot < 0) {
+    if (!views.held) {
       if (pendingShot < 0 && isCalm && shotTime > 14 / Math.max(0.35, spd)) {
         pendingShot = pickNextShot(true);
       }
@@ -2513,6 +2519,7 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize(w, h, dpr) {
       buildTargets(w, h, dpr);
     },

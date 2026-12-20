@@ -111,7 +111,11 @@ void main() {
   m1 /= 5.0;
   vec3 sd = sqrt(max(m2 / 5.0 - m1 * m1, 0.0)) * 1.25 + 0.0015;
   float coc = min(u.lens.y * abs(1.0 - u.lens.x / z0), 0.045);
-  vec3 p = u.cam.xyz + viewRay(plane(vUv)) * zn - u.old.xyz;
+  vec3 p = u.cam.xyz + viewRay(plane(vUv)) * zn;
+#ifdef MOVING_GEOMETRY
+  p = previousPosition(p);
+#endif
+  p -= u.old.xyz;
   float z = dot(p, u.oldF.xyz);
   vec2 q = vec2(dot(p, u.oldR.xyz) / u.res.z, -dot(p, u.oldU.xyz)) * u.old.w / z;
   vec2 uv = q * 0.5 + 0.5;

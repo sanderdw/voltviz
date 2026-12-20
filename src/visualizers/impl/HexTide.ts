@@ -137,7 +137,7 @@ export default kinetic('hextide', () => {
       { name: 'macro', eye: [1.32, 2.48, 2.62], aim: [0, 1, 0], lens: 2.4, width: 1.31, aperture: 0.022 },
       { name: 'slope', eye: [-6.5, 5.4, 4.2], aim: [0, 1.1, 0], lens: 2.18, width: 3.6 },
     ],
-    part, pose: POSE, shade: SHADE,
+    parts: [part], pose: POSE, shade: SHADE,
     reflection: 0, haze: 0.15, bloom: 0.19, exposure: 1.18,
     animate(s, lights, figure) {
       const ease = 1 - Math.exp(-2.6 * s.step);

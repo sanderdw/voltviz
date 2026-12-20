@@ -16,6 +16,28 @@ docker run --rm -p 8080:80 ghcr.io/sanderdw/voltviz:latest
 
 For a source checkout, follow the [developer setup](../../CONTRIBUTING.md#setup).
 
+## Play a local file
+
+Choose **Local File** or drop a song onto VoltViz. Your browser decodes and analyzes the music on this device. When the player shows **Analyzed**, beat and drum effects follow the prepared timeline. Click the waveform to seek. Try **Settings → Visual timing** if the picture and sound feel out of step. Negative values advance hits and positive values delay them.
+
+VoltViz plays the original file. For tracks longer than one minute it reads the audio in small chunks, mixing and resampling only the analysis copy. If your browser cannot decode the format in chunks, VoltViz can still prepare tracks up to five minutes long using the browser's regular decoder. Longer tracks then use live analysis. For the widest support, use HTTPS or localhost.
+
+**Play now with live analysis** skips preparation. VoltViz also uses live analysis for files larger than 96 MiB, tracks longer than 15 minutes, or when preparation is unavailable. AI Beat Tracking and changes to Music style use live analysis while the settings differ from the prepared timeline.
+
+## Listen to internet radio
+
+Choose **Radio** and paste a direct stream URL or a link ending in `.m3u` or `.pls`. You can also open a playlist from your device. Pick a station when the list contains several entries.
+
+To keep a station, check **Save station URL on this device** before playing it. Enter a **Station name** or leave it blank to keep the existing name, playlist title or stream hostname. Use the pencil beside a saved station to rename it. Avoid saving private links on shared devices.
+
+The station must allow browser audio analysis through CORS and use a format your browser plays. On HTTPS, use a secure stream. If the station blocks access, open it in a separate tab and use **System Audio**. HLS playlists with media segments are unsupported.
+
+## Hide the player or switch sources
+
+For Local File, Radio and Sendspin, select the tab above the player to hide the controls while audio keeps playing. The tab shows the track or station name. Select it again to bring the controls back. Your browser remembers this choice separately for each source.
+
+Open the current source in the header to choose another one. The visualizer and its settings stay selected. You can also pick a visualizer before starting audio.
+
 ## Capture sound from this device
 
 Choose **Microphone** and grant permission, or choose **System Audio** and select a tab or screen that offers audio sharing. Include sound in the browser's sharing dialog. If the picture stays still, check that the source is playing and that the browser actually shared an audio track. Try **Auto Gain** for a quiet microphone.
@@ -24,7 +46,7 @@ Choose **Microphone** and grant permission, or choose **System Audio** and selec
 
 ![VoltViz selected as a player in Music Assistant](../../images/home-assistant/music-assistant.png)
 
-1. Select **Sendspin** in the header. Enter the server address, for example `http://homeassistant.local:8927`. The dialog also accepts `ws://` and `wss://` addresses.
+1. Select **Sendspin** in the source chooser. Enter the server address, for example `http://homeassistant.local:8927`. The dialog also accepts `ws://` and `wss://` addresses.
 2. Click **Connect**. In Music Assistant select VoltViz as the player and start a track.
 3. Check that the title changes in the playback bar. Use the tab above the bar to hide or restore the controls.
 

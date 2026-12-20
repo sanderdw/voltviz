@@ -1,12 +1,12 @@
 # VoltViz
 
-Turn music from your microphone, system audio or a [Music Assistant](https://music-assistant.io) player into real-time visuals in your browser. Music Assistant connects through [Sendspin](https://www.sendspin-audio.com).
+Turn music from system audio, a local file, internet radio, a microphone or a [Music Assistant](https://music-assistant.io) player into real-time visuals in your browser. Music Assistant connects through [Sendspin](https://www.sendspin-audio.com).
 
 [![VoltViz](images/voltviz-poster.png)](https://voltviz.com)
 
 ## Run VoltViz
 
-Open [voltviz.com](https://voltviz.com) and choose **Microphone** or **System Audio**. To start with music already playing, open the [demo server](https://voltviz.com/?sendspin=https://sendspin-demo.voltviz.com) and click **Connect**.
+Open [voltviz.com](https://voltviz.com) and choose an audio source. Pick **System Audio** to share a tab or screen, **Sendspin** to connect Music Assistant, or [play a local file or station](docs/how-to/playback.md#play-a-local-file). To start with music already playing, open the [demo server](https://voltviz.com/?sendspin=https://sendspin-demo.voltviz.com) and click **Connect**.
 
 For Home Assistant, [add the VoltViz App repository](https://github.com/sanderdw/hassio-addons) and install the app.
 
@@ -22,7 +22,9 @@ docker run --rm -p 8080:80 ghcr.io/sanderdw/voltviz:latest
 
 ## Visualizers
 
-Choose from more than 60 visualizers. The filmed 3D scenes include Tesla Coil, Kinetic Pin-Mirrors, Cymatics Sand Plate, [Arc Loom and Hex Tide](docs/reference/renderers.md#kinetic-light-installations). You can also try particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
+Choose from more than 60 visualizers. The filmed 3D scenes include Tesla Coil, Kinetic Pin-Mirrors, Cymatics Sand Plate and six [kinetic light installations](docs/reference/renderers.md#kinetic-light-installations) including Eclipse Rings, Pendulum Wave and Prism Bloom. You can also try particle fields, festival stages, retro screens, shaders and artwork displays. Every scene runs in WebGL or Canvas, so it also works on plain-http installs and in Firefox. Shuffle changes the scene on a timer. [Try two visualizers with the same track](docs/tutorials/first-session.md) or [browse examples](docs/reference/renderers.md).
+
+For scenes with multiple angles, open **Settings → Camera view**. Keep **Auto** for the usual camera changes, select a specific angle or click **Hold current view** to stay on the one you see. [Camera settings and shared links](docs/reference/settings.md#camera-view)
 
 ## How to connect Music Assistant
 

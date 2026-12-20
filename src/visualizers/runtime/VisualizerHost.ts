@@ -147,6 +147,13 @@ export class VisualizerHost {
     this.probe?.sample(now, audio, [...this.layers].map(l => ({ id: l.id, container: l.container, fps: l.fps })));
   };
 
+  /** Read the live angle on demand, even if another layer is fading out. */
+  currentShot(id: string): string | undefined {
+    for (const layer of this.layers) {
+      if (layer.id === id) return layer.instance?.camera?.current;
+    }
+  }
+
   /** Frame-rate per mounted layer (for diagnostics / tests). */
   stats(): { id: string; fps: number; failed: boolean }[] {
     return [...this.layers].map(l => ({ id: l.id, fps: l.fps, failed: l.failed }));

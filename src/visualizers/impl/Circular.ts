@@ -22,6 +22,7 @@
  *   ?mode=stereo|crown|lissajous
  *   ?drop=1
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { Mesh, type P2, type V3 } from '../lib/mesh';
@@ -1260,7 +1261,13 @@ const Circular: VisualizerFactory = async ({ container }) => {
 
   // Parse URL overrides (?shot=, ?palette=, ?mode=, ?drop=1)
   const qp = new URLSearchParams(window.location.search);
-  const lockedShot = (SHOT_ORDER.includes(qp.get('shot') as ShotName) ? qp.get('shot') as ShotName : null);
+  const views = createCamera(SHOT_ORDER, qp.get('shot'), () => shotName, (_, name) => {
+    beatsInShot = 0;
+    if (name && name !== shotName) {
+      shotName = name;
+      camOrbit = 0;
+    }
+  });
   const lockedPalette = (PALETTE_ORDER.includes(qp.get('palette') as PaletteName) ? qp.get('palette') as PaletteName : null);
   const lockedMode = (MODE_ORDER.includes(qp.get('mode') as ModeName) ? qp.get('mode') as ModeName : null);
   const forceDrop = qp.get('drop') === '1';
@@ -1489,7 +1496,7 @@ const Circular: VisualizerFactory = async ({ container }) => {
   let dropDemoTimer = forceDrop ? 0.5 : -1;
 
   // Camera shot, palette, and mode state
-  let shotName: ShotName = lockedShot ?? 'hero';
+  let shotName: ShotName = views.held ?? 'hero';
   let paletteName: PaletteName = lockedPalette ?? 'prism';
   let modeName: ModeName = lockedMode ?? 'stereo';
   let beatsInShot = 0;
@@ -1560,7 +1567,7 @@ const Circular: VisualizerFactory = async ({ container }) => {
       const len = BAR_MIN_LEN + barSmooth[idx] * BAR_MAX_LEN;
       spawnSpark(idx, len, barData[idx * 4 + 2], 1.35 * clamp(sens, 0.5, 1.5));
     }
-    if (!lockedShot) {
+    if (!views.held) {
       shotName = shotName === 'low' ? 'hero' : 'low';
       beatsInShot = 0;
       camOrbit = rnd(-0.25, 0.25);
@@ -1571,7 +1578,7 @@ const Circular: VisualizerFactory = async ({ container }) => {
   }
 
   function chooseNextShot() {
-    if (lockedShot) return;
+    if (views.held) return;
     const candidates = SHOT_ORDER.filter(s => s !== shotName && (quietMix < 0.5 || SHOTS[s].quietOk));
     const pick = candidates[Math.floor(Math.random() * candidates.length)] ?? 'hero';
     shotName = pick;
@@ -1710,6 +1717,7 @@ const Circular: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize(w, h, dpr) {
       cssW = Math.max(1, w);
       cssH = Math.max(1, h);

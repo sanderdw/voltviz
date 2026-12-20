@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { visualizers } from '../src/visualizers/registry';
+import type { VisualizerHost } from '../src/visualizers/runtime/VisualizerHost';
 
 test.use({
   launchOptions: {
@@ -18,8 +19,20 @@ test.describe('VoltViz – every visualizer mounts and runs', () => {
       await page.getByRole('button', { name: 'Microphone' }).click();
       await expect(page.locator('[data-testid="viz-canvas-root"] canvas').first()).toBeAttached({ timeout: 15000 });
       await page.waitForTimeout(1500);
-      const stats = await page.evaluate(() => (window as unknown as { __voltviz: { host: { stats(): { id: string; fps: number; failed: boolean }[] } } }).__voltviz.host.stats());
-      expect(stats.find(s => s.id === v.id)?.failed).toBe(false);
+      const { failed, shot } = await page.evaluate(id => {
+        const { host } = (window as unknown as { __voltviz: { host: VisualizerHost } }).__voltviz;
+        return { failed: host.stats().find(s => s.id === id)?.failed, shot: host.currentShot(id) };
+      }, v.id);
+      expect(failed).toBe(false);
+      const camera = page.getByTestId('viz-camera');
+      if (shot) {
+        await expect(camera).toHaveValue('auto');
+        const choices = await camera.locator('option').evaluateAll(options => options.map(o => o.getAttribute('value')));
+        expect(choices.length).toBeGreaterThan(2);
+        expect(choices).toContain(shot);
+      } else {
+        await expect(camera).toHaveCount(0);
+      }
       expect(errors).toEqual([]);
     });
   }

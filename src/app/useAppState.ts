@@ -45,6 +45,20 @@ export function useAppState() {
   const [activeVisualizer, setActiveVisualizer] = useState<VisualizerType>(() => {
     return resolveVisualizer(params().get('viz')) ?? DEFAULT_VISUALIZER;
   });
+  // Keep each lock with its visualizer across shuffles and fades. A shared link
+  // carries only the active view, since names like "stage" occur in several scenes.
+  const [shots, setShots] = useState<Partial<Record<VisualizerType, string>>>(() => {
+    const shot = params().get('shot')?.toLowerCase();
+    return shot && shot !== 'auto' ? { [activeVisualizer]: shot } : {};
+  });
+  const [camera, setCamera] = useState<{ id: VisualizerType; views: readonly string[] }>();
+  const shot = shots[activeVisualizer] ?? '';
+  const setShot = (name: string) => setShots(prev => ({ ...prev, [activeVisualizer]: name }));
+  const cameraReady = (id: VisualizerType, views: readonly string[]) => {
+    if (id !== activeVisualizer) return;
+    setCamera({ id, views });
+    if (shot && !views.includes(shot)) setShot('');
+  };
   const [shuffleEnabled, setShuffleEnabled] = useState(() => params().get('shuffle') === '1');
   const [shuffleInterval, setShuffleInterval] = useState<number>(() => {
     const v = parseInt(params().get('shuffleTime') ?? '', 10);
@@ -69,6 +83,7 @@ export function useAppState() {
     const s = params().get('skin');
     return s && s in skins ? (s as SkinType) : DEFAULT_SKIN;
   });
+  const [sendspinArtwork, setSendspinArtwork] = useState(() => params().get('artwork') !== '0');
   const [autoGain, setAutoGain] = useState(() => params().get('agc') === '1');
   const [aiBeat, setAiBeat] = useState(() => params().get('aibeat') === '1');
   const [musicStyle, setMusicStyle] = useState<StyleId>(() => {
@@ -79,26 +94,30 @@ export function useAppState() {
   useEffect(() => {
     const p = params();
     p.set('viz', activeVisualizer);
+    setOrDelete(p, 'shot', shot, '');
     for (const key of SETTING_KEYS) setOrDelete(p, key, settings[key], DEFAULT_SETTINGS[key]);
     setOrDelete(p, 'skin', activeSkin, DEFAULT_SKIN);
     setOrDelete(p, 'shuffle', shuffleEnabled ? '1' : '', '');
     setOrDelete(p, 'shuffleTime', shuffleEnabled ? shuffleInterval : SHUFFLE_DEFAULT, SHUFFLE_DEFAULT);
     setOrDelete(p, 'shufflePool', shufflePool.join(','), '');
     setOrDelete(p, 'transition', transitionMode, DEFAULT_TRANSITION);
+    setOrDelete(p, 'artwork', sendspinArtwork ? '1' : '0', '1');
     setOrDelete(p, 'agc', autoGain ? '1' : '', '');
     setOrDelete(p, 'aibeat', aiBeat ? '1' : '', '');
     setOrDelete(p, 'style', musicStyle, DEFAULT_STYLE);
     replaceQuery(p);
-  }, [activeVisualizer, settings, activeSkin, shuffleEnabled, shuffleInterval, shufflePool, transitionMode, autoGain, aiBeat, musicStyle]);
+  }, [activeVisualizer, shot, settings, activeSkin, shuffleEnabled, shuffleInterval, shufflePool, transitionMode, sendspinArtwork, autoGain, aiBeat, musicStyle]);
 
   return {
     activeVisualizer, setActiveVisualizer,
+    shots, shot, setShot, cameraReady, cameraViews: camera?.id === activeVisualizer ? camera.views : [],
     shuffleEnabled, setShuffleEnabled,
     shuffleInterval, setShuffleInterval,
     shufflePool, setShufflePool,
     transitionMode, setTransitionMode,
     settings, setSettings,
     activeSkin, setActiveSkin,
+    sendspinArtwork, setSendspinArtwork,
     autoGain, setAutoGain,
     aiBeat, setAiBeat,
     musicStyle, setMusicStyle,

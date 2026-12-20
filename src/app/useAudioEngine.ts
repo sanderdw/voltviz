@@ -2,33 +2,32 @@
  * Creates the AudioEngine (and the VisualizerHost that draws with it) for the current audio
  * input, and tears both down when the input changes or goes away.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AudioEngine } from '../audio/AudioEngine';
 import type { AudioInput, EngineOptions } from '../audio/types';
 import { VisualizerHost } from '../visualizers/runtime/VisualizerHost';
 
-export function useAudioEngine(stream: MediaStream | null, options: EngineOptions) {
-  const input = useMemo<AudioInput | null>(() => (stream ? { kind: 'stream', stream } : null), [stream]);
-  const [pair, setPair] = useState<{ engine: AudioEngine; host: VisualizerHost } | null>(null);
+export function useAudioEngine(input: AudioInput | null, options: EngineOptions, onError: (message: string) => void) {
+  const [pair, setPair] = useState<{ input: AudioInput; engine: AudioEngine; host: VisualizerHost } | null>(null);
   const [initialOptions] = useState(options);
   const latestOptions = useLatest(options);
 
   useEffect(() => {
     if (!input) return;
     let cancelled = false;
-    let created: { engine: AudioEngine; host: VisualizerHost } | null = null;
+    let created: { input: AudioInput; engine: AudioEngine; host: VisualizerHost } | null = null;
     AudioEngine.create(input, { ...initialOptions, ...latestOptions.current }).then(engine => {
       if (cancelled) {
         engine.dispose();
         return;
       }
-      created = { engine, host: new VisualizerHost(engine) };
+      created = { input, engine, host: new VisualizerHost(engine) };
       if (import.meta.env.DEV) {
         const g = window as unknown as { __voltviz?: Record<string, unknown> };
         g.__voltviz = { ...(g.__voltviz ?? {}), engine, host: created.host };
       }
       setPair(created);
-    }).catch(err => console.error('VoltViz: audio engine failed to start', err));
+    }).catch(() => { if (!cancelled) onError('Could not start the audio engine. Please try another source.'); });
     return () => {
       cancelled = true;
       if (created) {
@@ -41,9 +40,9 @@ export function useAudioEngine(stream: MediaStream | null, options: EngineOption
 
   useEffect(() => {
     pair?.engine.setOptions(options);
-  }, [pair, options.autoGain, options.neural, options.style]);
+  }, [pair, options.autoGain, options.neural, options.style, options.visualDelayMs]);
 
-  return pair;
+  return pair?.input === input ? pair : null;
 }
 
 function useLatest<T>(value: T) {

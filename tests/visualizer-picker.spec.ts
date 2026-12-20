@@ -105,6 +105,56 @@ test.describe('VoltViz – visualizer picker', () => {
     expect(await page.getByTestId('visualizer-picker-open').textContent()).toBe(activeBefore);
   });
 
+  test('suggests shuffle after two picks and starts inside the selection before playback', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto('/?viz=flame');
+    const picker = page.getByTestId('visualizer-picker');
+    const open = page.getByTestId('visualizer-picker-open');
+    const start = picker.getByRole('button', { name: 'Start shuffle' });
+    await open.click();
+    await page.getByTestId('viz-pool-bars').click();
+    await expect(picker.getByText('Select one more visualizer to shuffle.')).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await page.getByTestId('viz-pool-circular').click();
+    await expect(picker.getByText('2 selected')).toBeVisible();
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(page).not.toHaveURL(/shuffle=1/);
+    await picker.getByRole('combobox', { name: 'Shuffle interval' }).selectOption('15');
+    await start.click();
+    await expect(picker).toBeHidden();
+    await expect(open).toContainText('Bars');
+    await expect(page).toHaveURL(/shuffle=1/);
+    await expect(page).toHaveURL(/shuffleTime=15/);
+    await startMicrophone(page);
+    await expect(page.getByTestId('viz-layer')).toHaveAttribute('data-viz', 'bars');
+    await page.getByRole('button', { name: 'Settings' }).click();
+    await expect(page.getByTestId('viz-shuffle-toggle')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('viz-shuffle-interval')).toHaveValue('15');
+  });
+
+  test('shuffle rotates selected scenes and clears the picks on stop without switching scenes', async ({ page }) => {
+    await page.clock.install();
+    await page.goto('/?viz=circular&shufflePool=bars,circular&transition=instant');
+    await startMicrophone(page);
+    const open = page.getByTestId('visualizer-picker-open');
+    await open.click();
+    await page.getByRole('button', { name: 'Start shuffle' }).click();
+    await expect(open).toContainText('Circular');
+    await page.clock.fastForward(60_000);
+    await expect(open).toContainText('Bars');
+    await page.clock.fastForward(60_000);
+    await expect(open).toContainText('Circular');
+    await open.click();
+    await page.getByRole('button', { name: 'Stop shuffle' }).click();
+    await expect(page).not.toHaveURL(/shuffle=1/);
+    await expect(page).not.toHaveURL(/shufflePool=/);
+    await expect(page.locator('[data-testid^="viz-pool-"][aria-pressed="true"]')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Start shuffle' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.clock.fastForward(60_000);
+    await expect(open).toContainText('Circular');
+  });
+
   test('shuffle pool is read from the URL and removable', async ({ page }) => {
     await page.goto('/?viz=tunnel&shufflePool=bars,flame');
     await startMicrophone(page);
@@ -119,7 +169,7 @@ test.describe('VoltViz – visualizer picker', () => {
   });
 
   test('shuffle settings are read from the URL and written back when toggled', async ({ page }) => {
-    await page.goto('/?viz=flame&shuffle=1&shuffleTime=30');
+    await page.goto('/?viz=flame&shuffle=1&shuffleTime=30&shufflePool=flame,bars');
     await startMicrophone(page);
     await page.getByRole('button', { name: 'Settings' }).click();
     const toggle = page.getByTestId('viz-shuffle-toggle');
@@ -128,6 +178,8 @@ test.describe('VoltViz – visualizer picker', () => {
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-pressed', 'false');
     await expect(page).not.toHaveURL(/shuffle=/);
+    await expect(page).not.toHaveURL(/shufflePool=/);
+    await expect(page.getByTestId('visualizer-picker-open')).toContainText('Flame');
     await expect(page.getByTestId('viz-shuffle-interval')).toBeDisabled();
   });
 });

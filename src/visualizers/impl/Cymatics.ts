@@ -4,8 +4,8 @@
  *
  * The figures are not drawn, they are solved: at start-up the vibration modes of four free plates
  * are computed with the method Walter Ritz published in 1909 for exactly this problem, Chladni's
- * figures. That is why the plate can have any shape: a brass square, a black lacquer disc, a
- * hexagon of glass on a light table, and the spruce top of a violin (violin makers still test
+ * figures. That is why the plate can have any shape: a brass tongue drum, a vinyl record, a
+ * glass radio dial, and the spruce top of a violin (violin makers still test
  * their tops this way).
  *
  * The sand is not drawn either. Where the plate moves, a grain is thrown up and lands somewhere
@@ -21,6 +21,7 @@
  * Passes per frame: standing wave → grains (position + velocity) → heap height → shadows → plate
  * and table → grains → bloom pyramid → final.
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type GL, type Target } from '../lib/webgl2';
@@ -73,6 +74,28 @@ float outline(vec2 p) {
   return textureLod(sdfT, p / box * 0.5 + 0.5, 0.0).r + length(max(abs(p) - box, 0.0));
 }
 vec2 plateUv(vec2 p) { return p / u.plate.xy * 0.5 + 0.5; }
+
+const float PIN_RADIUS = 0.021, PIN_SHAFT = 0.063;
+
+// Trace towards the camera from the label or a grain. The top hemisphere
+// joins the straight shaft at its equator, so the tip never overhangs.
+bool spindleHit(vec3 p, vec3 view, out vec3 hit) {
+  vec3 q = p - vec3(0.0, 0.0, PIN_SHAFT);
+  float b = dot(q, view);
+  float h = b * b + PIN_RADIUS * PIN_RADIUS - dot(q, q);
+  if (h >= 0.0) {
+    float t = sqrt(h) - b;
+    hit = p + t * view;
+    if (t >= 0.0 && hit.z >= PIN_SHAFT) return true;
+  }
+  float a = dot(view.xy, view.xy);
+  b = dot(p.xy, view.xy);
+  h = b * b + a * (PIN_RADIUS * PIN_RADIUS - dot(p.xy, p.xy));
+  if (h < 0.0 || a < 1e-8) return false;
+  float t = (sqrt(h) - b) / a;
+  hit = p + t * view;
+  return t >= 0.0 && hit.z >= 0.0 && hit.z <= PIN_SHAFT;
+}
 `;
 
 const HASH = /* glsl */ `
@@ -200,6 +223,16 @@ void main() {
       v.xy *= exp(-dt * 0.7);
     }
     vec3 q = p + v * dt;
+    // The spindle keeps the center clear without changing the disc's vibration modes.
+    if (u.plate.z == 1.0 && q.z >= 0.0 && length(q.xy) < PIN_RADIUS + r) {
+      vec3 delta = vec3(q.xy, max(q.z - PIN_SHAFT, 0.0));
+      float d = length(delta);
+      if (d < PIN_RADIUS + r) {
+        vec3 n = d > 1e-7 ? delta / d : vec3(1.0, 0.0, 0.0);
+        q += n * (PIN_RADIUS + r - d);
+        v -= n * (1.3 * min(dot(v, n), 0.0));
+      }
+    }
     float sq = outline(q.xy);
     if (above && sd < 0.0 && sq >= 0.0 && q.z < 0.1 && h.y < 0.93) { // most grains stay at the rim
       v.xy *= -0.35;
@@ -275,6 +308,9 @@ uniform sampler2D fieldT;
 uniform sampler2D shadowT;
 uniform sampler2D heapT;
 uniform sampler2D noiseT;
+uniform sampler2D labelT;
+uniform bool uRemoteLabel;
+uniform float uNeedle;
 
 float gPx; // size of a pixel on the plate
 /** Noise at s cells per unit, smoothed to the pixel. */
@@ -297,37 +333,225 @@ vec3 wood(vec2 p, vec3 a, vec3 b, float rings, float stretch) {
   return mix(a, b, late * 0.75) * (0.8 + 0.4 * fibre);
 }
 
+float stripe(float d, float halfWidth) {
+  return 1.0 - smoothstep(halfWidth - gPx * 0.6, halfWidth + gPx * 0.6, abs(d));
+}
+
+// A turned metal knob with a fluted edge and a brushed face.
+vec3 knob(vec2 p, float r, vec3 tint, vec3 L, vec3 base) {
+  float d = length(p);
+  base *= 0.25 + 0.75 * smoothstep(r, r * 1.7, length(p + L.xy * r * 0.4));
+  if (d >= r) return base;
+  float a = atan(p.y, p.x);
+  float flute = 0.48 + 0.45 * sin(a * 54.0);
+  float brush = 0.1 * noise(vec2(d, 0.0), 180.0);
+  float sun = abs(dot(p / max(d, 0.001), L.xy));
+  float shine = 0.07 + 0.5 * pow(sun, 6.0) + brush;
+  if (d > 0.83 * r) shine = (0.18 + flute) * (0.14 + 1.6 * sun * sun);
+  return tint * (shine + 0.8 * stripe(d - 0.83 * r, 0.003));
+}
+
+// Intersect the tuning knob's cap and cylindrical side from the top of the cabinet.
+vec3 tuningKnob(vec2 p, vec2 ray, vec3 L, vec3 base) {
+  const float r = 0.146;
+  const vec3 brass = vec3(0.93, 0.53, 0.17);
+  vec2 top = p + ray * 0.068;
+  if (length(top) < r) return knob(top, r, brass, L, base);
+  float a = max(dot(ray, ray), 0.00001);
+  float b = dot(p, ray);
+  float disc = b * b - a * (dot(p, p) - r * r);
+  if (disc > 0.0) {
+    float z = (sqrt(disc) - b) / a;
+    if (z > 0.0 && z < 0.068) {
+      vec2 n = (p + ray * z) / r;
+      float flute = 0.6 + 0.38 * sin(54.0 * atan(n.y, n.x));
+      return brass * flute * (0.13 + max(0.0, dot(n, L.xy))) * (0.42 + 8.0 * z);
+    }
+  }
+  return base * (0.18 + 0.82 * smoothstep(r, r + 0.086, length(p + L.xy * 0.072)));
+}
+
+// Shadow and reflection bands along the parked pickup arm, to the right of the record.
+vec3 turntable(vec2 p, vec3 L, vec3 base) {
+  float r = length(p);
+  if (r < 1.075) {
+    float a = atan(p.y, p.x);
+    float knurl = 0.56 + 0.44 * sin(a * 360.0);
+    float shine = pow(abs(cos(a + 0.9 + u.misc2.x)), 8.0);
+    return vec3(0.9, 0.73, 0.54) * (0.12 + shine) *
+      (0.08 + stripe(r - 1.042, 0.019) * knurl + stripe(r - 1.015, 0.003) + stripe(r - 1.066, 0.004));
+  }
+  base *= 0.4 + 0.6 * smoothstep(1.075, 1.19, r);
+  vec2 arm = p - vec2(1.25, 0.68);
+  arm.x -= arm.y * 0.095;
+  if (arm.y < 0.0 && arm.y > -1.07) {
+    base *= 1.0 - 0.75 * stripe(arm.x - 0.055, 0.036);
+    float band = stripe(arm.x + 0.011, 0.004) + 0.36 * stripe(arm.x - 0.015, 0.003);
+    base = mix(base, vec3(0.9, 0.82, 0.74) * (0.055 + band), stripe(arm.x, 0.026));
+  }
+  vec2 head = arm + vec2(0.0, 1.12);
+  if (abs(head.x) < 0.061 && abs(head.y) < 0.129) {
+    base = vec3(0.022) + vec3(0.21, 0.115, 0.05) * stripe(head.x + 0.056, 0.003);
+    base += vec3(0.5) * stripe(length(vec2(abs(head.x) - 0.033, head.y + 0.04)), 0.009);
+  }
+  return knob(arm, 0.148, vec3(0.47, 0.4, 0.32), L, base);
+}
+
+// Each overlapping hammer blow leaves a shallow cup with a glint on one lip.
+vec2 hammer(vec2 p) {
+  vec2 q = p * 33.0 + vec2(noise(p, 9.0), noise(p + 1.0, 9.0)) * 1.6;
+  vec2 dent = vec2(0.0);
+  for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) {
+    vec2 cell = floor(q) + vec2(i, j);
+    vec3 h = rand3(uvec3(ivec2(cell) + 128, 12));
+    vec2 v = cell + (h.xy - 0.5) * 0.46 - q;
+    float d = dot(v, v) / (0.27 + 0.23 * h.z);
+    dent += v * (1.0 - smoothstep(0.61, 1.0, d));
+  }
+  return dent * (1.0 - smoothstep(0.008, 0.028, gPx));
+}
+
+vec3 drum(vec2 p, float sd, vec3 N, vec3 rd, vec3 L, float sh) {
+  // Dents break up the reflection. The high spots are rubbed bright and the valleys tarnish.
+  float mottling = noise(p, 4.0) * 0.55 + noise(p, 13.0) * 0.28 + noise(p, 48.0) * 0.17;
+  vec2 dents = hammer(p);
+  float grain = noise(p, 260.0);
+  vec3 n = normalize(N + vec3(dents * 0.36 + (grain - 0.5) * 0.08, 0.0));
+  vec3 R = reflect(rd, n);
+  vec3 bronze = mix(vec3(0.24, 0.079, 0.018), vec3(0.93, 0.48, 0.105), smoothstep(0.02, 0.96, mottling));
+  float dl = max(0.0, dot(L, n));
+  float polish = pow(max(0.0, dot(R, L)), 10.0);
+  vec3 c = bronze * (vec3(1.0, 0.84, 0.64) * (0.085 + 0.61 * dl + 1.5 * polish) + room(R) * 0.48);
+  c += vec3(1.0, 0.56, 0.18) * stripe(sd + 0.009, 0.002) * dl;
+  return c * (0.77 + 0.43 * grain) * (0.21 + 0.79 * sh);
+}
+
+vec3 spindleSilver(vec3 hit, vec3 rd, vec3 key, float pixelWidth) {
+  vec3 n = normalize(vec3(hit.xy, max(0.0, hit.z - PIN_SHAFT)));
+  vec3 R = reflect(rd, n);
+  // The straight sides reflect below the horizon. Wrap two tall studio lights
+  // around the shaft and let the rounded tip pick up the overhead boxes.
+  vec2 right = u.camR.xy;
+  vec2 az = vec2(dot(R.xy, right), dot(R.xy, vec2(right.y, -right.x))) / max(length(R.xy), 0.001);
+  float sweep = u.misc2.x;
+  float a = length(az - normalize(vec2(-0.88 + sweep, 0.69)));
+  float b = length(az - normalize(vec2(0.94, -0.25 + 0.6 * sweep)));
+  float blur = 0.08 + min(0.2, pixelWidth / PIN_RADIUS);
+  float cool = 2.6 * (1.0 - smoothstep(0.22 - blur, 0.22 + blur, a)) + 0.42 * exp(-2.2 * a * a);
+  float warm = 1.5 * (1.0 - smoothstep(0.14 - blur, 0.14 + blur, b)) + 0.18 * exp(-3.0 * b * b);
+  vec3 studio = vec3(0.82, 0.91, 1.0) * cool + vec3(1.0, 0.93, 0.81) * warm;
+  vec3 overhead = room(R) + key * 1.8 * pow(max(0.0, dot(R, u.light.xyz)), 36.0);
+  float rim = pow(1.0 - clamp(dot(n, -rd), 0.0, 1.0), 3.0);
+  vec3 silver = vec3(0.032, 0.036, 0.042) + 0.65 * rim + mix(studio, overhead, smoothstep(-0.1, 0.42, R.z));
+  return silver * (0.2 + 0.8 * smoothstep(0.0, 0.018, hit.z));
+}
+
+vec3 record(vec2 p, vec3 R, float dl, float fres, float sh, inout float reveal) {
+  float r = length(p);
+  vec2 radial = p / max(r, 0.001);
+  // A pair of narrow highlights across the grooves. Fade the finest cuts out before they alias.
+  vec2 axis = normalize(vec2(0.76, -0.65 + u.misc2.x) + R.xy * 0.5);
+  float fan = pow(abs(dot(axis, radial)), 30.0);
+  float grooves = 0.75 + 0.43 * sin(r * 1390.0) * (1.0 - smoothstep(0.001, 0.003, gPx));
+  float bands = stripe((fract(r * 6.2) - 0.5) / 6.2, 0.0056);
+  grooves *= (0.45 + noise(vec2(r, 0.0), 430.0)) * (1.0 - 0.75 * bands);
+  vec3 c = vec3(0.005, 0.004, 0.005) + room(R) * (0.026 + 0.5 * fres);
+  c += vec3(0.104, 0.154, 0.21) * fan * grooves + vec3(0.007) * grooves;
+  c += vec3(0.065) * (stripe(r - 0.981, 0.003) + stripe(r - 0.355, 0.002));
+  if (r < 0.315) {
+    float paper = noise(p, 18.0) * 0.55 + noise(p, 190.0) * 0.45;
+    c = mix(vec3(0.28, 0.022, 0.009), vec3(0.99, 0.156, 0.038), paper);
+    // Print the cover on the paper, leaving a narrow rim around the artwork.
+    float lod = log2(max(1.0, gPx * float(textureSize(labelT, 0).x) / 0.58));
+    vec2 printPos = u.res.z < 1.0 ? vec2(p.y, -p.x) : p;
+    vec4 ink = textureLod(labelT, 0.5 + printPos * vec2(1.0, -1.0) / 0.58, lod);
+    float mask = stripe(r, 0.29);
+    c = mix(c, ink.rgb * (0.8 + 0.4 * paper), ink.a * mask);
+    if (uRemoteLabel) c *= 1.0 - mask;
+    c *= 0.22 + 0.68 * dl;
+    c += vec3(0.44, 0.25, 0.073) * (stripe(r - 0.29, 0.002) + stripe(r - 0.081, 0.002)) * paper;
+    vec2 shadow = -u.light.xy * PIN_SHAFT / u.light.z;
+    float along = clamp(dot(p, shadow) / dot(shadow, shadow), 0.0, 1.0);
+    float d = length(p - shadow * along) - PIN_RADIUS;
+    float shade = (0.36 + 0.64 * smoothstep(-0.006, 0.007 + 0.025 * along, d))
+                * (0.18 + 0.82 * smoothstep(PIN_RADIUS, PIN_RADIUS + 0.012, r));
+    c *= shade;
+    // Let the browser composite display-only artwork under the paper, shadows and sand.
+    if (uRemoteLabel) reveal = mask * shade * (0.25 + 0.75 * sh) * clamp(0.65 + 0.35 * dl + 0.15 * paper, 0.0, 1.0);
+  }
+  return c * (0.25 + 0.75 * sh);
+}
+
+vec3 radio(vec2 p, float sd, vec3 rd, vec3 R, float fres, float sh) {
+  // The face, red pointer and scale sit at different depths beneath the grains.
+  vec2 ray = rd.xy / sqrt(1.52 * 1.52 - dot(rd.xy, rd.xy));
+  vec2 face = p + ray * 0.085;
+  float v = noise(face, 5.0) * 0.6 + noise(face, 124.0) * 0.4;
+  vec3 c = vec3(0.006, 0.057, 0.046) * (0.46 + 0.86 * v);
+  float edge = -sd;
+  c *= (0.48 + 0.52 * smoothstep(0.03, 0.26, edge));
+  vec2 needle = p + ray * 0.042;
+  float x = needle.x - uNeedle - 0.12 * needle.y;
+  c *= 1.0 - 0.45 * stripe(x - 0.04, 0.016);
+  c = mix(c, vec3(0.56, 0.024, 0.009) + vec3(0.34, 0.09, 0.04) * stripe(x + 0.007, 0.002), stripe(x, 0.012));
+  vec2 scale = abs(p + ray * 0.016);
+  float tick = abs(fract(scale.x * 32.0 + 0.5) - 0.5) / 32.0;
+  float major = stripe((fract(scale.x * 8.0 + 0.5) - 0.5) / 8.0, 0.0075);
+  float lengthY = 0.016 + 0.019 * major;
+  if (scale.x < 0.952) c += vec3(0.73, 0.49, 0.22) * stripe(tick, 0.0017 + major * 0.0007)
+      * stripe(scale.y - 0.745 + lengthY, lengthY);
+  c *= 0.45 + 0.55 * sh;
+  c *= 0.52 + 0.48 * sandShadow(face + u.light.xy * 0.065);
+  c = mix(c, vec3(0.03, 0.21, 0.16) * (0.45 + 0.55 * sin(edge * 195.0)), stripe(edge - 0.04, 0.018));
+  float lamp = length(vec2(abs(p.x) - u.plate.x + 0.085, p.y));
+  c += vec3(1.0, 0.56, 0.15) * (3.4 * exp(-lamp * 29.0) + 0.44 * exp(-lamp * 5.7)) * (1.0 + u.mus.w * 0.7);
+  c += room(R) * (0.029 + 0.46 * fres);
+  if (edge < 0.025) c = vec3(0.86, 0.48, 0.15) * (0.12 + 0.55 * stripe(edge - 0.017, 0.003) + room(R));
+  return c;
+}
+
 void main() {
   vec2 q = vec2(vUv.x * 2.0 - 1.0, 1.0 - vUv.y * 2.0) * vec2(u.res.z, 1.0);
   vec3 ro = u.camP.xyz, rd = normalize(u.camF.xyz * u.camP.w + u.camR.xyz * q.x + u.camU.xyz * q.y);
   float mat = u.plate.z, dark = u.light.w, lit = 1.0 - dark;
+  float reveal = 0.0;
   vec3 L = u.light.xyz, col = vec3(0.0);
   vec3 key = vec3(1.0, 0.86, 0.68) * 2.1;
   float t = -ro.z / min(rd.z, -1e-3);
   vec3 p = ro + rd * t;
   float sd = outline(p.xy);
-  float px = t / (u.camP.w * u.res.y * 0.5) / max(-rd.z, 0.25);
+  float pixelWidth = t / (u.camP.w * u.res.y * 0.5);
+  float px = pixelWidth / max(-rd.z, 0.25);
 
   gPx = px;
 
   // the table, seen past the plate
   if (sd > -px) {
-  float T = u.sim.w;
-  vec3 tp = ro + rd * (-(ro.z + T) / min(rd.z, -1e-3));
-  vec2 sp = tp.xy + L.xy / L.z * T;
-  float under = smoothstep(-0.16, 0.2, outline(sp)) * (0.35 + 0.65 * smoothstep(-0.35, 0.35, outline(tp.xy)));
-  float pool = exp(-dot(tp.xy, tp.xy) * 0.16);
-  vec3 tableC = mat > 2.5 ? wood(tp.xy * 0.5 + 3.0, vec3(0.075, 0.034, 0.016), vec3(0.028, 0.012, 0.006), 5.0, 6.0)
-              : mat > 1.5 ? vec3(0.016, 0.019, 0.021) : mat > 0.5 ? vec3(0.030, 0.011, 0.010) : vec3(0.020, 0.024, 0.029);
-  tableC *= 0.75 + 0.5 * noise(tp.xy, 130.0) * noise(tp.xy, 41.0);
-  vec3 table = tableC * key * L.z * 1.5 * under * pool * (lit + 0.05);
-  if (mat > 1.5 && mat < 2.5) table += vec3(1.0, 0.72, 0.4) * 0.11 * lit * exp(-max(outline(tp.xy), 0.0) * 3.5);
-  table += tableC * u.glowA.rgb * dark * (0.25 + u.mus.z) * exp(-dot(tp.xy, tp.xy) * 0.6);
-  col = table;
+    float T = u.sim.w;
+    vec2 tp = ro.xy + rd.xy * (-(ro.z + T) / min(rd.z, -1e-3));
+    vec2 sp = tp + L.xy / L.z * T;
+    float under = smoothstep(-0.16, 0.2, outline(sp)) * (0.35 + 0.65 * smoothstep(-0.35, 0.35, outline(tp)));
+    float pool = exp(-dot(tp, tp) * 0.16);
+    vec3 tableC;
+    if (mat > 2.5) {
+      tableC = wood(tp * 0.5 + 3.0, vec3(0.075, 0.034, 0.016), vec3(0.028, 0.012, 0.006), 5.0, 6.0);
+    } else if (mat > 0.5) {
+      vec2 burl = tp + 0.19 * noise(tp, 3.4) + 0.053 * noise(tp, 12.0);
+      tableC = wood(burl, vec3(0.091, 0.033, 0.014), vec3(0.042, 0.012, 0.005), 28.0, 18.0);
+      tableC *= 0.41 + 0.95 * noise(burl, vec2(5.5, 65.0));
+      if (mat < 1.5) tableC = turntable(tp, L, tableC);
+      else {
+        vec2 center = vec2(sign(tp.x) * 1.32, -0.75);
+        tableC = tuningKnob(tp - center, rd.xy / min(rd.z, -0.001), L, tableC);
+      }
+    } else tableC = vec3(0.019, 0.025, 0.042);
+    tableC *= 0.75 + 0.5 * noise(tp, 130.0) * noise(tp, 41.0);
+    col = tableC * key * L.z * 1.5 * under * pool * (lit + 0.05);
+    col += tableC * u.glowA.rgb * dark * (0.25 + u.mus.z) * exp(-dot(tp, tp) * 0.6);
   }
 
   // the edge of the plate
-  float thick = mat > 2.5 ? 0.035 : mat > 1.5 ? 0.05 : 0.028;
+  float thick = mat > 2.5 ? 0.035 : mat > 1.5 ? 0.065 : mat > 0.5 ? 0.026 : 0.125;
   if (sd > -px) {
     vec2 slide = rd.xy / min(rd.z, -1e-3) * -thick;
     for (int i = 1; i <= 5; i++) {
@@ -335,8 +559,9 @@ void main() {
       if (outline(e) < 0.0) {
         vec2 n = normalize(vec2(outline(e + vec2(0.01, 0.0)) - outline(e - vec2(0.01, 0.0)), outline(e + vec2(0.0, 0.01)) - outline(e - vec2(0.0, 0.01))) + 1e-5);
         float dl = max(0.0, dot(n, L.xy)) * 1.4 + 0.08;
-        vec3 c = mat > 2.5 ? vec3(0.46, 0.24, 0.09) : mat > 1.5 ? vec3(0.35, 0.62, 0.5) : mat > 0.5 ? vec3(0.03) : vec3(0.75, 0.5, 0.2);
-        col = c * dl * key * 0.4 + (mat > 1.5 && mat < 2.5 ? vec3(0.28, 0.6, 0.46) * 0.5 : vec3(0.0));
+        vec3 c = mat > 2.5 ? vec3(0.46, 0.24, 0.09) : mat > 1.5 ? vec3(0.66, 0.35, 0.095) : mat > 0.5 ? vec3(0.045) : vec3(0.48, 0.192, 0.048);
+        col = c * dl * key * 0.4;
+        if (mat < 0.5) col *= (0.9 - 0.14 * float(i)) * (0.5 + noise(e, 69.0));
         col *= lit;
         break;
       }
@@ -365,25 +590,12 @@ void main() {
     float sh = sandShadow(p.xy), dl = max(0.0, dot(N, L));
     float ao = 1.0 / (1.0 + textureLod(heapT, plateUv(p.xy), 0.0).r * 45.0);
     vec3 c;
-    if (mat < 0.5) { // brushed brass
-      float br = noise(p.xy, vec2(7.0, 520.0)) * 0.55 + noise(p.xy, vec2(19.0, 1300.0)) * 0.45;
-      vec3 base = mix(vec3(0.70, 0.43, 0.15), vec3(0.95, 0.68, 0.33), br);
-      float cloud = noise(p.xy, 2.3) * 0.6 + noise(p.xy, 6.1) * 0.4;
-      base *= 0.62 + 0.5 * cloud;
-      vec3 Rb = normalize(R + vec3(0.0, (br - 0.5) * 0.35, 0.0));
-      c = base * (room(Rb) * 0.55 + key * dl * 0.075 * (0.8 + 0.4 * br)) * (0.35 + 0.65 * sh);
-      c += base * key * pow(max(0.0, dot(normalize(L - rd), N)), 24.0) * 0.25 * sh;
-    } else if (mat < 1.5) { // black lacquer
-      float f = 0.045 + 0.95 * fres;
-      c = room(R) * f * 1.25 + vec3(0.012, 0.009, 0.012) * key * dl * sh;
-      c += vec3(0.55, 0.06, 0.02) * rim * 0.12; // the red ground shows at the worn rim
-      c *= 0.5 + 0.5 * sh;
-    } else if (mat < 2.5) { // glass over a light table
-      float v = exp(-0.75 * dot(p.xy, p.xy));
-      vec3 lamp = mix(vec3(0.95, 0.42, 0.13), vec3(1.0, 0.80, 0.50), v) * (0.22 + (0.85 + 0.15 * u.mus.w) * v);
-      c = lamp * (0.35 + 0.65 * mix(1.0, sh, 0.55)) * (1.0 - 0.5 * dot(bend, vec2(0.8, 0.6)));
-      c = mix(c, vec3(0.3, 0.62, 0.46) * 0.7, rim * 0.75);
-      c += room(R) * (0.03 + 0.7 * fres);
+    if (mat < 0.5) {
+      c = drum(p.xy, sd, N, rd, L, sh);
+    } else if (mat < 1.5) {
+      c = record(p.xy, R, dl, fres, sh, reveal);
+    } else if (mat < 2.5) {
+      c = radio(p.xy, sd, rd, R, fres, sh);
     } else { // spruce, varnished
       vec3 base = wood(p.xy, vec3(0.74, 0.37, 0.11), vec3(0.50, 0.20, 0.045), 62.0 - 14.0 * abs(p.y), 5.0);
       base *= (1.0 - 0.6 * smoothstep(-0.35, 0.0, sd) * (0.6 + 0.4 * noise(p.xy, 3.0))) * (0.8 + 0.35 * noise(p.xy + 4.0, 1.7));
@@ -401,7 +613,14 @@ void main() {
     c += dark * fin * (u.glowA.rgb * (0.02 + H * 2.5) * (0.35 + u.mus.z) + u.glowB.rgb * 0.05 * u.mus.w * abs(F.x));
     col = mix(c, col, smoothstep(-px, px, sd));
   }
-  fragColor = vec4(min(col, vec3(12.0)), 1.0);
+  if (mat == 1.0 && length(p.xy) < 0.6) {
+    vec3 hit;
+    if (spindleHit(p, -rd, hit)) {
+      reveal = 0.0;
+      col = spindleSilver(hit, rd, key, pixelWidth) * lit;
+    }
+  }
+  fragColor = vec4(min(col, vec3(12.0)), 1.0 - reveal * lit);
 }
 `;
 
@@ -429,6 +648,10 @@ void main() {
   vec2 uv = plateUv(p.xy);
   float H = textureLod(heapT, uv, 0.0).r;
   hide = hide || (below < 0.5 && p.z < H - 2.2 * u.plate.w); // buried in the heap
+  if (!hide && u.plate.z == 1.0 && p.z < PIN_SHAFT + PIN_RADIUS && length(p.xy) < 0.6) {
+    vec3 hit;
+    hide = spindleHit(p, normalize(-rel), hit);
+  }
   float id = A.w, id2 = fract(id * 7.13), id3 = fract(id * 91.7), mat = u.plate.z, dark = u.light.w;
   float pxScale = u.camP.w * u.res.y * 0.5 / z;
   float r = u.plate.w * (0.75 + 0.55 * id3) * pxScale;
@@ -463,8 +686,8 @@ void main() {
   float diff = max(0.0, dot(N, L)) * shade * depthIn;
   vec3 key = vec3(1.0, 0.86, 0.68) * 2.1;
   vec3 base = u.sand.rgb;
-  if (mat < 0.5) base *= mix(vec3(1.0), id3 < 0.12 ? vec3(0.62, 0.34, 0.2) : id3 > 0.9 ? vec3(1.15, 0.85, 0.7) : vec3(1.0, 0.97, 0.9), 0.9) * (0.72 + 0.45 * id2);
-  else if (mat < 1.5) base *= 0.6 + 0.7 * id2;
+  if (mat < 0.5) base *= (0.55 + 0.9 * id2) * (id3 > 0.94 ? vec3(2.9, 2.1, 1.7) : vec3(1.0));
+  else if (mat < 1.5) base *= 0.24 + 1.1 * id2;
   else base *= 0.45 + 1.1 * id3;
   if (below > 0.5) {
     diff = L.z * 0.6 * smoothstep(-0.1, 0.15, outline(p.xy + L.xy / L.z * (-p.z)));
@@ -472,7 +695,6 @@ void main() {
   }
   vec3 fill = vec3(0.10, 0.12, 0.16) * (0.5 + 0.5 * depthIn);
   vec3 col = base * (key * diff + fill);
-  if (mat > 1.5 && mat < 2.5) col = base * (key * diff * 0.35 + fill) ; // in front of the lamp
   col *= 1.0 - dark;
 
   // a facet that catches the light: changes as the grain rolls
@@ -548,7 +770,8 @@ uniform sampler2D noiseT;
 vec3 film(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main() {
   vec2 q = (vUv - 0.5) * vec2(min(u.res.z, 1.8), 1.0);
-  vec3 c = textureLod(sceneT, vUv, 0.0).rgb + textureLod(bloomT, vUv, 0.0).rgb * u.glowB.w;
+  vec4 scene = textureLod(sceneT, vUv, 0.0);
+  vec3 c = scene.rgb + textureLod(bloomT, vUv, 0.0).rgb * u.glowB.w;
   vec2 hue = u.misc2.zw;
   c = max(c * hue.x + cross(vec3(0.57735), c) * hue.y + vec3(dot(c, vec3(1.0 / 3.0))) * (1.0 - hue.x), 0.0);
   c *= u.glowA.w * (1.0 - 0.55 * smoothstep(0.1, 1.0, dot(q, q)));
@@ -556,7 +779,7 @@ void main() {
   float n = textureLod(noiseT, vUv * u.res.xy * 0.75 / 256.0 + fract(u.camR.w * vec2(0.754877, 0.569840)), 0.0).r - 0.5;
   float y = dot(c, vec3(0.3, 0.6, 0.1));
   c += n * u.misc2.y * (0.5 + 1.5 * y * (1.0 - y));
-  fragColor = vec4(c * u.sand.w, 1.0);
+  fragColor = vec4(c * u.sand.w, mix(1.0, scene.a, u.sand.w));
 }
 `;
 
@@ -633,13 +856,30 @@ function violinOutline(x: number, y0: number): number {
   return Math.max(d, -hole);
 }
 
+// Two tongues per edge. Each cut wraps around a rounded tip, then tapers towards the rim.
+const DRUM_X = 1.12, DRUM_Y = 0.94;
+function tongueCut(along: number, across: number, length: number): number {
+  if (along < 0) return Math.abs(Math.hypot(along, across) - 0.065) - 0.017;
+  const t = Math.min(1, along / length);
+  return Math.hypot(along - length * t, Math.abs(across) - 0.065 - 0.031 * t) - (0.017 - 0.007 * t);
+}
+
+function drumOutline(x: number, y: number): number {
+  x = Math.abs(x);
+  y = Math.abs(y);
+  const r = 0.46, dx = x - DRUM_X + r, dy = y - DRUM_Y + r;
+  const body = Math.hypot(Math.max(0, dx), Math.max(0, dy)) + Math.min(0, Math.max(dx, dy)) - r;
+  return Math.max(body, -tongueCut(x - 0.64, y - 0.19, 0.38), -tongueCut(y - 0.56, x - 0.2, 0.29));
+}
+
+const DIAL_X = 1.47, DIAL_Y = 0.83;
 const PLATES: PlateSpec[] = [
-  { name: 'brass', hx: 1, hy: 1, symmetricX: true, stiffness: METAL, degree: 16, sand: [0.66, 0.585, 0.475], exposure: 1.05,
-    outline: (x, y) => Math.max(Math.abs(x), Math.abs(y)) - 1 },
-  { name: 'lacquer', hx: 1, hy: 1, symmetricX: true, stiffness: METAL, degree: 16, sand: [0.88, 0.45, 0.10], exposure: 1.1,
+  { name: 'brass', hx: DRUM_X, hy: DRUM_Y, symmetricX: true, stiffness: METAL, degree: 16, sand: [0.037, 0.025, 0.023], exposure: 1.05,
+    outline: drumOutline },
+  { name: 'lacquer', hx: 1, hy: 1, symmetricX: true, stiffness: METAL, degree: 16, sand: [0.68, 0.238, 0.037], exposure: 1.1,
     outline: (x, y) => Math.hypot(x, y) - 1 },
-  { name: 'glass', hx: 1.1, hy: 1.1 * 0.8660254, symmetricX: true, stiffness: METAL, degree: 16, sand: [0.07, 0.06, 0.06], exposure: 0.95,
-    outline: (x, y) => Math.max(Math.abs(y), Math.abs(x) * 0.8660254 + Math.abs(y) * 0.5) - 1.1 * 0.8660254 },
+  { name: 'glass', hx: DIAL_X, hy: DIAL_Y, symmetricX: true, stiffness: METAL, degree: 16, sand: [0.72, 0.558, 0.37], exposure: 0.95,
+    outline: (x, y) => Math.max(Math.abs(y) - DIAL_Y, (Math.abs(x) - DIAL_X) * 0.8660254 + Math.abs(y) * 0.5) },
   // spruce: far stiffer along the grain
   { name: 'violin', hx: 1.62, hy: 0.96, symmetricX: false, stiffness: [5, 0.6, 0.12, 1.2], degree: 13, sand: [0.075, 0.045, 0.03], exposure: 1.0,
     outline: violinOutline },
@@ -748,6 +988,85 @@ function noiseTexture(gl: GL): WebGLTexture {
   return tex;
 }
 
+/** Local covers are textures. Cross-origin covers can be displayed by the browser even when
+ * their server does not allow WebGL to read the pixels. Project those behind the canvas. */
+function recordLabel(gl: GL, canvas: HTMLCanvasElement) {
+  const tex = gl.createTexture()!;
+  let requested = '';
+  let pending: HTMLImageElement | null = null;
+  let remote: HTMLImageElement | null = null;
+
+  function clear() {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  }
+  clear();
+  setSampling(gl, 'trilinear');
+
+  function cancel() {
+    if (pending) pending.onload = pending.onerror = null;
+    pending = null;
+    remote?.remove();
+    remote = null;
+  }
+
+  function update(url: string) {
+    if (url === requested) return;
+    cancel();
+    requested = url;
+    clear();
+    if (!url) return;
+    let source: URL;
+    try { source = new URL(url, document.baseURI); } catch { return; }
+    const external = source.protocol !== 'data:' && source.origin !== location.origin;
+    const image = new Image();
+    pending = image;
+    if (!external) image.crossOrigin = 'anonymous';
+    image.onerror = cancel;
+    image.onload = () => {
+      cancel();
+      const side = Math.min(image.naturalWidth, image.naturalHeight);
+      if (!side || gl.isContextLost()) return;
+      if (external) {
+        image.alt = '';
+        image.style.cssText = 'position:absolute;left:50%;top:50%;margin:-256px;width:512px;height:512px;max-width:none;object-fit:cover;pointer-events:none';
+        canvas.before(image);
+        remote = image;
+        return;
+      }
+      const square = document.createElement('canvas');
+      square.width = square.height = Math.min(side, 512);
+      const ctx = square.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2,
+        side, side, 0, 0, square.width, square.height);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, square);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    };
+    image.src = url;
+  }
+
+  return { tex, update, get remote() { return remote; }, dispose() { cancel(); gl.deleteTexture(tex); } };
+}
+
+/** Project a 512px square onto the record's 0.58-unit label with the same perspective as
+ * the grain shader. The fourth row supplies the perspective divide, in camera space. */
+function projectLabel(image: HTMLImageElement, height: number, focal: number, portrait: boolean,
+  camera: V3, right: V3, up: V3, forward: V3) {
+  const scale = height * focal / 2;
+  const unit = 0.58 / 512;
+  const dot = (v: V3) => v[0] * camera[0] + v[1] * camera[1] + v[2] * camera[2];
+  const axis = (i: number, sign: number) => [
+    right[i] * scale * unit * sign, -up[i] * scale * unit * sign, 0, forward[i] * unit * sign,
+  ];
+  const matrix = [
+    ...axis(portrait ? 1 : 0, 1), ...axis(portrait ? 0 : 1, portrait ? 1 : -1),
+    0, 0, 1, 0, -dot(right) * scale, dot(up) * scale, 0, -dot(forward),
+  ];
+  image.style.transform = `matrix3d(${matrix.join(',')})`;
+}
+
 /** Position and velocity of every grain, written together. */
 interface State { fbo: WebGLFramebuffer; pos: WebGLTexture; vel: WebGLTexture }
 
@@ -804,24 +1123,23 @@ const GLOWS: [V3, V3][] = [
 ];
 
 const GRAVITY = 5.2;
-const TABLE = 0.5;
 /** The notes that pick a figure: 110 Hz up to four octaves higher. */
 const NOTES = 48, LOWEST = 110;
 
 // ---------------------------------------------------------------------------------------------
 
-const Cymatics: VisualizerFactory = async ({ container }) => {
+const Cymatics: VisualizerFactory = async ({ container, metadata: initialMetadata }) => {
   const app = await startGL(container, 'cymatics', {
     field: { fs: FIELD_FS, textures: ['figT'] },
     sim: { fs: SIM_FS, textures: ['sdfT', 'posT', 'velT', 'fieldT', 'heapT'] },
     splat: { vs: SPLAT_VS, fs: SPLAT_FS, textures: ['posT', 'velT'] },
     blur: { fs: BLUR_FS, textures: ['src'] },
-    plate: { fs: PLATE_FS, textures: ['sdfT', 'fieldT', 'shadowT', 'heapT', 'noiseT'] },
+    plate: { fs: PLATE_FS, textures: ['sdfT', 'fieldT', 'shadowT', 'heapT', 'noiseT', 'labelT'] },
     grain: { vs: GRAIN_VS, fs: GRAIN_FS, textures: ['sdfT', 'posT', 'velT', 'heapT'] },
     down: { fs: DOWN_FS, textures: ['src'] },
     up: { fs: UP_FS, textures: ['lower', 'same'] },
     final: { fs: FINAL_FS, screen: true, textures: ['sceneT', 'bloomT', 'noiseT'] },
-  }, UNIFORM_FLOATS);
+  }, UNIFORM_FLOATS, { alpha: true });
   if (!app.ok) return app.notice;
   const { gl, canvas, prog, ubo, passes } = app;
   const U = ubo.data;
@@ -829,7 +1147,10 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
   // `?plate=`, `?shot=`, `?figure=` and `?dark=1` hold a choice (tuning, preview capture)
   const params = new URLSearchParams(window.location.search);
   const lockedPlate = PLATES.findIndex(p => p.name === params.get('plate'));
-  const lockedShot = SHOTS.findIndex(s => s.name === params.get('shot'));
+  const views = createCamera(SHOTS, params.get('shot'), () => SHOTS[shotIdx].name, i => {
+    shotBeats = 0;
+    if (i >= 0 && i !== shotIdx) setShot(i);
+  });
   const lockedFigure = params.has('figure') ? clamp(Math.round(Number(params.get('figure')) || 0), 0, FIGURES - 1) : -1;
   const lockedDark = params.get('dark') === '1';
 
@@ -848,13 +1169,22 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
   const heapT = createTarget(gl, HEAP, HEAP, 'r16f');
   const shadowT = createTarget(gl, SHADOW, SHADOW, 'r16f');
   const noiseT = noiseTexture(gl);
+  canvas.style.position = 'relative';
+  const label = recordLabel(gl, canvas);
   const fixed = [fieldT, heapRaw, heapHalf, heapT, shadowT];
 
   let W = 2, H = 2, fullW = 2, fullH = 2, aspect = 1;
   let targets: Target[] = [];
   let sceneT: Target | null = null;
+  let remoteLabel = false, cssHeight = 1;
   let downs: Target[] = [], ups: Target[] = [];
   let quality = 0, slowT = 0, slowN = 0, before = 0, inVain = 0, settled = false;
+
+  function createScene() {
+    if (sceneT) deleteTarget(gl, sceneT);
+    // Only the scene needs alpha for display-only covers. Keep the bloom buffers compact.
+    return remoteLabel ? createTarget(gl, W, H, 'rgba16f') : createHdr(gl, W, H);
+  }
 
   function buildTargets() {
     for (const t of targets) deleteTarget(gl, t);
@@ -866,13 +1196,14 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
       targets.push(t);
       return t;
     };
-    sceneT = tex(1);
+    sceneT = createScene();
     downs = [2, 4, 8, 16, 32].map(tex);
     ups = [2, 4, 8, 16].map(tex);
   }
 
   function build(w: number, h: number, dpr: number) {
     const cssW = Math.max(1, w), cssH = Math.max(1, h);
+    cssHeight = cssH;
     const s = Math.min(dpr, Math.sqrt(MAX_RENDER_PIXELS / (cssW * cssH)));
     fullW = canvas.width = Math.max(2, Math.round(cssW * s));
     fullH = canvas.height = Math.max(2, Math.round(cssH * s));
@@ -901,13 +1232,16 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
   let plateIdx = lockedPlate >= 0 ? lockedPlate : Math.floor(rnd(0, PLATES.length)), nextPlate = -1, restart = true;
   let plateTime = 0, plateBeats = 0, fade = 0;
   let figure = lockedFigure >= 0 ? lockedFigure : 6, previous = figure, mixF = 1, second = figure, secondW = 0, figureTime = 0, figureBeats = 0;
-  let shotIdx = Math.max(0, lockedShot), shotBeats = 0, shotTime = 0, aim: V2 = [0, 0], turn = 0, turned = 0, drift = 1;
+  let shotIdx = Math.max(0, views.index), shotBeats = 0, shotTime = 0, panTime = 0;
+  let aim: V2 = [0, 0], turn = 0, turned = 0, drift = 1;
   let energy = 0, level = 0, hush = 0, pulse = 0, hat = 0, lean = 0, flexPhase = 0, sweep = 0, boost = 0;
   let eFast = -1, eSlow = 0, eWarm = 0, dropArmed = true, sinceDrop = 99, throwUp = 0, slow = 0;
   let dark = lockedDark ? 1 : 0, darkBeats = 0, glow = Math.floor(rnd(0, GLOWS.length)), frameNo = 0, shake = 0;
   const waves = Array.from({ length: WAVES }, () => ({ x: 0, y: 0, age: 9, s: 0 }));
   let waveAt = 0;
   const heard = new Float32Array(NOTES);
+  let needle = 0.38, nextTongue = 0;
+  let track = initialMetadata;
   const recent: number[] = []; // a steady bass note must not bring the same figures back every bar
 
   const plate = () => plates[plateIdx];
@@ -921,7 +1255,7 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
 
   function setShot(i: number) {
     shotIdx = i;
-    shotBeats = shotTime = 0;
+    shotBeats = shotTime = panTime = 0;
     drift = Math.random() < 0.5 ? -1 : 1;
     turned = 0;
     turn = SHOTS[i].name === 'top' ? rnd(-0.25, 0.25) : rnd(-0.7, 0.7);
@@ -938,7 +1272,7 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
   }
 
   function cut(wide = false) {
-    if (lockedShot >= 0) return;
+    if (views.held) return;
     const pool = SHOTS.map((s, i) => ({ s, i })).filter(({ s, i }) => i !== shotIdx && !(wide && s.close));
     let r = Math.random() * pool.reduce((a, x) => a + x.s.weight, 0);
     setShot((pool.find(x => (r -= x.s.weight) <= 0) ?? pool[0]).i);
@@ -969,7 +1303,7 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
     mixF = 0;
     boost = 1;
     if (SHOTS[shotIdx].close) { // step back to see the sand move
-      if (lockedShot < 0) cut(true);
+      if (!views.held) cut(true);
       else aimAtLine();
     }
   }
@@ -981,7 +1315,7 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
     shake = 1;
     glow = (glow + 1 + Math.floor(rnd(0, GLOWS.length - 1))) % GLOWS.length;
     darkBeats = 32;
-    if (lockedShot < 0) setShot(Math.random() < 0.6 ? 1 : 2);
+    if (!views.held) setShot(Math.random() < 0.6 ? 1 : 2);
     figureBeats = 99; // the sand lands in a new figure
   }
 
@@ -995,6 +1329,7 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
   function listen(audio: AudioFrame, dt: number) {
     const s = audio.spectrum({ fftSize: 8192, smoothing: 0.5 });
     const perHz = s.length / (audio.sampleRate / 2), keep = Math.exp(-dt / 1.6);
+    let strongest = 0;
     for (let n = 0; n < NOTES; n++) {
       const f = LOWEST * 2 ** (n / 12) * perHz;
       const a = Math.floor(f * 0.975), b = Math.ceil(f * 1.025), r = Math.ceil(f * 0.12);
@@ -1003,7 +1338,9 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
       for (let i = a - r; i <= b + r; i++) around += s[i] ?? 0;
       const out = audio.silent ? 0 : Math.max(0, top - around / (b - a + 1 + 2 * r)) / 255;
       heard[n] = heard[n] * keep + out * top * dt * 0.01;
+      if (heard[n] > heard[strongest]) strongest = n;
     }
+    return strongest;
   }
 
   function readAudio(audio: AudioFrame, sens: number, speed: number, dt: number) {
@@ -1047,15 +1384,25 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
         // on the bar, or a little late when the bar is not known
         const due = (n: number, count: number) => count >= (one ? n : n + 3);
         const hold = energy > 0.45 && audio.beat.bpm < 150 ? 4 : 8;
-        if (due(80, plateBeats) && darkBeats <= 0) leavePlate();
-        else if (due(SHOTS[shotIdx].beats, shotBeats)) cut();
+        // A held plate or camera must not consume the beat needed by the other changes.
+        if (lockedPlate < 0 && due(80, plateBeats) && darkBeats <= 0) leavePlate();
+        else if (!views.held && due(SHOTS[shotIdx].beats, shotBeats)) cut();
         else if (due(hold, figureBeats)) switchFigure();
       } else if (figureTime > 5) switchFigure(); // calm music: a new figure on an accent
     }
     if (audio.onsets.snare.hit && !calm && audio.onsets.snare.strength > 0.5) {
-      const spots = plate().lines[figure], s = spots[Math.floor(rnd(0, spots.length))];
-      const k = 0.92 / Math.max(0.3, Math.hypot(s[0] / plate().spec.hx, s[1] / plate().spec.hy));
-      blow(s[0] * k, s[1] * k, Math.min(0.75, 0.3 + 0.3 * audio.onsets.snare.strength * sens));
+      const hit = Math.min(0.75, 0.3 + 0.3 * audio.onsets.snare.strength * sens);
+      if (plate().spec.name === 'brass') {
+        // Strike opposite pairs, then move to the next pair of tongues.
+        const side = nextTongue & 1 ? -1 : 1, offset = nextTongue & 4 ? -1 : 1;
+        if (nextTongue & 2) blow(side * offset * 0.2, side * 0.64, hit);
+        else blow(side * 0.72, side * offset * 0.19, hit);
+        nextTongue = (nextTongue + 1) % 8;
+      } else {
+        const spots = plate().lines[figure], s = spots[Math.floor(rnd(0, spots.length))];
+        const k = 0.92 / Math.max(0.3, Math.hypot(s[0] / plate().spec.hx, s[1] / plate().spec.hy));
+        blow(s[0] * k, s[1] * k, hit);
+      }
     }
     if (calm && !audio.silent && figureTime > 10) switchFigure();
     if (calm) {
@@ -1071,9 +1418,14 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
     const wantDark = lockedDark || darkBeats > 0 ? 1 : 0;
     dark += (wantDark - dark) * (1 - tau(wantDark ? 0.07 : 0.6));
     for (const w of waves) { w.age += dt; if (w.age > 1.1) w.s = 0; }
-    listen(audio, dt);
+    const note = listen(audio, dt);
+    if (plate().spec.name === 'glass' && !audio.silent && heard[note] > 0.001) {
+      needle += ((note / (NOTES - 1) - 0.5) * 1.62 - needle) * (1 - tau(0.28));
+    }
 
     figureTime += dt; plateTime += dt; shotTime += dt;
+    // Keep the chosen line of sand in the frame even if the close-up lasts for a whole song.
+    if (!views.held || panTime < 16) panTime += dt;
     mixF = Math.min(1, mixF + dt / 0.3);
     secondW += ((second === figure || calm ? 0 : 0.22) - secondW) * (1 - tau(0.5));
     flexPhase = (flexPhase + dt * speed * (5 + 9 * energy)) % TAU;
@@ -1089,7 +1441,7 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
         nextPlate = -1;
         plateTime = plateBeats = figureBeats = figureTime = 0;
         restart = true;
-        setShot(Math.max(0, lockedShot));
+        setShot(Math.max(0, views.index));
       }
     } else fade = Math.min(1, fade + dt / 0.9);
   }
@@ -1099,14 +1451,24 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
     const { spec, steep, rim } = plate(), s = SHOTS[shotIdx];
     const e = smooth(Math.min(1, shotTime / 12));
     const el = ((s.el + (s.close ? 4 : 5) * Math.sin(time * 0.11) - (s.name === 'top' ? 0 : 3 * e)) * Math.PI) / 180;
-    const az = turn + drift * 0.35 * Math.tanh(turned) + (aspect < 1 ? Math.PI / 2 : 0); // narrow screens turn the plate on its side
+    const yaw = turn + drift * 0.35 * Math.tanh(turned);
+    const az = (spec.name === 'glass' ? yaw * 0.35 : yaw) + (aspect < 1 ? Math.PI / 2 : 0); // narrow screens turn the plate on its side
     const reach = (x: number, y: number) => rim.reduce((m, p) => Math.max(m, Math.abs(p[0] * x + p[1] * y)), 0);
     const halfW = reach(Math.cos(az), Math.sin(az)), halfH = reach(-Math.sin(az), Math.cos(az));
-    const fit = (Math.max(halfH * Math.max(0.55, Math.sin(el)), halfW / aspect) * s.fit * (1 - 0.06 * e)) / clamp(scale, 0.5, 3);
+    // Leave room for the front rim and controls in the establishing oblique shot.
+    const tilted = s.name === 'tilt' && spec.name !== 'violin';
+    const framing = tilted ? 1.18 : s.fit;
+    const fit = (Math.max(halfH * Math.max(0.55, Math.sin(el)), halfW / aspect) * framing * (1 - 0.06 * e)) / clamp(scale, 0.5, 3);
     const dist = s.focal * fit * (1 - 0.015 * pulse);
     const jolt = shake * 0.006 * dist;
-    const look: V3 = s.close ? [aim[0] + 0.03 * drift * shotTime * fit, aim[1], 0.01] : [jolt * Math.sin(time * 61), jolt * Math.cos(time * 53), 0];
+    const look: V3 = s.close ? [aim[0] + 0.03 * drift * panTime * fit, aim[1], 0.01] : [jolt * Math.sin(time * 61), jolt * Math.cos(time * 53), 0];
     const back: V3 = [Math.cos(el) * Math.sin(az), -Math.cos(el) * Math.cos(az), Math.sin(el)];
+    if (tilted) {
+      // Perspective enlarges the nearer half of the plate. Aim a little closer to that edge.
+      const shift = halfH * halfH / dist;
+      look[0] += back[0] * shift;
+      look[1] += back[1] * shift;
+    }
     const R: V3 = [Math.cos(az), Math.sin(az), 0];
     const F: V3 = [-back[0], -back[1], -back[2]];
     const Up: V3 = [R[1] * F[2] - R[2] * F[1], R[2] * F[0] - R[0] * F[2], R[0] * F[1] - R[1] * F[0]];
@@ -1115,14 +1477,17 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
     const flex = ((0.05 * Math.min(1, level * 1.4) + 0.12 * pulse) * Math.sin(flexPhase)) / Math.max(1, steep[figure]);
     const vibration = Math.min(1.1, (silent ? 0.35 : 0.1 + 0.3 * level) * (1 - hush) + 0.65 * pulse + 0.06 * hat + 0.4 * boost);
     U.set([W, H, aspect, time % 1000], 0);
-    U.set([look[0] + back[0] * dist, look[1] + back[1] * dist, look[2] + back[2] * dist, s.focal], 4);
+    const camera: V3 = [look[0] + back[0] * dist, look[1] + back[1] * dist, look[2] + back[2] * dist];
+    if (label.remote) projectLabel(label.remote, cssHeight, s.focal, aspect < 1, camera, R, Up, F);
+    U.set([...camera, s.focal], 4);
     U.set([...R, frameNo], 8);
     U.set([...Up, s.aperture], 12);
     U.set([...F, dist], 16);
-    U.set([spec.hx, spec.hy, plateIdx, 0.0027 * Math.sqrt(spec.hx * spec.hy)], 20);
+    U.set([spec.hx, spec.hy, plateIdx, (spec.name === 'violin' ? 0.0027 : 0.0023) * Math.sqrt(spec.hx * spec.hy)], 20);
     const lh = Math.sqrt(1 - le * le);
     U.set([Math.cos(la) * lh, Math.sin(la) * lh, le, dark], 24);
-    U.set([simDt, vibration, GRAVITY, TABLE], 28);
+    const depth = spec.name === 'violin' ? 0.5 : spec.name === 'brass' ? 0.16 : 0.072;
+    U.set([simDt, vibration, GRAVITY, depth], 28);
     U.set([flex, hat, level, pulse], 32);
     const m = smooth(mixF);
     U.set([m, 1 - m, secondW, 0], 36);
@@ -1151,20 +1516,31 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
   }
 
   return app.instance({
+    camera: views,
     resize: build,
 
-    metadata: () => { if (plateTime > 20) leavePlate(); }, // another track, another plate
-
-    frame({ audio, settings, dt, time }) {
+    frame({ audio, settings, dt, time, metadata }) {
       if (time > 3) adapt(dt);
       if (!sceneT) return;
+      // Artwork can arrive separately. Only a track change should switch plates.
+      if (metadata !== track) {
+        if (plateTime > 20 && (track?.title !== metadata?.title || track?.artist !== metadata?.artist)) leavePlate();
+        track = metadata;
+      }
       frameNo = (frameNo + 1) % 65536;
       readAudio(audio, settings.sensitivity, settings.speed, dt);
+      const { figures, outline, spec } = plate();
+      label.update(spec.name === 'lacquer' ? metadata?.artwork_url?.trim() ?? '' : '');
+      if (remoteLabel !== !!label.remote) {
+        remoteLabel = !!label.remote;
+        passes.use(prog.plate);
+        gl.uniform1i(prog.plate.loc('uRemoteLabel'), Number(remoteLabel));
+        sceneT = createScene();
+      }
       // a drop is seen in slow motion
       const simDt = Math.min(dt, 1 / 30) * clamp(0.5 + 0.5 * settings.speed, 0.4, 1.6) * (1 - 0.62 * Math.min(1, slow));
       writeUniforms(time, simDt, settings.scale, settings.hueShift, audio.silent);
       ubo.upload();
-      const { figures, outline, spec } = plate();
 
       passes.draw(fieldT, prog.field, [figures]);
       const old = states[now], next = states[(now = 1 - now)];
@@ -1185,7 +1561,11 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
         passes.draw(heapT, prog.blur, [heapHalf.tex]);
       } else points(shadowT.fbo, SHADOW, SHADOW, prog.splat, [next.pos, next.vel], SIDE * SIDE, true);
 
-      passes.draw(sceneT, prog.plate, [outline, fieldT.tex, shadowT.tex, heapT.tex, noiseT]);
+      if (spec.name === 'glass') {
+        passes.use(prog.plate);
+        gl.uniform1f(prog.plate.loc('uNeedle'), needle);
+      }
+      passes.draw(sceneT, prog.plate, [outline, fieldT.tex, shadowT.tex, heapT.tex, noiseT, label.tex]);
       points(sceneT.fbo, W, H, prog.grain, [outline, next.pos, next.vel, heapT.tex], Math.round(SIDE * SIDE * QUALITY[quality][0]), false);
 
       passes.use(prog.down);
@@ -1198,8 +1578,10 @@ const Cymatics: VisualizerFactory = async ({ container }) => {
     },
 
     dispose() {
+      if (sceneT) deleteTarget(gl, sceneT);
       for (const t of [...targets, ...fixed]) deleteTarget(gl, t);
       gl.deleteTexture(noiseT);
+      label.dispose();
       for (const s of states) { gl.deleteFramebuffer(s.fbo); gl.deleteTexture(s.pos); gl.deleteTexture(s.vel); }
       for (const p of plates) { gl.deleteTexture(p.figures); gl.deleteTexture(p.outline); }
     },

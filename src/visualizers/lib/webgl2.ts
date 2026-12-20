@@ -47,11 +47,11 @@ const LOST = 'The WebGL context was lost.';
  * A canvas with a WebGL2 context that can render to (and blend into) half-float targets.
  * Returns a reason string when that is not possible.
  */
-function createGL(container: HTMLDivElement): GLSetup | string {
+function createGL(container: HTMLDivElement, alpha: boolean): GLSetup | string {
   const canvas = document.createElement('canvas');
   canvas.className = 'w-full h-full block';
   const gl = canvas.getContext('webgl2', {
-    alpha: false, antialias: false, depth: false, stencil: false,
+    alpha, antialias: false, depth: false, stencil: false,
     premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance',
   });
   if (!gl) return 'This browser has no WebGL2: enable hardware acceleration.';
@@ -425,8 +425,9 @@ export interface GLApp<K extends string> {
  */
 export async function startGL<K extends string>(
   container: HTMLDivElement, label: string, specs: Record<K, ProgramSpec>, uniformFloats: number,
+  { alpha = false } = {},
 ): Promise<GLApp<K> | { ok: false; notice: VisualizerInstance }> {
-  const setup = createGL(container);
+  const setup = createGL(container, alpha);
   if (typeof setup === 'string') return { ok: false, notice: glFallback(container, setup) };
   const { gl, canvas } = setup;
   const loseContext = () => gl.getExtension('WEBGL_lose_context')?.loseContext();

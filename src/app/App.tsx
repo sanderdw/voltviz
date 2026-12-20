@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { MonitorUp, X, Minimize } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { X, Minimize } from 'lucide-react';
 import { skins } from '../skins';
-import { captureMicrophone, captureSystemAudio } from '../audio/sources/capture';
-import { startTestAudio, testAudioParams, type TestAudio } from '../audio/sources/testFile';
+import { useAudioSource } from './useAudioSource';
+import SourceChooser from './SourceChooser';
+import VinylBackground from './VinylBackground';
+import RadioDialog from './RadioDialog';
+import PlayerBar from './PlayerBar';
+import ModalDialog from './ModalDialog';
 import { reportUsage, type AudioSource } from './analytics';
 import Header from './Header';
 import SendspinBar from './SendspinBar';
@@ -12,10 +16,8 @@ import VisualizerPicker from './VisualizerPicker';
 import VisualizerStage from './VisualizerStage';
 import { useAppState } from './useAppState';
 import { useAudioEngine } from './useAudioEngine';
-import { useSendspin, useTrackChange } from './useSendspin';
+import { useTrackChange } from './useSendspin';
 import { useShuffle } from './useShuffle';
-
-const errorMessage = (err: unknown, fallback: string): string => (err instanceof Error && err.message) || fallback;
 
 export default function App() {
   const appVersion = __APP_VERSION__;
@@ -23,58 +25,62 @@ export default function App() {
     activeVisualizer, setActiveVisualizer, shuffleEnabled, setShuffleEnabled, shuffleInterval, setShuffleInterval,
     shufflePool, setShufflePool, transitionMode, setTransitionMode, settings, setSettings, activeSkin,
     autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle,
+    sendspinArtwork, setSendspinArtwork,
+    shots, shot, setShot, cameraReady, cameraViews,
   } = useAppState();
-  const [stream, setStream] = useState<MediaStream | null>(null);
-  const [testAudio, setTestAudio] = useState<TestAudio | null>(null);
-  const running = stream !== null || testAudio !== null;
-  // Where the running audio comes from, for reportUsage (set just before the stream is)
-  const sourceRef = useRef<AudioSource>('microphone');
-  const [error, setError] = useState<string | null>(null);
   const [showPicker, setShowPicker] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showControls, setShowControls] = useState(true);
+  const [visualDelayMs, setVisualDelayMs] = useState(0);
   const skin = skins[activeSkin];
-  const [showSendspinDialog, setShowSendspinDialog] = useState(false);
-  const [sendspinUrl, setSendspinUrl] = useState('');
-  const sendspin = useSendspin({
-    onStream: s => {
-      if (s) sourceRef.current = 'sendspin';
-      setStream(s);
-    },
-    onError: setError,
-    onActivated: () => setShowSendspinDialog(false),
-  });
+  const sources = useAudioSource(musicStyle, aiBeat);
+  const { session, dialog, setDialog, sendspin, player, error, setError, close, stop } = sources;
+  const running = !!session;
+  const audio = useAudioEngine(session?.input ?? null, { autoGain, neural: aiBeat, style: musicStyle, visualDelayMs },
+    message => { stop(); setError(message); });
+  useEffect(() => {
+    if (!running) { setShowControls(true); setShowSettings(false); }
+  }, [running]);
 
-  const audio = useAudioEngine(stream ?? testAudio?.stream ?? null, { autoGain, neural: aiBeat, style: musicStyle });
+  useEffect(() => {
+    if (!player?.timeline || !audio) return;
+    const fallback = window.setTimeout(() => player.startPrepared(), 2500);
+    return () => clearTimeout(fallback);
+  }, [player, audio]);
+
+  function choose(source: AudioSource) {
+    setError(null);
+    if (source === 'radio' || source === 'sendspin') setDialog(source);
+    else if (source === 'system' || source === 'microphone') void sources.capture(source);
+  }
+
+  // Keep the full track for the player. Visualizers still receive song changes without the cover.
+  const track = sendspin.state.metadata;
+  const visualizerMetadata = useMemo(() => {
+    if (player) return { title: player.title };
+    if (sendspinArtwork || !track?.artwork_url) return track;
+    return { ...track, artwork_url: undefined };
+  }, [sendspinArtwork, track, player]);
 
   // Let the beat tracking start over on the new song instead of detecting the change from the audio
   useTrackChange(sendspin.state, () => audio?.engine.notifySongChange());
 
   useShuffle({ enabled: shuffleEnabled, intervalS: shuffleInterval, pool: shufflePool, running, setActiveVisualizer });
 
-  // One report each time the audio starts; not again when a running source swaps its stream.
-  useEffect(() => {
-    if (running) reportUsage({ visualizer: activeVisualizer, source: sourceRef.current, trigger: 'start', shuffle: shuffleEnabled });
-  }, [running]);
+  function changeShuffle(enabled: boolean) {
+    if (!enabled) {
+      setShufflePool([]);
+    } else if (shufflePool.length && !shufflePool.includes(activeVisualizer)) {
+      setActiveVisualizer(shufflePool[0]);
+    }
+    setShuffleEnabled(enabled);
+  }
 
+  // File and radio sessions can be loading or blocked. Wait for the first playing event.
+  const { startedSource } = sources;
   useEffect(() => {
-    const sendspinParam = new URLSearchParams(window.location.search).get('sendspin');
-    if (sendspinParam) {
-      setSendspinUrl(sendspinParam);
-      setShowSendspinDialog(true);
-    }
-    // development / evaluation only: ?testAudio=<url>[&testAudioStart=<s>]
-    const test = testAudioParams();
-    if (test) {
-      startTestAudio(test.url, test.start)
-        .then(t => {
-          sourceRef.current = 'test';
-          (window as unknown as { __voltvizTestAudio?: HTMLMediaElement }).__voltvizTestAudio = t.element;
-          setTestAudio(t);
-        })
-        .catch(err => setError(errorMessage(err, 'Failed to start the test audio')));
-    }
-  }, []);
+    if (startedSource) reportUsage({ visualizer: activeVisualizer, source: startedSource, trigger: 'start', shuffle: shuffleEnabled });
+  }, [startedSource, player]);
 
   useEffect(() => {
     // Allow layout to settle, then notify listeners of the size change
@@ -84,89 +90,48 @@ export default function App() {
     return () => cancelAnimationFrame(id);
   }, [showControls]);
 
-  const startMicrophone = async () => {
-    sendspin.disconnect();
-    try {
-      const micStream = await captureMicrophone();
-      sourceRef.current = 'microphone';
-      setStream(micStream);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err, 'Failed to access microphone'));
-    }
-  };
-
-  const startSystemAudio = async () => {
-    sendspin.disconnect();
-    try {
-      let displayStream: MediaStream | null = null;
-      displayStream = await captureSystemAudio(() => stopStream(displayStream));
-      sourceRef.current = 'system';
-      setStream(displayStream);
-      setError(null);
-    } catch (err) {
-      setError(errorMessage(err, 'Failed to access system audio'));
-    }
-  };
-
-  const stopStream = (currentStream: MediaStream | null = stream) => {
-    sendspin.disconnect();
-    if (currentStream) {
-      currentStream.getTracks().forEach(track => track.stop());
-      setStream(null);
-    }
-    if (testAudio) {
-      testAudio.stop();
-      setTestAudio(null);
-    }
-  };
-
   return (
-    <div className={skin.root}>
-      {/* Atmospheric background */}
-      {!running && skin.atmosphericBg && (
-        <div className="absolute inset-0 z-0 opacity-40 pointer-events-none">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-purple-600 rounded-full mix-blend-screen filter blur-[128px] animate-pulse" style={{ animationDuration: '4s' }}></div>
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-blue-600 rounded-full mix-blend-screen filter blur-[128px] animate-pulse" style={{ animationDuration: '7s' }}></div>
-        </div>
-      )}
-
+    <div className={skin.root} onDragOver={e => {
+      if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+    }} onDrop={e => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      const file = e.dataTransfer.files[0];
+      if (file && !dialog && !showPicker && !showSettings && !file.type.startsWith('image/')) void sources.openFile(file);
+    }}>
       <div className="relative z-10 flex-1 flex flex-col">
         {showControls && (
           <Header
             skin={skin}
-            stream={running}
+            current={session?.source}
             activeVisualizer={activeVisualizer}
+            shuffleEnabled={shuffleEnabled}
             showSettings={showSettings}
             setShowPicker={setShowPicker}
             setShowSettings={setShowSettings}
             setShowControls={setShowControls}
-            setShowSendspinDialog={setShowSendspinDialog}
-            startMicrophone={startMicrophone}
-            startSystemAudio={startSystemAudio}
-            stopStream={() => stopStream()}
+            changeSource={() => { setShowSettings(false); setError(null); setDialog('sources'); }}
+            stopStream={stop}
           />
         )}
 
         <main className={skin.body}>
+          {!running && skin.atmosphericBg && <VinylBackground covered={!!dialog || showPicker}/>}
           {!running ? (
-            <div className="text-center max-w-md space-y-6 animate-in fade-in zoom-in duration-700 p-6">
-              <div className={skin.heroIcon}>
-                <MonitorUp size={40} className={skin.heroIconColor} />
-              </div>
-              <h2 className={skin.heroTitle}>Visualize Your Sound</h2>
-              <p className={skin.heroText}>
-                Select an audio source above to begin. For system audio, choose "Share Tab" or "Share Screen" and ensure <strong className={skin.heroStrong}>Share audio</strong> is checked.
-              </p>
-            </div>
+            <SourceChooser skin={skin} onFile={sources.openFile} onChoose={choose} onClose={close} stop={stop}/>
           ) : (
             <div className="w-full h-full absolute inset-0">
               {audio && (
                 <VisualizerStage
                   host={audio.host}
                   visualizer={activeVisualizer}
+                  shots={shots}
+                  onCameraReady={(id, views) => {
+                    cameraReady(id, views);
+                    player?.startPrepared();
+                  }}
                   settings={settings}
-                  metadata={sendspin.state.metadata}
+                  metadata={visualizerMetadata}
                   transition={transitionMode}
                   showControls={showControls}
                 />
@@ -177,7 +142,7 @@ export default function App() {
           {!showControls && running && (
             <button
               onClick={() => setShowControls(true)}
-              className="absolute top-3 right-3 md:top-6 md:right-6 p-3 rounded-full bg-black/40 hover:bg-black/60 backdrop-blur-md border border-white/10 text-white/50 hover:text-white transition-all cursor-pointer z-50 group"
+              className="absolute top-3 right-3 md:top-6 md:right-6 p-3 rounded-full bg-black/40 backdrop-blur-md border border-white/10 text-white/50 opacity-70 hover:opacity-100 focus-visible:opacity-100 hover:bg-black/60 focus-visible:bg-black/60 hover:text-white focus-visible:text-white transition-all cursor-pointer z-50 group"
               title="Show UI"
             >
               <Minimize size={20} className="group-hover:scale-90 transition-transform" />
@@ -192,8 +157,17 @@ export default function App() {
             setShowSettings={setShowSettings}
             settings={settings}
             setSettings={setSettings}
+            sendspinArtwork={sendspinArtwork}
+            setSendspinArtwork={setSendspinArtwork}
+            cameraViews={audio ? cameraViews : []}
+            shot={shot}
+            setShot={setShot}
+            holdCurrentShot={() => {
+              const current = audio?.host.currentShot(activeVisualizer);
+              if (current) setShot(current);
+            }}
             shuffleEnabled={shuffleEnabled}
-            setShuffleEnabled={setShuffleEnabled}
+            setShuffleEnabled={changeShuffle}
             shuffleInterval={shuffleInterval}
             setShuffleInterval={setShuffleInterval}
             shufflePool={shufflePool}
@@ -206,15 +180,29 @@ export default function App() {
             musicStyle={musicStyle}
             setMusicStyle={setMusicStyle}
             engine={audio?.engine ?? null}
-            bottomInset={sendspin.state.active}
+            bottomInset={sendspin.state.active || !!player}
+            visualDelayMs={visualDelayMs}
+            setVisualDelayMs={setVisualDelayMs}
+            prepared={sources.prepared}
           />
 
-          <div className={skin.versionLabel}>
-            v{appVersion}
-          </div>
+          {showControls && <div className={skin.versionLabel}>v{appVersion}</div>}
         </main>
       </div>
 
+      {player && showControls && <PlayerBar player={player} skin={skin} prepared={sources.prepared} stop={stop}
+        onSeek={() => audio?.engine.notifySongChange()}/>}
+      {dialog === 'sources' && running && <SourceChooser skin={skin} onFile={sources.openFile} current={session.source} onChoose={choose} onClose={close} stop={stop}/>}
+      {dialog === 'radio' && <RadioDialog skin={skin} onClose={close} onPlay={sources.playStation}/>}
+      {dialog === 'file' && <ModalDialog skin={skin} panelClassName={skin.dialog} labelledBy="preparing" onClose={close}>
+        <div className={skin.dialogHeader}>
+          <h3 id="preparing" className={skin.dialogTitle}>Preparing music</h3>
+          <button onClick={close} className={skin.dialogClose} aria-label="Cancel"><X size={18}/></button>
+        </div>
+        <p className={skin.dialogText}>Finding beats and drum hits on this device. Your file stays private.</p>
+        <progress aria-label="Analyzing music" className="w-full" value={sources.progress || undefined} max={1}/>
+        <button className={skin.dialogButtonSecondary} onClick={sources.playFile}>Play now with live analysis</button>
+      </ModalDialog>}
       {sendspin.state.active && showControls && (
         <SendspinBar
           skin={skin}
@@ -227,7 +215,7 @@ export default function App() {
         />
       )}
 
-      {error && (
+      {error && dialog !== 'sendspin' && (
         <div className={skin.errorBanner}>
           <span>{error}</span>
           <button onClick={() => setError(null)} className="text-red-300 hover:text-white transition-colors cursor-pointer flex-shrink-0">
@@ -241,27 +229,33 @@ export default function App() {
           active={activeVisualizer}
           skin={skin}
           shufflePool={shufflePool}
+          shuffleEnabled={shuffleEnabled}
+          shuffleInterval={shuffleInterval}
+          onShuffleInterval={setShuffleInterval}
+          onShuffle={changeShuffle}
           onTogglePool={(id) => setShufflePool(pool =>
             pool.includes(id) ? pool.filter(p => p !== id) : [...pool, id]
           )}
           onClose={() => setShowPicker(false)}
           onSelect={(id) => {
             setActiveVisualizer(id);
-            if (running && id !== activeVisualizer) {
-              reportUsage({ visualizer: id, source: sourceRef.current, trigger: 'select', shuffle: shuffleEnabled });
+            if (startedSource && id !== activeVisualizer) {
+              reportUsage({ visualizer: id, source: startedSource, trigger: 'select', shuffle: shuffleEnabled });
             }
           }}
         />
       )}
 
-      {showSendspinDialog && (
+      {dialog === 'sendspin' && (
         <SendspinDialog
           skin={skin}
-          setShowSendspinDialog={setShowSendspinDialog}
-          sendspinUrl={sendspinUrl}
-          setSendspinUrl={setSendspinUrl}
+          setShowSendspinDialog={close}
+          sendspinUrl={sources.sendspinUrl}
+          setSendspinUrl={sources.setSendspinUrl}
+          sendspinReady={sendspin.ready}
           sendspinConnecting={sendspin.connecting}
-          startSendspin={() => sendspin.connect(sendspinUrl)}
+          startSendspin={sources.connect}
+          error={error}
         />
       )}
     </div>

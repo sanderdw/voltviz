@@ -8,7 +8,7 @@
  * Sendspin server connected) and a visualizer picked while it runs. Page loads and shuffle steps
  * are not, so crawlers and link previews never produce a report.
  */
-export type AudioSource = 'microphone' | 'system' | 'sendspin' | 'test';
+export type AudioSource = 'microphone' | 'system' | 'sendspin' | 'file' | 'radio' | 'test';
 
 export interface Usage {
   visualizer: string;

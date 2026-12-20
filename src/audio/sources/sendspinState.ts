@@ -48,13 +48,20 @@ export const initialSendspinState: SendspinState = {
 
 export const SENDSPIN_RECONNECT_ATTEMPTS = 10;
 
+/** Bare server names default to HTTPS. Keep explicit schemes and add-on proxy paths. */
+export function normalizeSendspinUrl(input: string): string {
+  const url = input.trim();
+  if (!url || /^(?:[a-z][a-z\d+.-]*:\/\/|\.{0,2}\/)/i.test(url)) return url;
+  return `https://${url}`;
+}
+
 /**
  * The WebSocket URL of a Sendspin server, from what people enter or the Home Assistant add-on
  * configures: an http(s) or ws(s) URL, or a path relative to the page (`./sendspin-proxy/`).
  * The endpoint is `/sendspin` below the given path, unless the path already ends with it.
  */
 export function sendspinWebSocketUrl(serverUrl: string, pageUrl: string): string {
-  const url = new URL(serverUrl.trim(), pageUrl);
+  const url = new URL(normalizeSendspinUrl(serverUrl), pageUrl);
   const secure = url.protocol === 'https:' || url.protocol === 'wss:';
   const path = url.pathname.replace(/\/+$/, '');
   return `${secure ? 'wss:' : 'ws:'}//${url.host}${path.endsWith('/sendspin') ? path : `${path}/sendspin`}`;

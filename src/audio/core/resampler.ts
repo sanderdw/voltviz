@@ -30,8 +30,7 @@ export class Resampler {
   /** Absolute input sample index currently stored at buf[0]. */
   private bufStart: number;
   private writeIdx: number;
-  // Common Web Audio rates need just 1 (44.1 kHz) or 147 (48 kHz)
-  // distinct fractional delays. Store all kernels flat for contiguous MAC loops.
+  // Store kernels for common rational sample-rate ratios flat for contiguous MAC loops.
   private readonly phases: number;
   private readonly flatKernels: Float64Array;
   private readonly wholeStep: number;
@@ -68,7 +67,11 @@ export class Resampler {
     this.bufStart = -(this.half - 1);
     this.writeIdx = this.half - 1;
 
-    const phases = outRate !== 22050 ? 0 : inRate === 48000 ? 147 : inRate === 44100 ? 1 : 0;
+    // The fractional input position repeats every outRate / gcd(inRate, outRate) samples.
+    let a = inRate, b = outRate;
+    while (b) [a, b] = [b, a % b];
+    const period = outRate / a;
+    const phases = period <= 320 ? period : 0;
     this.phases = phases;
     const phaseStep = Math.round(this.step * phases);
     this.wholeStep = phases > 0 ? Math.floor(phaseStep / phases) : 0;

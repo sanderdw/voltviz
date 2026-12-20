@@ -1,5 +1,43 @@
 import { test, expect } from '@playwright/test';
 
+test('Sendspin loads on selection and a failed download leaves the other sources usable', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/src/audio/sources/sendspin.ts*', route => {
+    requests++;
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Radio', exact: true }).click();
+  await page.keyboard.press('Escape');
+  expect(requests).toBe(0);
+  await page.getByRole('button', { name: 'Sendspin', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not load Sendspin');
+  expect(requests).toBe(1);
+  await page.getByRole('button', { name: 'Use demo server' }).click();
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Radio', exact: true }).click();
+  await expect(page.getByLabel('Stream or playlist URL')).toBeVisible();
+});
+
+for (const path of ['/', '/api/hassio_ingress/token/']) {
+  test(`Sendspin keeps the add-on proxy relative to ${path}`, async ({ page }) => {
+    // The add-on redirects here for both direct access and Home Assistant ingress.
+    let endpoint: string | undefined;
+    await page.routeWebSocket(/\/sendspin$/, socket => {
+      endpoint = socket.url();
+    });
+    await page.goto(`${path}?sendspin=./sendspin-proxy/`);
+    const input = page.getByRole('dialog').getByRole('textbox');
+    await expect(input).toHaveValue('./sendspin-proxy/');
+    await input.press('Tab');
+    await expect(input).toHaveValue('./sendspin-proxy/');
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    const host = new URL(page.url()).host;
+    await expect.poll(() => endpoint).toBe(`ws://${host}${path}sendspin-proxy/sendspin`);
+  });
+}
+
 test.describe('VoltViz – landing page (no stream)', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -15,8 +53,8 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(heading).toContainText('Music Visualizer');
   });
 
-  test('shows landing tagline', async ({ page }) => {
-    await expect(page.getByRole('heading', { name: 'Visualize Your Sound' })).toBeVisible();
+  test('shows source chooser', async ({ page }) => {
+    await expect(page.getByRole('heading', { name: 'Choose an audio source' })).toBeVisible();
   });
 
   test('Microphone button is visible and enabled', async ({ page }) => {
@@ -54,7 +92,7 @@ test.describe('VoltViz – landing page (no stream)', () => {
 
   test('works on a phone without a small-screen warning', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByRole('heading', { name: 'Visualize Your Sound' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Choose an audio source' })).toBeVisible();
     await expect(page.getByText('Small screens are not supported')).toHaveCount(0);
   });
 
@@ -70,6 +108,17 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(page.getByPlaceholder('http://homeassistant.local:8927')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Connect' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  });
+
+  test('Sendspin adds HTTPS to a bare hostname and preserves explicit HTTP', async ({ page }) => {
+    await page.getByRole('button', { name: 'Sendspin' }).click();
+    const input = page.getByRole('dialog').getByRole('textbox');
+    await input.fill('sendspin-demo.voltviz.com');
+    await input.press('Tab');
+    await expect(input).toHaveValue('https://sendspin-demo.voltviz.com');
+    await input.fill('http://homeassistant.local:8927');
+    await input.press('Tab');
+    await expect(input).toHaveValue('http://homeassistant.local:8927');
   });
 
   test('Sendspin dialog closes on Cancel', async ({ page }) => {
@@ -97,8 +146,11 @@ test.describe('VoltViz – landing page (no stream)', () => {
     await expect(link).toHaveAttribute('href', 'https://github.com/sanderdw/voltviz');
   });
 
-  test('visualizer picker is not shown before audio starts', async ({ page }) => {
-    await expect(page.getByTestId('visualizer-picker-open')).not.toBeVisible();
+  test('visualizer can be chosen before audio starts', async ({ page }) => {
+    await expect(page.getByTestId('visualizer-picker-open')).toBeVisible();
+    await page.getByTestId('visualizer-picker-open').click();
+    await page.getByTestId('viz-card-bars').click();
+    await expect(page.getByTestId('visualizer-picker-open')).toContainText('Bars');
   });
 
   test('Settings panel is hidden on load', async ({ page }) => {

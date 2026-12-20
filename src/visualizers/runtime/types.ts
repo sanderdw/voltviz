@@ -30,8 +30,17 @@ export interface FrameContext {
   dpr: number;
 }
 
+/** A renderer's named views. A null selection hands cuts back to its own director. */
+export interface CameraControl {
+  readonly views: readonly string[];
+  readonly current: string;
+  select(view: string | null): void;
+}
+
 export interface VisualizerInstance {
   frame(f: FrameContext): void;
+  /** Omit for visualizers with a single camera or no camera. */
+  camera?: CameraControl;
   /** CSS size of the container changed (also called once right after mount). */
   resize?(width: number, height: number, dpr: number): void;
   /** Track metadata changed (optional; it is also passed every frame). */

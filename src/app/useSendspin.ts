@@ -3,7 +3,6 @@
  * API that comes with it inside the Home Assistant add-on, and the commands of the Sendspin bar.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SendspinController } from '../audio/sources/sendspin';
 import { initialSendspinState, trackKey, type ControllerCommand, type ControllerCommands, type SendspinSession, type SendspinState } from '../audio/sources/sendspinState';
 import type { MusicAssistantApi } from '../audio/sources/musicAssistant';
 import { removeUrlParam } from './useAppState';
@@ -17,7 +16,8 @@ interface SendspinEvents {
   onActivated(): void;
 }
 
-export function useSendspin(events: SendspinEvents) {
+export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
+  const [client, setClient] = useState<typeof import('../audio/sources/sendspin') | null>(null);
   const [state, setState] = useState<SendspinState>(initialSendspinState);
   const [connecting, setConnecting] = useState(false);
   // Music Assistant's API, only inside the Home Assistant add-on
@@ -28,6 +28,18 @@ export function useSendspin(events: SendspinEvents) {
   eventsRef.current = events;
 
   const update = useCallback((patch: Partial<SendspinState>) => setState(prev => ({ ...prev, ...patch })), []);
+
+  // Load before Connect so the SDK can unlock audio in the click handler on mobile.
+  useEffect(() => {
+    if (!dialogOpen || client) return;
+    let active = true;
+    import('../audio/sources/sendspin').then(module => {
+      if (active) setClient(module);
+    }, () => {
+      if (active) eventsRef.current.onError('Could not load Sendspin. Check your connection and reload VoltViz.');
+    });
+    return () => { active = false; };
+  }, [dialogOpen, client]);
 
   // development / tests only: window.__voltvizSendspin drives the Sendspin bar without a server
   useEffect(() => {
@@ -41,6 +53,12 @@ export function useSendspin(events: SendspinEvents) {
       cancelled = true;
       dispose?.();
     };
+  }, []);
+
+  useEffect(() => () => {
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    session?.cleanup();
   }, []);
 
   const reset = () => {
@@ -58,12 +76,13 @@ export function useSendspin(events: SendspinEvents) {
   };
 
   const connect = async (serverUrl: string) => {
-    const controller = new SendspinController({
-      onStream: stream => eventsRef.current.onStream(stream),
-      onState: update,
-      onError: message => eventsRef.current.onError(message),
-      onConnecting: setConnecting,
-      onActivated: () => eventsRef.current.onActivated(),
+    if (!client) return;
+    const controller = new client.SendspinController({
+      onStream: stream => { if (sessionRef.current === controller) eventsRef.current.onStream(stream); },
+      onState: patch => { if (sessionRef.current === controller) update(patch); },
+      onError: message => { if (sessionRef.current === controller) eventsRef.current.onError(message); },
+      onConnecting: value => { if (sessionRef.current === controller) setConnecting(value); },
+      onActivated: () => { if (sessionRef.current === controller) eventsRef.current.onActivated(); },
       onClosed: () => {
         // A newer source (or controller) has already taken over: leave its stream alone
         if (sessionRef.current !== controller) return;
@@ -98,7 +117,7 @@ export function useSendspin(events: SendspinEvents) {
   }, [state.metadata, ma, maStatus]);
   const shown = useMemo(() => (metadata === state.metadata ? state : { ...state, metadata }), [state, metadata]);
 
-  return { state: shown, connecting, ma, connect, disconnect, command, seek, getProgress, update };
+  return { state: shown, ready: !!client, connecting, ma, connect, disconnect, command, seek, getProgress, update };
 }
 
 /**

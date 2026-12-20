@@ -328,7 +328,7 @@ const ParticlesStream: VisualizerFactory = ({ container, width, height, dpr, met
     }
     const next = new Image();
     img = next;
-    next.crossOrigin = 'Anonymous';
+    next.crossOrigin = 'anonymous';
     next.onload = () => processImageIntoLayers(next, src);
     next.onerror = () => handleImageFailure(src);
     next.src = src;

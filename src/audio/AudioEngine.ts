@@ -10,6 +10,8 @@
  * analysis detected a kick or snare on the tracked beat grid (~15-25 ms after the hit). The
  * tempo only filters which hits count; when the drums stop, the beats stop.
  */
+import type { Player } from './sources/player';
+import type { Passage, TimelineCursor } from './offline';
 import type { AnalyzerEvent, AnalyzerState } from './core/Analyzer';
 import { DEFAULT_STYLE } from './core/styles';
 import { AnalyserPool } from './host/analyserPool';
@@ -40,6 +42,9 @@ export class AudioEngine {
   private readonly source: AudioNode;
   /** A captured stream was heard before it reached us; a media element is heard through our output. */
   private readonly captured: boolean;
+  private readonly player?: Player;
+  private passage: Passage | null = null;
+  private cursor?: TimelineCursor;
   private readonly gainNode: GainNode;
   private readonly pool: AnalyserPool;
   private host: AnalysisHost | null = null;
@@ -81,7 +86,8 @@ export class AudioEngine {
   };
   private currentGain = 1;
 
-  private constructor(ctx: AudioContext, source: AudioNode, captured: boolean, options: EngineOptions) {
+  private constructor(ctx: AudioContext, source: AudioNode, captured: boolean, options: EngineOptions, player?: Player) {
+    this.player = player;
     this.context = ctx;
     this.source = source;
     this.captured = captured;
@@ -94,12 +100,15 @@ export class AudioEngine {
   /** Create an engine for a source. Call from a user gesture where possible (autoplay policy). */
   static async create(input: AudioInput, options: EngineOptions): Promise<AudioEngine> {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx({ latencyHint: 'interactive' });
-    const source = input.kind === 'stream' ? ctx.createMediaStreamSource(input.stream) : ctx.createMediaElementSource(input.element);
+    const player = input.kind === 'player' ? input.player : undefined;
+    const ctx = player?.context ?? new Ctx({ latencyHint: 'interactive' });
+    const source = input.kind === 'player' ? input.player.bus.connect(ctx.createGain())
+      : input.kind === 'stream' ? ctx.createMediaStreamSource(input.stream) : ctx.createMediaElementSource(input.element);
     // a media element routed into the graph is only audible through the destination
     if (input.kind === 'element') source.connect(ctx.destination);
-    const engine = new AudioEngine(ctx, source, input.kind === 'stream', options);
-    await engine.startHost();
+    const engine = new AudioEngine(ctx, source, input.kind === 'stream', options, player);
+    try { await engine.startHost(); }
+    catch (error) { engine.dispose(); throw error; }
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
       // Stricter autoplay policies only allow resuming inside a user gesture.
@@ -122,10 +131,10 @@ export class AudioEngine {
         host = await createWorkletHost(this.context, workletUrl, this.options.neural, this.style, onMessage, this.historyEnabled);
       } catch (err) {
         console.warn('VoltViz: AudioWorklet unavailable, using ScriptProcessor fallback', err);
-        host = createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage, this.historyEnabled);
+        host = await createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage, this.historyEnabled);
       }
     } else {
-      host = createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage, this.historyEnabled);
+      host = await createScriptProcessorHost(this.context, this.options.neural, this.style, onMessage, this.historyEnabled);
     }
     if (this.disposed) {
       host.dispose();
@@ -251,7 +260,34 @@ export class AudioEngine {
     const dt = this.frameStamp < 0 ? 1 / 60 : Math.min(0.1, Math.max(0, (now - this.frameStamp) / 1000));
     this.frameStamp = now;
     this.pool.nextFrame();
-    const ctxNow = this.audibleContextTime(now);
+    const audible = this.audibleContextTime(now);
+    const delay = (this.options.visualDelayMs ?? 0) / 1000;
+    const player = this.player;
+    const cursor = !this.options.neural && player?.timeline?.map.profile.style === this.style ? player.timeline : undefined;
+    const passage = cursor ? player!.passage : null;
+    if (cursor !== this.cursor || passage !== this.passage) {
+      this.cursor = cursor;
+      this.passage = passage;
+      cursor?.reset(passage);
+      this.lastBeatAt = -Infinity;
+      this.beatCount = 0;
+      this.barBeat = 3;
+      for (const onset of Object.values(this.onsetState)) {
+        onset.at = -Infinity;
+        onset.strength = 0;
+      }
+      this.queue.length = 0;
+    }
+    // A live detector cannot look ahead. An advance only changes delivery of queued
+    // events, never their age (otherwise a large advance expires new events).
+    // The original file can stall or seek independently of the Web Audio clock.
+    // Read its current position each frame and account for audio still queued at the output.
+    const ctxNow = passage ? player!.position + (audible - this.context.currentTime) - delay : audible - Math.max(0, delay);
+    const frameLead = frameEventLead(this.captured, dt) + (passage ? 0 : Math.max(0, -delay));
+    // Prepared events are in track seconds. Keep the live level/spectrum path, but never
+    // deliver the live detector's copy of an already scheduled hit.
+    if (cursor) this.queue.length = 0;
+    const pulse = cursor?.read(ctxNow, frameLead, this.queue);
     const st = this.state;
 
     // Auto Gain: follow the analysis' suggestion smoothly, or return to unity.
@@ -262,21 +298,19 @@ export class AudioEngine {
     }
 
     // --- beats and onsets ------------------------------------------------------------------
-    // Everything the analysis heard, in the first frame in which it is audible: onsets, and
-    // hits (a kick or snare on the beat grid), which fire the beat. Nothing is predicted.
+    // Deliver detected hits and onsets once, on the selected playback clock.
     let keep = 0;
     let hitStrength = 0;
     let isBeat = false;
     let hitBar = -1;
     let accent = 0;
-    const frameLead = frameEventLead(this.captured, dt);
     const deliverUntil = ctxNow + frameLead;
     this.onsetState.kick.fresh = false;
     this.onsetState.snare.fresh = false;
     this.onsetState.hat.fresh = false;
     for (let i = 0; i < this.queue.length; i++) {
       const e = this.queue[i];
-      const at = e.time + this.ctxOffset;
+      const at = cursor ? e.time : e.time + this.ctxOffset;
       if (at < ctxNow - EVENT_MAX_AGE) continue;
       if (at > deliverUntil) {
         if (at < ctxNow + 2) this.queue[keep++] = e;
@@ -302,8 +336,9 @@ export class AudioEngine {
     // The pulse is what beat effects follow: every tracked beat, or every other one on a
     // half-time pulse. period/bpm describe the pulse; tempo is the tracked tempo; phase runs
     // from the last heard beat.
-    const divisor = st && st.pulseDivisor > 0 ? st.pulseDivisor : 1;
-    const period = st && st.pulsePeriod > 0 ? st.pulsePeriod : 0;
+    const timing = pulse ?? st;
+    const divisor = timing?.pulseDivisor || 1;
+    const period = timing?.pulsePeriod || 0;
     const sinceBeat = Math.max(0, ctxNow - this.lastBeatAt);
     const phase = period > 0 ? Math.min(1, sinceBeat / period) : 0;
     // Bar position: from the AI downbeats when known (0 = the "1"), else counting beats.
@@ -318,11 +353,11 @@ export class AudioEngine {
       barBeat: this.barBeat,
       barKnown,
       downbeat: isBeat && barKnown && this.barBeat === 0,
-      bpm: st ? st.bpm / divisor : 0,
-      tempo: st?.bpm ?? 0,
+      bpm: timing ? timing.bpm / divisor : 0,
+      tempo: timing?.bpm ?? 0,
       divisor,
-      confidence: isBeat ? this.beatConfidence : st && !st.silent ? st.confidence : 0,
-      strength: isBeat ? hitStrength : st && !st.silent ? st.beatStrength : 0,
+      confidence: isBeat ? this.beatConfidence : pulse ? pulse.confidence : st && !st.silent ? st.confidence : 0,
+      strength: isBeat ? hitStrength : pulse ? pulse.beatStrength : st && !st.silent ? st.beatStrength : 0,
       accent: isBeat ? 0 : accent,
       phase,
       sinceBeat,
@@ -337,6 +372,10 @@ export class AudioEngine {
     };
 
     const pool = this.pool;
+    // A prepared event can precede the live audio or follow its decay. Visualizers
+    // gate beat and drum effects on frame.silent, so keep the delivery frame active.
+    const preparedHit = cursor && (isBeat || accent > 0 || this.onsetState.kick.fresh
+      || this.onsetState.snare.fresh || this.onsetState.hat.fresh);
     const sampleRate = this.context.sampleRate;
     let bandsCache: Bands | null = null;
     let levelCache: { rms: number; peak: number } | null = null;
@@ -368,7 +407,7 @@ export class AudioEngine {
       },
       beat,
       onsets: { kick: onset('kick'), snare: onset('snare'), hat: onset('hat') },
-      silent: st ? st.silent : true,
+      silent: !preparedHit && (st?.silent ?? true),
       style: this.style,
       gain: this.currentGain,
       autoGain: this.options.autoGain,
@@ -401,7 +440,8 @@ export class AudioEngine {
     this.pool.dispose();
     try { this.source.disconnect(); } catch { /* already disconnected */ }
     this.gainNode.disconnect();
-    if (this.context.state !== 'closed') this.context.close().catch(() => {});
+    if (this.player) this.player.bus.disconnect(this.source);
+    else if (this.context.state !== 'closed') this.context.close().catch(() => {});
   }
 }
 

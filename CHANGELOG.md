@@ -1,5 +1,50 @@
 # Changelog
 
+## [Unreleased]
+
+## [0.50.0] - 2026-12-20
+
+### Audio and playback
+- Choose **System Audio**, **Sendspin**, **Local File**, **Radio** or **Microphone**. You can pick a visualizer before playback and switch sources without losing your scene or settings.
+- **Local File** prepares beat and drum timings on your device. Seek with the waveform, fine-tune sync in **Settings → Visual timing**, or skip preparation and play with live analysis.
+- VoltViz plays the original file and analyzes longer tracks in small chunks to reduce memory use. The Sendspin client loads only when you open its connection dialog.
+- **Radio** plays direct streams and stations from M3U and PLS playlists. Save stations by name and rename them on this device.
+- Collapse the Local File, Radio or Sendspin player to a tab showing the current track or station.
+- **Sendspin** now assumes HTTPS for bare server names. The new artwork setting lets you turn off cover art in visualizers while keeping it in the player.
+
+### Interface
+- The Modern skin uses Plus Jakarta Sans and a softly blurred, animated vinyl record behind the source chooser. You can pause the record, and it stays still with reduced motion enabled.
+- The playback header keeps VoltViz visible on phones and groups the source button with the visualizer picker. **Hide UI** also hides the version number.
+- Select two or more visualizers in the picker, choose an interval and select **Start shuffle**. **Stop shuffle** clears the selection and leaves the current scene playing.
+- **Camera view** lets you hold an angle or return to automatic cuts. VoltViz remembers each scene’s view as you switch or shuffle.
+
+### Visualizers added or updated since 0.39.1
+- Seven new scenes join the picker — **Smoke Rings**, **Fault Cathedral**, **Eclipse Rings**, **Pendulum Wave**, **Prism Bloom**, **Arc Loom** and **Hex Tide**.
+- **Cymatics Sand Plate** adds a tongue drum, vinyl record and glass radio dial. **Kintsugi** can display album art beneath the gold repairs.
+- **Tesla Coil** keeps its selected flash colour through drops. The default stays blue-violet.
+- **Kinetic Pin-Mirrors**, **Caustics Pool**, **Murmuration**, **Lamp Theatre**, **Pulsar**, **Cyber City**, **Defqon Mainstage**, **Fluid Smoke**, **Cyber Grid Canvas**, **Circular**, **Tunnel** and **Cosmic Particles** now let you choose camera angles.
+- **Fireworks Show** adds reflections over water. **Disney Drone Show** cycles through seven formations.
+- **Moss Ball**, **Trails Stream**, **Inside Quantum**, **Anunaki Sphere** and **3D Equalizer** respond more clearly to the beat and spectrum.
+- **Sheet Music** uses two staves, **Sungalizer** adds peak hold and **Hex Globe** reveals more coastline. The maps are now named **Dutch Grid** and **Dutch Grid Classic**.
+- **Blur Image**, **Background Image**, **Glitch Background**, **Vinyl**, **Halftone Pulse** and **Particles Stream** handle missing or changing album art more reliably.
+
+## [0.42.0] - 2026-12-20
+
+### Added
+- [**Smoke Rings**](https://voltviz.com/?viz=smokerings) sends curling rings through four moving spotlights above black glass. The beams meet on a drop. Try a [close view of the lights](https://voltviz.com/?viz=smokerings&shot=fixture) or the [sunlit turbine hall](https://voltviz.com/?viz=smokerings&scene=hall).
+- [**Fault Cathedral**](https://voltviz.com/?viz=faultcathedral) opens 32 hinged limestone slabs to the music. Sunbeams sweep through falling dust and across the nave. A drop pulls the wall apart and floods the hall with light.
+- [**Eclipse Rings**](https://voltviz.com/?viz=eclipserings) spins five illuminated hoops around a mirrored sphere. Two moving lights sweep across the rings as they line up for an eclipse.
+- [**Pendulum Wave**](https://voltviz.com/?viz=pendulumwave) sends each drum hit down a row of 25 chrome pendulums. Their beams swing independently and converge on the drop.
+- [**Prism Bloom**](https://voltviz.com/?viz=prismbloom) opens 42 frosted glass petals in three layers. A pulse of light travels from the centre to each tip.
+- **Settings → Sendspin artwork** turns cover art on or off across all visualizers. Artwork is on by default. Turning it off keeps the cover in the player and preserves uploaded images. Shared links remember the choice.
+- **Settings → Camera view** offers **Auto**, a choice of named views and **Hold current view** in every visualizer with multiple angles. The app remembers your choice for each visualizer while you switch or shuffle. Shared links include the selected view.
+
+### Changed
+- [**Kintsugi**](https://voltviz.com/?viz=kintsugi) prints the current Sendspin cover across the entire plate, beneath the glossy glaze and gold repairs. Without artwork, the original ceramic surface returns.
+- Updated Lucide icons, Playwright, React types, Knip, TypeScript, Vite and their dependencies.
+- **Sendspin** defaults to HTTPS when you enter a bare server name such as `sendspin-demo.voltviz.com`. Explicit HTTP and WebSocket addresses still work.
+- **Cymatics Sand Plate** keeps its spruce violin top and adds a hammered brass tongue drum, a vinyl record and a glass radio dial in place of the three plain plates. Snares strike alternating drum tongues, the record label shows available Sendspin cover art and the tuning needle follows the strongest note.
+
 ## [0.40.1] - 2026-12-19
 
 ### Added

@@ -17,6 +17,7 @@
  * URL parameters: look=traffic|lockdown|eq|scope, shot=front|angle|close,
  * palette=cyber|ice|toxic, back=0 (no back lattice), hold=1 (no look / shot changes).
  */
+import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target } from '../lib/webgl2';
@@ -426,12 +427,13 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
   // --- URL parameters
   const params = new URLSearchParams(window.location.search);
   const lookParam = params.get('look') as Look | null;
-  const shotParam = params.get('shot') as Shot | null;
   const palette = PALETTES[params.get('palette') ?? ''] ?? PALETTES.cyber;
   const hold = params.get('hold') === '1';
   const showBack = params.get('back') !== '0';
   const lockedLook = lookParam && LOOKS.includes(lookParam) ? lookParam : null;
-  const lockedShot = shotParam && SHOTS.includes(shotParam) ? shotParam : null;
+  const views = createCamera(SHOTS, params.get('shot'), () => shot, (_, name) => {
+    if (name) shot = name;
+  });
 
   // --- screen targets
   let W = 2, H = 2, aspect = 16 / 9;
@@ -526,7 +528,7 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
     if (vis.y1 - vis.y0 < 2) { vis.y0 = Math.max(0, vis.y0 - 1); vis.y1 = Math.min(R, vis.y1 + 1); }
   }
 
-  let shot: Shot = lockedShot ?? 'front';
+  let shot: Shot = views.held ?? 'front';
   let shotSide = 1, drift = Math.random() * 100;
 
   function placeCamera(kick: number) {
@@ -695,8 +697,7 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
     }
   }
 
-  function nextLook(calm: boolean) {
-    if (lockedLook) return;
+  function changeLook(calm: boolean) {
     const bassy = bassS > midS * 1.1;
     let pool: Look[];
     if (calm) pool = ['scope', 'eq'];
@@ -706,9 +707,14 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
     pool = pool.filter(l => l !== look);
     if (!pool.length) pool = LOOKS.filter(l => l !== look);
     look = pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function advanceScene(calm: boolean) {
+    // Holding a wall pattern must still allow the camera to cut in Auto.
+    if (!lockedLook) changeLook(calm);
     lookTime = 0;
     strongCount = 0;
-    if (!lockedShot && Math.random() < 0.7) {
+    if (!views.held && Math.random() < 0.7) {
       const opts: Shot[] = look === 'scope' || look === 'eq' ? ['front', 'front', 'angle', 'close'] : ['front', 'angle', 'angle', 'close'];
       const pick = opts.filter(s => s !== shot);
       shot = pick[Math.floor(Math.random() * pick.length)];
@@ -723,6 +729,7 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
   };
 
   return app.instance({
+    camera: views,
     resize: build,
 
     frame({ audio, settings, dt, time }) {
@@ -788,7 +795,7 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
         if ((strong && dropWait > beatLen * 0.6) || dropWait > 1.2) {
           dropPhase = 0; sinceDrop = 0; flash = 1;
           if (!lockedLook) { look = 'lockdown'; lookTime = 0; strongCount = 0; }
-          if (!lockedShot) shot = 'front';
+          if (!views.held) shot = 'front';
           for (let k = 0; k < 40; k++) {
             const [x, y] = randNode();
             spawnPacket(x, y, irnd(0, 3), rnd(12, 22) * speed, rnd(1.5, 3), 1.2);
@@ -802,11 +809,11 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
       // looks: change after 32 strong beats on a strong beat (the "1" when it is known)
       if (strong) strongCount++;
       lookTime += dt;
-      if (!hold && !lockedLook && dropPhase === 0) {
+      if (!hold && dropPhase === 0) {
         const onOne = !audio.beat.barKnown || audio.beat.barBeat === 0;
         if ((strong && onOne && strongCount >= 32) || (strong && lookTime > 50)
           || (calmTime > 6 && look !== 'scope' && look !== 'eq' && lookTime > 8)
-          || (!calm && lookTime > 70)) nextLook(calm);
+          || (!calm && lookTime > 70)) advanceScene(calm);
       }
       const lw2 = LOOK_W[look];
 

@@ -48,15 +48,6 @@ export function demo() {
   return buffer;
 }
 
-export function mono(audio: AudioBuffer) {
-  const samples = new Float32Array(audio.length);
-  for (let c = 0; c < audio.numberOfChannels; c++) {
-    const channel = audio.getChannelData(c);
-    for (let i = 0; i < samples.length; i++) samples[i] += channel[i] / audio.numberOfChannels;
-  }
-  return samples;
-}
-
 /** Store one pair of signed extrema per ~3 ms. Zooming and repainting
  * the timeline never have to scan minutes of raw samples. */
 export function envelope(audio: AudioBuffer) {
