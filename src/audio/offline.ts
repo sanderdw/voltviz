@@ -2,15 +2,20 @@ import type { AnalyzerEvent, AnalyzerState, DetectionSettings } from './core/Ana
 import type { StyleId } from './core/styles';
 
 export type Profile = DetectionSettings & { style: StyleId };
+// The detector's highest band is 16 kHz. Playback always uses the original file.
+export const ANALYSIS_RATE = 32000;
+export interface StreamRequest { file: File; duration: number; style: StyleId }
 export type Pulse = Pick<AnalyzerState, 'time' | 'bpm' | 'pulseDivisor' | 'pulsePeriod' | 'confidence' | 'beatStrength'>;
 export interface Timeline {
   events: Exclude<AnalyzerEvent, { type: 'beat' }>[];
   pulses: Pulse[];
   bpm: number;
   profile: Profile;
+  peaks?: number[];
 }
 export type Request =
   | { samples: Float32Array; rate: number }
+  | { channels: Float32Array[]; rate: number }
   | { profile: Profile; id: number; playback?: false }
   | { style: StyleId; id: number; playback: true };
 export type Reply = { id: number; result: Timeline } | { id: number; progress: number };
@@ -24,6 +29,26 @@ export function mono(audio: AudioBuffer) {
   return samples;
 }
 
+/** The playback worker owns these channels. Reuse the first one for the mix. */
+export function mixForPlayback(channels: Float32Array[]) {
+  const samples = channels[0];
+  const peaks = new Array<number>(120).fill(0);
+  const span = Math.ceil(samples.length / peaks.length);
+  for (let bin = 0; bin < peaks.length; bin++) {
+    const end = Math.min(samples.length, (bin + 1) * span);
+    let peak = 0;
+    for (let i = bin * span; i < end; i++) {
+      let sum = samples[i];
+      for (let c = 1; c < channels.length; c++) sum += channels[c][i];
+      const sample = sum / channels.length;
+      samples[i] = sample;
+      peak = Math.max(peak, Math.abs(sample));
+    }
+    peaks[bin] = peak;
+  }
+  return { samples, peaks };
+}
+
 /** First item at or after the requested position, including an exact seek onto a hit. */
 function lowerBound(items: readonly { time: number }[], time: number) {
   let lo = 0, hi = items.length;
@@ -35,8 +60,8 @@ function lowerBound(items: readonly { time: number }[], time: number) {
   return lo;
 }
 
-/** Audio clock positions, in seconds, for the current uninterrupted run of a buffer. */
-export interface Passage { start: number; offset: number }
+/** A new object for each uninterrupted run, even when seeking to the same position. */
+export interface Passage { offset: number }
 
 export class TimelineCursor {
   private next = 0;

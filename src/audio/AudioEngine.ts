@@ -280,7 +280,9 @@ export class AudioEngine {
     }
     // A live detector cannot look ahead. An advance only changes delivery of queued
     // events, never their age (otherwise a large advance expires new events).
-    const ctxNow = passage ? audible - passage.start + passage.offset - delay : audible - Math.max(0, delay);
+    // The original file can stall or seek independently of the Web Audio clock.
+    // Read its current position each frame and account for audio still queued at the output.
+    const ctxNow = passage ? player!.position + (audible - this.context.currentTime) - delay : audible - Math.max(0, delay);
     const frameLead = frameEventLead(this.captured, dt) + (passage ? 0 : Math.max(0, -delay));
     // Prepared events are in track seconds. Keep the live level/spectrum path, but never
     // deliver the live detector's copy of an already scheduled hit.

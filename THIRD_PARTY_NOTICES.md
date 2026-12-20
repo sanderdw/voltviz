@@ -6,10 +6,14 @@ VoltViz is MIT licensed (see `LICENSE`) **except for the material listed under
 The production build writes `third-party-notices.txt` next to `index.html`
 (https://voltviz.com/third-party-notices.txt): this file followed by the full license text of
 every npm package that is bundled into the site. The bundled packages are MIT, ISC,
-BSD-3-Clause and Apache-2.0 licensed (among them react, three, d3-geo, lucide-react,
+BSD-3-Clause, MPL-2.0 and Apache-2.0 licensed (among them react, three, d3-geo, lucide-react,
 onnxruntime-web, @sendspin/sendspin-js and the libopus decoder of opus-encdec).
 
 ## Not covered by the MIT license
+
+### Mediabunny
+
+The local file analysis worker uses [Mediabunny 1.66.8](https://www.npmjs.com/package/mediabunny/v/1.66.8) under the Mozilla Public License 2.0. The [source package](https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.8.tgz) includes the original TypeScript files in `src/`.
 
 ### Sendspin
 

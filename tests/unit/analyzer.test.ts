@@ -81,7 +81,7 @@ describe('FFT', () => {
 });
 
 describe('beat tracking on synthetic four-on-the-floor patterns', () => {
-  for (const sampleRate of [44100, 48000]) {
+  for (const sampleRate of [32000, 44100, 48000]) {
     for (const bpm of [100, 120, 128, 140, 150, 174]) {
       it(`${bpm} BPM @ ${sampleRate} Hz: tempo within 1% and beats on time`, () => {
         const { s, beats, a } = run([{ seconds: 24, bpm, kick: true, hats: 'offbeat', clap: true }], sampleRate);

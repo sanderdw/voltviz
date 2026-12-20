@@ -20,7 +20,9 @@ For a source checkout, follow the [developer setup](../../CONTRIBUTING.md#setup)
 
 Choose **Local File** or drop a song onto VoltViz. Your browser decodes and analyzes the music on this device. When the player shows **Analyzed**, beat and drum effects follow the prepared timeline. Click the waveform to seek. Try **Settings → Visual timing** if the picture and sound feel out of step. Negative values advance hits and positive values delay them.
 
-**Play now with live analysis** skips preparation. VoltViz also uses live analysis for files larger than 96 MiB, tracks longer than 15 minutes, or when full decoding is unavailable. AI Beat Tracking and changes to Music style use live analysis while the settings differ from the prepared timeline.
+VoltViz plays the original file. For tracks longer than one minute it reads the audio in small chunks, mixing and resampling only the analysis copy. If your browser cannot decode the format in chunks, VoltViz can still prepare tracks up to five minutes long using the browser's regular decoder. Longer tracks then use live analysis. For the widest support, use HTTPS or localhost.
+
+**Play now with live analysis** skips preparation. VoltViz also uses live analysis for files larger than 96 MiB, tracks longer than 15 minutes, or when preparation is unavailable. AI Beat Tracking and changes to Music style use live analysis while the settings differ from the prepared timeline.
 
 ## Listen to internet radio
 

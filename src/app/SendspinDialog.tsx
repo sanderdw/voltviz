@@ -10,14 +10,16 @@ interface SendspinDialogProps {
   setShowSendspinDialog: (v: boolean) => void;
   sendspinUrl: string;
   setSendspinUrl: (v: string) => void;
+  sendspinReady: boolean;
   sendspinConnecting: boolean;
   startSendspin: () => void;
 }
 
-export default function SendspinDialog({ skin, error, setShowSendspinDialog, sendspinUrl, setSendspinUrl, sendspinConnecting, startSendspin }: SendspinDialogProps) {
+export default function SendspinDialog({ skin, error, setShowSendspinDialog, sendspinUrl, setSendspinUrl, sendspinReady, sendspinConnecting, startSendspin }: SendspinDialogProps) {
   const titleId = useId();
   const inputId = useId();
   const close = () => setShowSendspinDialog(false);
+  const canConnect = sendspinReady && !sendspinConnecting && !!sendspinUrl.trim();
 
   return (
     <ModalDialog skin={skin} panelClassName={skin.dialog} labelledBy={titleId} onClose={close}>
@@ -37,7 +39,7 @@ export default function SendspinDialog({ skin, error, setShowSendspinDialog, sen
         onChange={e => setSendspinUrl(e.target.value)}
         onBlur={e => setSendspinUrl(normalizeSendspinUrl(e.target.value))}
         onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && sendspinUrl.trim() && !sendspinConnecting) {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && canConnect) {
             startSendspin();
           }
         }}
@@ -46,6 +48,7 @@ export default function SendspinDialog({ skin, error, setShowSendspinDialog, sen
         autoFocus
       />
       {error && <p role="alert" className={skin.dialogText}>{error}</p>}
+      {!sendspinReady && !error && <p role="status" className={skin.dialogText}>Loading Sendspin…</p>}
       <button type="button" className={skin.dialogButtonSecondary} disabled={sendspinConnecting}
         onClick={() => setSendspinUrl('https://sendspin-demo.voltviz.com')}>Use demo server</button>
       <div className="flex gap-3 justify-end">
@@ -59,7 +62,7 @@ export default function SendspinDialog({ skin, error, setShowSendspinDialog, sen
         <button
           type="button"
           onClick={() => startSendspin()}
-          disabled={!sendspinUrl.trim() || sendspinConnecting}
+          disabled={!canConnect}
           className={skin.dialogButtonPrimary}
         >
           {sendspinConnecting ? 'Connecting…' : 'Connect'}

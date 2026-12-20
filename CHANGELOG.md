@@ -7,6 +7,7 @@
 ### Audio and playback
 - Choose **System Audio**, **Sendspin**, **Local File**, **Radio** or **Microphone**. You can pick a visualizer before playback and switch sources without losing your scene or settings.
 - **Local File** prepares beat and drum timings on your device. Seek with the waveform, fine-tune sync in **Settings → Visual timing**, or skip preparation and play with live analysis.
+- VoltViz plays the original file and analyzes longer tracks in small chunks to reduce memory use. The Sendspin client loads only when you open its connection dialog.
 - **Radio** plays direct streams and stations from M3U and PLS playlists. Save stations by name and rename them on this device.
 - Collapse the Local File, Radio or Sendspin player to a tab showing the current track or station.
 - **Sendspin** now assumes HTTPS for bare server names. The new artwork setting lets you turn off cover art in visualizers while keeping it in the player.

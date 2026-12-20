@@ -28,7 +28,7 @@ export function useAudioSource(style: StyleId, neural: boolean) {
   const [sendspinUrl, setSendspinUrl] = useState('');
   const request = useRef(0);
 
-  const sendspin = useSendspin({
+  const sendspin = useSendspin(dialog === 'sendspin', {
     onStream: stream => {
       if (stream) {
         // The SDK announces its existing stream again on each playing-state update.

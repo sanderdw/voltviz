@@ -251,6 +251,7 @@ export default function App() {
           setShowSendspinDialog={close}
           sendspinUrl={sources.sendspinUrl}
           setSendspinUrl={sources.setSendspinUrl}
+          sendspinReady={sendspin.ready}
           sendspinConnecting={sendspin.connecting}
           startSendspin={sources.connect}
           error={error}

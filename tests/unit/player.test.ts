@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_DETECTION, type AnalyzerEvent } from '../../src/audio/core/Analyzer';
-import { TimelineCursor } from '../../src/audio/offline';
+import { mixForPlayback, TimelineCursor } from '../../src/audio/offline';
 import { parsePlaylist, stationUrl } from '../../src/audio/sources/radio';
 
 describe('radio station selection', () => {
@@ -20,20 +20,34 @@ describe('radio station selection', () => {
   });
 });
 
+it('reuses the first channel for the mono mix and measures peaks from both channels', () => {
+  const left = new Float32Array(240);
+  const right = new Float32Array(240);
+  left[0] = 0.5;
+  right[0] = -0.5;
+  right[239] = -1;
+  const { samples, peaks } = mixForPlayback([left, right]);
+  expect(samples).toBe(left);
+  expect(samples[0]).toBe(0);
+  expect(peaks[0]).toBe(0);
+  expect(samples[239]).toBe(-0.5);
+  expect(peaks[119]).toBe(0.5);
+});
+
 it('delivers prepared hits once, observes the frame lead, and skips stale events on seek and pause', () => {
   const events = [1, 2, 3].map(time => ({ type: 'kick' as const, time, strength: 1 }));
   const cursor = new TimelineCursor({ bpm: 120, events, pulses: [], profile: { ...DEFAULT_DETECTION, style: 'auto' } });
   const queue: AnalyzerEvent[] = [];
-  cursor.reset({ start: 5, offset: 0 });
+  cursor.reset({ offset: 0 });
   cursor.read(0.98, 0.01, queue);
   expect(queue).toEqual([]);
   cursor.read(0.995, 0.01, queue);
   cursor.read(1.02, 0.01, queue);
   expect(queue).toEqual([events[0]]);
-  cursor.reset({ start: 6, offset: 3 });
+  cursor.reset({ offset: 3 });
   cursor.read(3, 0, queue);
   expect(queue).toEqual([events[0], events[2]]);
-  cursor.reset({ start: 7, offset: 1.1 });
+  cursor.reset({ offset: 1.1 });
   cursor.read(2, 0, queue);
   cursor.reset(null);
   cursor.read(5, 0, queue);

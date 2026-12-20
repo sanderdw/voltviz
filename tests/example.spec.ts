@@ -1,5 +1,25 @@
 import { test, expect } from '@playwright/test';
 
+test('Sendspin loads on selection and a failed download leaves the other sources usable', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/src/audio/sources/sendspin.ts*', route => {
+    requests++;
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Radio', exact: true }).click();
+  await page.keyboard.press('Escape');
+  expect(requests).toBe(0);
+  await page.getByRole('button', { name: 'Sendspin', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not load Sendspin');
+  expect(requests).toBe(1);
+  await page.getByRole('button', { name: 'Use demo server' }).click();
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Radio', exact: true }).click();
+  await expect(page.getByLabel('Stream or playlist URL')).toBeVisible();
+});
+
 for (const path of ['/', '/api/hassio_ingress/token/']) {
   test(`Sendspin keeps the add-on proxy relative to ${path}`, async ({ page }) => {
     // The add-on redirects here for both direct access and Home Assistant ingress.

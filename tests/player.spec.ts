@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test';
 
 // A synthetic kick every half second. No media downloads or audio permissions needed.
-function track(seconds = 12) {
-  const hz = 44100, samples = hz * seconds;
+function track(seconds = 12, hz = 44100) {
+  const samples = hz * seconds;
   const wav = Buffer.alloc(44 + samples * 2);
   wav.write('RIFF');
   wav.writeUInt32LE(wav.length - 8, 4);
@@ -62,6 +62,41 @@ test('local analysis, seeking, switching scenes, and audio cleanup on mobile', a
   await expect(page.getByRole('heading', { name: 'Choose an audio source' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as any).__voltviz.engine.context.state)).toBe('closed');
   expect(errors).toEqual([]);
+});
+
+test('long tracks use bounded decoding and keep the beat timeline after forward and backward seeks', async ({ page }) => {
+  await page.addInitScript(() => {
+    // A whole-file fallback must not silently satisfy this test.
+    BaseAudioContext.prototype.decodeAudioData = () => Promise.reject(new Error('Unexpected full decode'));
+  });
+  await page.goto('/?viz=bars');
+  await page.getByLabel('Local music file').setInputFiles(track(65));
+  await expect(page.getByRole('status')).toContainText('Analyzed', { timeout: 20000 });
+  const seek = page.getByRole('slider', { name: 'Seek' });
+  for (const seconds of [58, 12]) {
+    await seek.fill(String(seconds));
+    await expect.poll(() => page.evaluate(target => {
+      const { player } = (window as any).__voltviz.engine;
+      const offset = player.passage?.offset;
+      // Check the next detected beat against the known 500 ms spacing in the file.
+      const hit = player.timeline.map.events.find((e: { type: string; time: number }) =>
+        e.type === 'hit' && e.time > target + 0.25);
+      return Math.abs(offset - target) < 0.2 && Math.abs(hit?.time - (target + 0.5)) < 0.05 &&
+        player.position > target && player.position < target + 5 && player.peaks.length === 120;
+    }, seconds)).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as any).__voltviz.engine.frame().beat.count)).toBeGreaterThan(0);
+  }
+});
+
+test('a missing streaming decoder falls back safely without decoding a long file in full', async ({ page }) => {
+  await page.route('**/prepare.worker.ts*', route => route.abort());
+  await page.goto('/?viz=bars');
+  await page.getByLabel('Local music file').setInputFiles(track(301, 8000));
+  await expect(page.getByRole('status')).toHaveText('Live analysis');
+  await expect.poll(() => page.getByLabel('Seek').inputValue().then(Number)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await page.getByLabel('Local music file').setInputFiles(track(65, 8000));
+  await expect(page.getByRole('status')).toContainText('Analyzed', { timeout: 15000 });
 });
 
 test('name, collapse, reopen and rename a saved radio station', async ({ page }) => {
@@ -151,7 +186,7 @@ test('skip preparation and play the original file with the fallback audio host',
   await page.addInitScript(() => {
     Object.defineProperty(AudioContext.prototype, 'audioWorklet', { value: undefined });
     // Hold decoding until the listener deliberately skips it.
-    AudioContext.prototype.decodeAudioData = () => new Promise<AudioBuffer>(() => {});
+    OfflineAudioContext.prototype.decodeAudioData = () => new Promise<AudioBuffer>(() => {});
   });
   await page.goto('/?viz=bars');
   await page.getByLabel('Local music file').setInputFiles(track());
