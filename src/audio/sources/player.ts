@@ -42,6 +42,7 @@ export class Player {
   status: 'loading' | 'playing' | 'paused' | 'ended' | 'error' = 'loading';
   error = '';
   onChange?: () => void;
+  onFirstPlay?: () => void;
 
   constructor(readonly kind: 'radio' | 'file', readonly title: string) {
     this.bus.connect(this.output).connect(this.context.destination);
@@ -52,7 +53,11 @@ export class Player {
     el.crossOrigin = 'anonymous';
     el.preload = 'metadata';
     this.context.createMediaElementSource(el).connect(this.bus);
-    el.onplaying = () => this.update('playing');
+    el.onplaying = () => {
+      this.update('playing');
+      this.onFirstPlay?.();
+      this.onFirstPlay = undefined;
+    };
     el.onseeking = () => { this.passage = null; };
     el.onseeked = () => {
       if (!el.paused && el.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) this.update('playing');
@@ -158,6 +163,7 @@ export class Player {
   dispose() {
     this.abort.abort();
     this.onChange = undefined;
+    this.onFirstPlay = undefined;
     this.pause();
     this.timeline = undefined;
     this.element.removeAttribute('src');

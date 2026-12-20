@@ -51,7 +51,7 @@ vec3 neighbour(vec3 col, vec3 r, vec3 centre) {
   if (t <= 0.0 || h <= 0.0) return col;
   vec3 normal = (r * (t - sqrt(h)) - d) / ${R};
   float s = centre.z / ${LENGTH};
-  float y = dot(normal.yz, vec2(sqrt(1.0 - s*s), -s));
+  float y = dot(normal.yz, vec2(sqrt(max(0.0, 1.0 - s*s)), -s));
   return 0.72 * studio(reflect(r, normal), 0.045) + light(A.w) * (0.03 + 2.7 * bell(y * 10.0));
 }
 vec3 shade(vec3 n, vec3 v) {
@@ -74,13 +74,14 @@ vec3 shade(vec3 n, vec3 v) {
   float seam = abs(lat - 0.026);
   c += led * C.w * (0.25 * bell(seam * 40.0) + 0.25 * bell(seam * 165.0));
   c += 0.32 * led * strip(r.y + 0.48, 0.05, 0.015);
-  c = neighbour(c, r, B.xyz);
-  c = neighbour(c, r, C.xyz);
+  // The end bobs only have one neighbour to reflect.
+  int i = int(round(A.x / ${PITCH})) + ${HALF};
+  if (i > 0) c = neighbour(c, r, B.xyz);
+  if (i < ${COUNT - 1}) c = neighbour(c, r, C.xyz);
   c += mix(light(0.0),vec3(1.0),0.84) * key * 7.2 + mix(light(1.0),vec3(1.0),0.71) * fill * 6.7;
   c += mix(led, vec3(1.0), 0.82) * 0.34 * strip(r.z + 0.56, 0.015, 0.016);
   // Two floor hit points share one uniform. Rebuild the beam and its exit pupil
   // from that point, then intersect the chrome's reflection with the same ellipse.
-  int i = int(round(A.x / ${PITCH})) + ${HALF};
   vec4 pair = u.bank[i / 2];
   vec2 foot = ((i & 1) == 0) ? pair.xy : pair.zw;
   vec2 delta = foot - A.xz;
@@ -163,7 +164,7 @@ export default kinetic('pendulumwave', () => {
       }
       first = false;
       for (let i = 0; i < COUNT; i++) {
-        const p = pos[i], l = pos[i - 1] ?? [30, 30, 30], r = pos[i + 1] ?? [30, 30, 30];
+        const p = pos[i], l = pos[i - 1] ?? p, r = pos[i + 1] ?? p;
         const d = (i - HALF) / HALF;
         const follow = Math.sin(pan + 1.61 * d);
         const t = clamp(0.5 + 0.56 * d + 0.41 * follow + 0.18 * s.pan);

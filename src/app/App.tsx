@@ -76,10 +76,11 @@ export default function App() {
     setShuffleEnabled(enabled);
   }
 
-  // One report each time the audio starts; not again when a running source swaps its stream.
+  // File and radio sessions can be loading or blocked. Wait for the first playing event.
+  const { startedSource } = sources;
   useEffect(() => {
-    if (session) reportUsage({ visualizer: activeVisualizer, source: session.source, trigger: 'start', shuffle: shuffleEnabled });
-  }, [session?.source]);
+    if (startedSource) reportUsage({ visualizer: activeVisualizer, source: startedSource, trigger: 'start', shuffle: shuffleEnabled });
+  }, [startedSource, player]);
 
   useEffect(() => {
     // Allow layout to settle, then notify listeners of the size change
@@ -238,8 +239,8 @@ export default function App() {
           onClose={() => setShowPicker(false)}
           onSelect={(id) => {
             setActiveVisualizer(id);
-            if (session && id !== activeVisualizer) {
-              reportUsage({ visualizer: id, source: session.source, trigger: 'select', shuffle: shuffleEnabled });
+            if (startedSource && id !== activeVisualizer) {
+              reportUsage({ visualizer: id, source: startedSource, trigger: 'select', shuffle: shuffleEnabled });
             }
           }}
         />

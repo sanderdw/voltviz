@@ -20,6 +20,7 @@ const stopTracks = (stream: MediaStream) => stream.getTracks().forEach(track => 
 
 export function useAudioSource(style: StyleId, neural: boolean) {
   const [session, setSession] = useState<Session | null>(null);
+  const [playerStarted, setPlayerStarted] = useState(false);
   const current = useRef<Session | null>(null);
   const preparing = useRef<Player | null>(null);
   const [progress, setProgress] = useState(0);
@@ -77,6 +78,8 @@ export function useAudioSource(style: StyleId, neural: boolean) {
 
   function activatePlayer(player: Player) {
     sendspin.disconnect();
+    setPlayerStarted(false);
+    player.onFirstPlay = () => setPlayerStarted(true);
     replace({ source: player.kind, input: { kind: 'player', player }, dispose: () => player.dispose() });
     setDialog(null);
   }
@@ -156,7 +159,8 @@ export function useAudioSource(style: StyleId, neural: boolean) {
   }, []);
 
   const player = session?.input.kind === 'player' ? session.input.player : null;
+  const startedSource = player && !playerStarted ? undefined : session?.source;
   const prepared = !neural && player?.timeline?.map.profile.style === style;
   return { session, dialog, setDialog, close, stop, sendspin, connect, sendspinUrl, setSendspinUrl, error, setError,
-    openFile, progress, playFile, playStation, capture, player, prepared };
+    openFile, progress, playFile, playStation, capture, player, prepared, startedSource };
 }

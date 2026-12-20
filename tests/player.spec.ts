@@ -1,4 +1,12 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+async function observeUsage(page: Page) {
+  await page.addInitScript(() => {
+    const reports: unknown[] = [];
+    Object.assign(window, { reports, voltvizStats: (usage: unknown) => reports.push(usage) });
+  });
+  return () => page.evaluate(() => (window as any).reports);
+}
 
 // A synthetic kick every half second. No media downloads or audio permissions needed.
 function track(seconds = 12, hz = 44100) {
@@ -65,6 +73,7 @@ test('local analysis, seeking, switching scenes, and audio cleanup on mobile', a
 });
 
 test('pause during scene loading cancels the prepared track start', async ({ page }) => {
+  const reports = await observeUsage(page);
   let release!: () => void;
   const ready = new Promise<void>(resolve => { release = resolve; });
   await page.route('**/impl/Bars.ts*', async route => { await ready; await route.continue(); });
@@ -79,8 +88,15 @@ test('pause during scene loading cancels the prepared track start', async ({ pag
   await page.evaluate(() => (window as any).__voltviz.engine.player.startPrepared());
   await expect(page.getByRole('status')).toHaveText('Paused');
   await expect(page.getByLabel('Seek')).toHaveValue('0');
+  expect(await reports()).toEqual([]);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Analyzed');
+  const start = { visualizer: 'bars', source: 'file', trigger: 'start', shuffle: false };
+  await expect.poll(reports).toEqual([start]);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Analyzed');
+  expect(await reports()).toEqual([start]);
 });
 
 test('prepared beats advanced into live silence stay visible for their delivery frame', async ({ page }) => {
@@ -221,15 +237,21 @@ test('pick a station from M3U, play through Web Audio and remember it only on re
 });
 
 test('a stream that blocks analysis has an actionable error', async ({ page }) => {
+  const reports = await observeUsage(page);
   await page.route('https://blocked.example/**', route => route.fulfill({ status: 403 }));
   await page.goto('/?viz=bars');
   await page.getByRole('button', { name: 'Radio', exact: true }).click();
   await page.getByLabel('Stream or playlist URL').fill('https://blocked.example/live');
   await page.getByRole('button', { name: 'Play station' }).click();
   await expect(page.getByRole('status')).toContainText('System Audio');
+  await page.getByTestId('visualizer-picker-open').click();
+  await page.getByTestId('viz-card-circular').click();
+  await expect(page.getByTestId('visualizer-picker-open')).toContainText('Circular');
+  expect(await reports()).toEqual([]);
 });
 
 test('switching from radio to a local file keeps the scene and releases the previous player', async ({ page }) => {
+  const reports = await observeUsage(page);
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
   await page.route('https://radio.example/live', route => route.fulfill({
@@ -247,6 +269,10 @@ test('switching from radio to a local file keeps the scene and releases the prev
   await expect(page.getByRole('status')).toContainText('Analyzed');
   await expect(page.getByTestId('viz-layer')).toHaveAttribute('data-viz', 'bars');
   expect(await old.evaluate(ctx => ctx.state)).toBe('closed');
+  await expect.poll(reports).toEqual([
+    { visualizer: 'bars', source: 'radio', trigger: 'start', shuffle: false },
+    { visualizer: 'bars', source: 'file', trigger: 'start', shuffle: false },
+  ]);
   expect(errors).toEqual([]);
 });
 
