@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.50.1] - 2026-12-20
+
+### Music Assistant & Sendspin
+- Connect Sendspin directly through Music Assistant 2.11's authenticated Ingress `/sendspin` proxy with a persistent, VoltViz-namespaced `ingress_client_key` shared with the Music Assistant API WebSocket (falling back to the add-on proxy on older Music Assistant versions).
+- Start Music Assistant's API connection in parallel with Sendspin and pair the web player via `sendspin/pair_web_player` so encrypted sessions upgrade cleanly for every user role.
+- Save default player visibility settings at most once per browser player ID and stop retrying immediately when the signed-in user lacks player-configuration permissions.
+- Fall back to the Music Assistant queue item's artwork whenever Sendspin metadata omits `artwork_url` (future-proofing for Sendspin spec #388 across both the player bar and all cover-art visualizers).
+- Fix grouped-player queue synchronization so inactive local queue events no longer overwrite a group leader's queue, re-resolve active queues on group/source changes, drop 5-second queue polling, pre-skip `queue_time_updated` frames before JSON parsing, and fetch library playlists in a single request.
+
+### Controls
+- Upgrade favorites to Music Assistant 2.11's tri-state `music/favorites/set_item` (with automatic fallback for MA 2.10), add a **Dislike** button next to favorites, and stay in sync with live `favorite_updated` events.
+- Add **±15s skip** controls (`seek_relative` / `player_queues/skip`), **Play next** and **Live sources** (`music/live_sources`) in the media picker, **remove item**, **clear queue**, **Autoplay** and **Crossfade** toggles in the queue panel, a **Switch group** button when advertised, and browser **MediaSession** hardware/lock-screen controls.
+- Throttle volume slider updates while dragging, label group volume clearly when grouped, clamp the seek slider to `seek_max_ms`, display Music Assistant refusal reasons in the bar, avoid destructive queue replacement before queue state resolves, and hide write controls for Music Assistant 2.11 Guest accounts.
+
 ## [0.50.0] - 2026-12-20
 
 ### Audio and playback

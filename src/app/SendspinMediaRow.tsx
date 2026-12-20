@@ -8,6 +8,8 @@ interface SendspinMediaRowProps {
   title: string;
   subtitle?: string;
   trailing?: ReactNode;
+  /** Optional sibling button (rendered outside the main row button for valid HTML). */
+  action?: ReactNode;
   active?: boolean;
   busy?: boolean;
   disabled?: boolean;
@@ -16,14 +18,14 @@ interface SendspinMediaRowProps {
 }
 
 /** One playable item in the queue panel or the media picker. */
-export default function SendspinMediaRow({ skin, imageUrl, title, subtitle, trailing, active, busy, disabled, onClick, testId }: SendspinMediaRowProps) {
+export default function SendspinMediaRow({ skin, imageUrl, title, subtitle, trailing, action, active, busy, disabled, onClick, testId }: SendspinMediaRowProps) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
   return (
-    <li>
+    <li className="flex items-center gap-1">
       <button
         onClick={onClick}
         disabled={disabled}
-        className={`${skin.sendspinListItem} ${active ? skin.sendspinListItemActive : ''}`}
+        className={`${skin.sendspinListItem} ${active ? skin.sendspinListItemActive : ''} flex-1 min-w-0`}
         aria-current={active ? 'true' : undefined}
         data-testid={testId}
       >
@@ -43,6 +45,7 @@ export default function SendspinMediaRow({ skin, imageUrl, title, subtitle, trai
         </span>
         {trailing}
       </button>
+      {action}
     </li>
   );
 }

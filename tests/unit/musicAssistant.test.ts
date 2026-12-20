@@ -1,5 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configurePlayerInMA, discoverMusicAssistant, imageproxyViaIngress, MaError, maApi, MusicAssistantClient, pickImage } from '../../src/audio/sources/musicAssistant';
+import {
+  configurePlayerInMA,
+  discoverMusicAssistant,
+  getIngressClientKey,
+  imageproxyViaIngress,
+  MaError,
+  maApi,
+  MusicAssistantClient,
+  pairWebPlayerInMA,
+  pickImage,
+  type MaStorage,
+} from '../../src/audio/sources/musicAssistant';
+import { isAddonProxyUrl, MA_PROXY_AUTH_DENIED_CODE, MaSendspinProxySocket } from '../../src/audio/sources/maSendspinSocket';
+
+const memoryStorage = (): MaStorage => {
+  const map = new Map<string, string>();
+  return {
+    getItem: key => map.get(key) ?? null,
+    setItem: (key, value) => { map.set(key, value); },
+  };
+};
 
 class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
@@ -242,12 +262,31 @@ describe('MusicAssistantClient', () => {
     expect(ma.imageUrl(null, 80)).toBeNull();
   });
 
-  it('saves the player config, retrying while Music Assistant has not registered the player', async () => {
+  it('skips JSON parsing for queue_time_updated while counting it for liveness', async () => {
+    const ma = client({ livenessMs: 3000, requestTimeoutMs: 60000 });
+    ma.connect();
+    const ws = FakeWebSocket.last;
+    ws.hello();
+    const events: unknown[] = [];
+    ma.onEvent(e => events.push(e));
+    const search = ma.request('music/search');
+    vi.advanceTimersByTime(1500);
+    ws.receive({ event: 'queue_time_updated', object_id: 'q1', data: 42 });
+    vi.advanceTimersByTime(3000);
+    expect(events).toEqual([]);
+    // Because queue_time_updated incremented received, no liveness probe was needed
+    expect(ws.sent.filter(m => m.command === 'time')).toHaveLength(0);
+    ws.receive({ message_id: ws.sent[0].message_id, result: {} });
+    await expect(search).resolves.toEqual({});
+  });
+
+  it('saves the player config once per player id, retrying while Music Assistant has not registered the player', async () => {
+    const storage = memoryStorage();
     const ma = client();
     ma.connect();
     FakeWebSocket.last.hello();
     const ws = FakeWebSocket.last;
-    const done = configurePlayerInMA(ma, 'player-1');
+    const done = configurePlayerInMA(ma, 'player-1', storage);
     await vi.advanceTimersByTimeAsync(0);
     expect(ws.sent[0]).toMatchObject({ command: 'config/players/save', args: { player_id: 'player-1', values: { hide_in_ui: false, expose_player_to_ha: true } } });
     ws.receive({ message_id: ws.sent[0].message_id, error_code: 999, details: 'Player not found' });
@@ -255,6 +294,42 @@ describe('MusicAssistantClient', () => {
     expect(ws.sent).toHaveLength(2);
     ws.receive({ message_id: ws.sent[1].message_id, result: {} });
     await expect(done).resolves.toBe(true);
+    // Subsequent reconnects for the same player do not overwrite user config
+    await expect(configurePlayerInMA(ma, 'player-1', storage)).resolves.toBe(true);
+    expect(ws.sent).toHaveLength(2);
+  });
+
+  it('stops retrying configurePlayerInMA immediately on permission errors', async () => {
+    const storage = memoryStorage();
+    const ma = client();
+    ma.connect();
+    FakeWebSocket.last.hello();
+    const ws = FakeWebSocket.last;
+    const done = configurePlayerInMA(ma, 'player-2', storage);
+    await vi.advanceTimersByTimeAsync(0);
+    ws.receive({ message_id: ws.sent[0].message_id, error_code: 3, details: 'This command requires the config.players.write scope' });
+    await vi.advanceTimersByTimeAsync(10000);
+    await expect(done).resolves.toBe(false);
+    expect(ws.sent).toHaveLength(1);
+  });
+
+  it('pairs the web player with MA 2.11 and stops cleanly on MA 2.10', async () => {
+    const ma = client();
+    ma.connect();
+    FakeWebSocket.last.hello();
+    const ws = FakeWebSocket.last;
+    const ok = pairWebPlayerInMA(ma, 'tok-123');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ws.sent[0]).toMatchObject({ command: 'sendspin/pair_web_player', args: { pairing_token: 'tok-123' } });
+    ws.receive({ message_id: ws.sent[0].message_id, result: null });
+    await expect(ok).resolves.toBe(true);
+
+    const legacy = pairWebPlayerInMA(ma, 'tok-old');
+    await vi.advanceTimersByTimeAsync(0);
+    ws.receive({ message_id: ws.sent[1].message_id, error_code: 1, details: 'Invalid command: sendspin/pair_web_player' });
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(legacy).resolves.toBe(false);
+    expect(ws.sent).toHaveLength(2);
   });
 });
 
@@ -280,11 +355,16 @@ describe('discoverMusicAssistant', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('finds the WebSocket from ma-config.json', async () => {
+  it('finds the WebSocket and Sendspin proxy from ma-config.json with a persistent ingress client key', async () => {
+    const storage = memoryStorage();
+    const key = getIngressClientKey(storage);
+    expect(getIngressClientKey(storage)).toBe(key);
     const fetchImpl = vi.fn(() => json({ ingress_entry: '/api/hassio_ingress/music' }));
-    await expect(discoverMusicAssistant(ingressPage, fetchImpl as unknown as typeof fetch)).resolves.toEqual({
-      wsUrl: 'wss://ha.local/api/hassio_ingress/music/ws',
+    await expect(discoverMusicAssistant(ingressPage, fetchImpl as unknown as typeof fetch, storage)).resolves.toEqual({
+      wsUrl: `wss://ha.local/api/hassio_ingress/music/ws?ingress_client_key=${key}`,
       httpBase: '/api/hassio_ingress/music/',
+      sendspinUrl: 'wss://ha.local/api/hassio_ingress/music/sendspin',
+      ingressClientKey: key,
     });
     expect(fetchImpl).toHaveBeenCalledWith('https://ha.local/api/hassio_ingress/voltviz/ma-config.json', { cache: 'no-store' });
   });
@@ -294,5 +374,126 @@ describe('discoverMusicAssistant', () => {
     await expect(discoverMusicAssistant(ingressPage, html as unknown as typeof fetch)).resolves.toBeNull();
     const foreign = vi.fn(() => json({ ingress_entry: 'https://elsewhere.example/' }));
     await expect(discoverMusicAssistant(ingressPage, foreign as unknown as typeof fetch)).resolves.toBeNull();
+  });
+});
+
+class FakeRawSocket {
+  static instances: FakeRawSocket[] = [];
+  readonly url: string;
+  readyState = 0;
+  binaryType = 'blob';
+  sent: unknown[] = [];
+  closed = false;
+  onopen: (() => void) | null = null;
+  onmessage: ((e: { data: unknown }) => void) | null = null;
+  onerror: ((e: unknown) => void) | null = null;
+  onclose: ((e: { code: number; reason: string }) => void) | null = null;
+
+  constructor(url: string) {
+    this.url = url;
+    FakeRawSocket.instances.push(this);
+  }
+
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+
+  send(data: unknown) {
+    this.sent.push(data);
+  }
+
+  receive(data: unknown) {
+    this.onmessage?.({ data });
+  }
+
+  close(code = 1000, reason = '') {
+    this.closed = true;
+    this.readyState = 3;
+    this.onclose?.({ code, reason });
+  }
+
+  static get last() {
+    return FakeRawSocket.instances[FakeRawSocket.instances.length - 1];
+  }
+}
+
+describe('MaSendspinProxySocket', () => {
+  beforeEach(() => {
+    FakeRawSocket.instances = [];
+  });
+
+  it('recognizes only the add-on relative Sendspin proxy URLs', () => {
+    expect(isAddonProxyUrl('./sendspin-proxy/')).toBe(true);
+    expect(isAddonProxyUrl('./sendspin-proxy')).toBe(true);
+    expect(isAddonProxyUrl('/sendspin-proxy/')).toBe(true);
+    expect(isAddonProxyUrl('https://sendspin-demo.voltviz.com')).toBe(false);
+    expect(isAddonProxyUrl('http://192.168.1.50:8927')).toBe(false);
+  });
+
+  it('authenticates with ingress_client_key, forwards frames, and reconnects after drops', () => {
+    const events: string[] = [];
+    const received: unknown[] = [];
+    const sock = new MaSendspinProxySocket('wss://ha.local/api/hassio_ingress/ma/sendspin', {
+      ingressClientKey: 'k-123',
+      clientId: 'cid-1',
+      WebSocketImpl: FakeRawSocket as unknown as typeof WebSocket,
+      maxAttempts: 2,
+      onReconnecting: n => events.push(`reconnecting:${n}`),
+      onReconnected: () => events.push('reconnected'),
+      onExhausted: () => events.push('exhausted'),
+    });
+    sock.onopen = () => events.push('open');
+    sock.onmessage = e => received.push(e.data);
+    sock.onclose = () => events.push('close');
+
+    sock.start();
+    const first = FakeRawSocket.last;
+    expect(first.binaryType).toBe('arraybuffer');
+    first.open();
+    expect(JSON.parse(String(first.sent[0]))).toEqual({
+      type: 'auth',
+      ingress_client_key: 'k-123',
+      client_id: 'cid-1',
+    });
+    expect(sock.readyState).toBe(0);
+
+    first.receive(JSON.stringify({ type: 'auth_ok' }));
+    expect(sock.readyState).toBe(1);
+    expect(events).toEqual(['open']);
+
+    const frame = new Uint8Array([1, 2, 3]);
+    sock.send(frame);
+    expect(first.sent[1]).toBe(frame);
+    first.receive(frame.buffer);
+    expect(received).toEqual([frame.buffer]);
+
+    // Drop after authentication triggers exponential backoff reconnect
+    first.close(1006, 'dropped');
+    expect(events).toEqual(['open', 'close', 'reconnecting:1']);
+    vi.advanceTimersByTime(1000);
+    expect(FakeRawSocket.instances).toHaveLength(2);
+    const second = FakeRawSocket.last;
+    second.open();
+    second.receive(JSON.stringify({ type: 'auth_ok' }));
+    expect(events).toEqual(['open', 'close', 'reconnecting:1', 'reconnected', 'open']);
+
+    sock.close();
+  });
+
+  it('marks explicit 4001 auth rejection and does not retry', () => {
+    const events: string[] = [];
+    const sock = new MaSendspinProxySocket('wss://ha.local/api/hassio_ingress/ma/sendspin', {
+      ingressClientKey: 'k-123',
+      WebSocketImpl: FakeRawSocket as unknown as typeof WebSocket,
+      onReconnecting: n => events.push(`reconnecting:${n}`),
+    });
+    sock.onclose = () => events.push('close');
+    sock.start();
+    FakeRawSocket.last.close(MA_PROXY_AUTH_DENIED_CODE, 'Ingress authentication failed');
+    vi.advanceTimersByTime(10000);
+    expect(sock.authDenied).toBe(true);
+    expect(events).toEqual(['close']);
+    expect(FakeRawSocket.instances).toHaveLength(1);
   });
 });

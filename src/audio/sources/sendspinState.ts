@@ -15,8 +15,14 @@ export type SendspinState = {
   playing: boolean;
   metadata: ServerStateMetadata | null;
   supportedCmds: string[];
+  /** Group controller volume (0–100). */
   volume: number;
+  /** Group controller mute state. */
   muted: boolean;
+  /** This browser player's own volume (0–100), distinct from group volume when grouped. */
+  localVolume: number;
+  /** This browser player's own mute state. */
+  localMuted: boolean;
   repeat: RepeatMode | null;
   shuffle: boolean | null;
   /** The group's playback state. Sendspin has no "paused": a paused group reports 'stopped'. */
@@ -37,6 +43,8 @@ export const initialSendspinState: SendspinState = {
   supportedCmds: [],
   volume: 100,
   muted: false,
+  localVolume: 100,
+  localMuted: false,
   repeat: null,
   shuffle: null,
   groupPlayback: null,
@@ -74,6 +82,9 @@ export interface SendspinSession {
   /** Returns false when the command could not be sent (unsupported, not connected). */
   command<T extends ControllerCommand>(command: T, params?: ControllerCommands[T]): boolean;
   seek(positionMs: number): boolean;
+  seekRelative(offsetMs: number): boolean;
+  setLocalVolume?(volume: number): void;
+  setLocalMuted?(muted: boolean): void;
   /** Real-time position of the current track, or null when unknown. */
   readonly trackProgress: TrackProgress | null;
   cleanup(): void;
@@ -82,6 +93,8 @@ export interface SendspinSession {
 /** The part of the SDK's onStateChange argument the app uses. */
 export type SdkState = {
   isPlaying: boolean;
+  volume?: number;
+  muted?: boolean;
   serverState?: ServerStatePayload;
   groupState?: GroupUpdatePayload;
 };
@@ -103,6 +116,8 @@ export function mapSdkState(state: SdkState): Partial<SendspinState> {
   };
   if (controller?.volume !== undefined) patch.volume = controller.volume;
   if (controller?.muted !== undefined) patch.muted = controller.muted;
+  if (state.volume !== undefined) patch.localVolume = state.volume;
+  if (state.muted !== undefined) patch.localMuted = state.muted;
   return patch;
 }
 

@@ -58,6 +58,17 @@ export function seekMode({ supportedCmds, durationMs, maQueue }: {
   return maQueue ? 'ma' : null;
 }
 
+/** How a relative skip (±15s) can be sent: over Sendspin, through MA's queue, or not at all. */
+export function skipMode({ supportedCmds, durationMs, maQueue }: {
+  supportedCmds: string[];
+  durationMs: number;
+  maQueue: boolean;
+}): 'sendspin' | 'ma' | null {
+  if (!(durationMs > 0)) return null;
+  if (supportedCmds.includes('seek_relative')) return 'sendspin';
+  return maQueue ? 'ma' : null;
+}
+
 export const asRepeatMode = (value: unknown): RepeatMode => (value === 'one' || value === 'all' ? value : 'off');
 
 /** off → all → one → off, the order Music Assistant's own player uses. */
@@ -70,16 +81,23 @@ export const nextRepeatMode = (mode: RepeatMode): RepeatMode => (mode === 'off' 
 export type PendingChange<T> = { value: T; base: T; revision: unknown };
 
 /**
- * What to show for a setting with a change pending. Music Assistant 2.10 sends shuffle and
- * repeat over Sendspin only with the next track (or on pause and resume), so the change is
- * shown until the server sends new state or reports a different value itself.
+ * What to show for a setting with a change pending. Provides immediate optimistic feedback
+ * (and covers MA 2.10 or synced group members where Sendspin updates lag behind), until the
+ * server sends new state or reports a different value itself.
  */
 export const withPending = <T>(server: T, revision: unknown, pending: PendingChange<T> | null): T =>
   pending && pending.revision === revision && pending.base === server ? pending.value : server;
 
-/** Replace an empty or finished queue; otherwise play now and keep the rest of the queue. */
-export const playOption = (queue: MaPlayerQueue | null | undefined): MaQueueOption =>
-  !queue || !queue.items || !queue.current_item ? 'replace' : 'play';
+/**
+ * Default play mode for the picker:
+ * - `undefined` (queue state not loaded yet): non-destructive `'play'`
+ * - `null` or empty/finished queue: `'replace'`
+ * - active queue with items: `'play'` (keep the rest of the queue)
+ */
+export const playOption = (queue: MaPlayerQueue | null | undefined): MaQueueOption => {
+  if (queue === undefined) return 'play';
+  return !queue || !queue.items || !queue.current_item ? 'replace' : 'play';
+};
 
 /** Favorites first, each item once. */
 export function favoritesFirst(favorites: MaMediaItem[], all: MaMediaItem[]): MaMediaItem[] {

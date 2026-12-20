@@ -5,7 +5,20 @@
  */
 import type { Dispatch, SetStateAction } from 'react';
 import { initialSendspinState, type SendspinSession, type SendspinState, type TrackProgress } from '../audio/sources/sendspinState';
-import { imageproxyViaIngress, type MaEvent, type MaImage, type MaMediaItem, type MaPlayerQueue, type MaQueueItem, type MaSearchResults, type MaStatus, type MusicAssistantApi } from '../audio/sources/musicAssistant';
+import {
+  imageproxyViaIngress,
+  MaError,
+  type MaEvent,
+  type MaImage,
+  type MaMediaItem,
+  type MaPlayerQueue,
+  type MaPlayerSource,
+  type MaQueueItem,
+  type MaSearchResults,
+  type MaStatus,
+  type MaUser,
+  type MusicAssistantApi,
+} from '../audio/sources/musicAssistant';
 
 /** Where the fake Music Assistant says it is, and its ingress path. */
 const FAKE_MA_BASE_URL = 'http://ma.local:8095';
@@ -17,10 +30,12 @@ export type FakeMaFixtures = {
   playlists?: MaMediaItem[];
   favoritePlaylists?: MaMediaItem[];
   radios?: MaMediaItem[];
+  liveSources?: MaPlayerSource[];
   recent?: MaMediaItem[];
   search?: MaSearchResults;
-  /** Commands that answer with an error. */
-  failing?: string[];
+  user?: MaUser | null;
+  /** Commands that answer with an error (or map command -> error message). */
+  failing?: string[] | Record<string, string>;
 };
 
 type Call = { command: string; args?: unknown };
@@ -42,12 +57,19 @@ class FakeMusicAssistant implements MusicAssistantApi {
   async request<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
     this.calls.push({ command, args });
     const f = this.fixtures;
-    if (f.failing?.includes(command)) throw new Error(`${command} failed`);
+    if (Array.isArray(f.failing) && f.failing.includes(command)) {
+      throw new MaError(3, `${command} failed`);
+    }
+    if (f.failing && !Array.isArray(f.failing) && command in f.failing) {
+      throw new MaError(3, f.failing[command]);
+    }
     switch (command) {
+      case 'auth/me': return (f.user ?? null) as T;
       case 'player_queues/get_active_queue': return (f.queue ?? null) as T;
       case 'player_queues/items': return (f.queueItems ?? []) as T;
       case 'music/playlists/library_items': return (args.favorite ? f.favoritePlaylists ?? [] : f.playlists ?? []) as T;
       case 'music/radios/library_items': return (f.radios ?? []) as T;
+      case 'music/live_sources': return (f.liveSources ?? []) as T;
       case 'music/recently_played_items': return (f.recent ?? []) as T;
       case 'music/search': return (f.search ?? {}) as T;
       default: return null as T;
@@ -106,6 +128,10 @@ export function installSendspinDevApi({ sendspinRef, setSendspin, setMa }: {
     },
     seek: positionMs => {
       calls.sendspin.push({ command: 'seek', args: { position_ms: positionMs } });
+      return true;
+    },
+    seekRelative: offsetMs => {
+      calls.sendspin.push({ command: 'seek_relative', args: { offset_ms: offsetMs } });
       return true;
     },
     get trackProgress() {

@@ -209,9 +209,13 @@ export default function App() {
           sendspin={sendspin.state}
           sendspinCommand={sendspin.command}
           sendspinSeek={sendspin.seek}
+          sendspinSeekRelative={sendspin.seekRelative}
           getProgress={sendspin.getProgress}
           updateSendspin={sendspin.update}
           ma={sendspin.ma}
+          maReady={sendspin.maReady}
+          queue={sendspin.queue}
+          maPermissions={sendspin.maPermissions}
         />
       )}
 

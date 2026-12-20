@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Heart, X } from 'lucide-react';
+import { Heart, ListPlus, Radio, X } from 'lucide-react';
 import type { SkinDefinition } from '../skins';
-import { artistNames, maApi, pickImage, type MaMediaItem, type MaPlayerQueue, type MusicAssistantApi } from '../audio/sources/musicAssistant';
+import {
+  artistNames,
+  maApi,
+  pickImage,
+  type MaMediaItem,
+  type MaPlayerQueue,
+  type MaPlayerSource,
+  type MaQueueOption,
+  type MusicAssistantApi,
+} from '../audio/sources/musicAssistant';
 import { favoritesFirst, playOption } from './sendspinView';
 import { errorText } from './useMusicAssistant';
 import SendspinMediaRow from './SendspinMediaRow';
@@ -9,7 +18,7 @@ import SendspinMediaRow from './SendspinMediaRow';
 interface SendspinMediaPickerProps {
   skin: SkinDefinition;
   ma: MusicAssistantApi;
-  queue: MaPlayerQueue | null;
+  queue: MaPlayerQueue | null | undefined;
   playerId: string;
   onClose: () => void;
 }
@@ -66,7 +75,7 @@ function useDebounced<T>(value: T, ms: number): T {
   return debounced;
 }
 
-/** Start music from the Music Assistant library on this player. */
+/** Start music from the Music Assistant library (or MA 2.11 live sources) on this player. */
 export default function SendspinMediaPicker({ skin, ma, queue, playerId, onClose }: SendspinMediaPickerProps) {
   const [tab, setTab] = useState<Tab>('playlists');
   const [query, setQuery] = useState('');
@@ -75,22 +84,43 @@ export default function SendspinMediaPicker({ skin, ma, queue, playerId, onClose
   const [startError, setStartError] = useState<string | null>(null);
 
   const library = useMaList(tab === 'playlists' ? 'playlists' : null, async () => {
-    const [favorites, all, radios] = await Promise.all([
-      maApi.playlists(ma, true),
+    // Single playlists request: sort favorites first client-side instead of querying twice.
+    const [all, radios, liveSources] = await Promise.all([
       maApi.playlists(ma),
       maApi.radios(ma).catch(() => [] as MaMediaItem[]),
+      maApi.liveSources(ma, playerId).catch(() => [] as MaPlayerSource[]),
     ]);
-    return { playlists: favoritesFirst(favorites ?? [], all ?? []), radios: radios ?? [] };
+    const list = all ?? [];
+    return {
+      playlists: favoritesFirst(list.filter(p => p.favorite === true), list),
+      radios: radios ?? [],
+      liveSources: (liveSources ?? []).filter(s => !s.passive),
+    };
   });
   const recent = useMaList(tab === 'recent' ? 'recent' : null, async () =>
     ((await maApi.recentlyPlayed(ma)) ?? []).filter(item => PLAYABLE.has(item.media_type)));
   const results = useMaList(tab === 'search' && search.length >= 2 ? `search:${search}` : null, () => maApi.search(ma, search));
 
-  const start = async (item: MaMediaItem) => {
+  const hasActiveQueue = !!(queue && queue.items > 0 && queue.current_item);
+
+  const start = async (item: MaMediaItem, option: MaQueueOption = playOption(queue)) => {
     setStarting(item.uri);
     setStartError(null);
     try {
-      await maApi.playMedia(ma, queue?.queue_id ?? playerId, item.uri, playOption(queue));
+      await maApi.playMedia(ma, queue?.queue_id ?? playerId, item.uri, option);
+      if (option !== 'add' && option !== 'next') onClose();
+    } catch (err) {
+      setStartError(errorText(err));
+    } finally {
+      setStarting(null);
+    }
+  };
+
+  const startSource = async (source: MaPlayerSource) => {
+    setStarting(`source:${source.id}`);
+    setStartError(null);
+    try {
+      await maApi.selectSource(ma, playerId, source.id);
       onClose();
     } catch (err) {
       setStartError(errorText(err));
@@ -108,7 +138,19 @@ export default function SendspinMediaPicker({ skin, ma, queue, playerId, onClose
           imageUrl={ma.imageUrl(pickImage(item), 80)}
           title={item.name}
           subtitle={subtitle(item)}
-          trailing={item.favorite ? <Heart size={12} fill="currentColor" className="opacity-60 flex-shrink-0" aria-label="Favorite" /> : undefined}
+          trailing={item.favorite === true ? <Heart size={12} fill="currentColor" className="opacity-60 flex-shrink-0" aria-label="Favorite" /> : undefined}
+          action={hasActiveQueue ? (
+            <button
+              onClick={() => start(item, 'next')}
+              disabled={starting !== null}
+              className={skin.sendspinButton}
+              title="Play next"
+              aria-label={`Play ${item.name} next`}
+              data-testid="sendspin-media-next"
+            >
+              <ListPlus size={14} />
+            </button>
+          ) : undefined}
           busy={starting === item.uri}
           disabled={starting !== null}
           onClick={() => start(item)}
@@ -126,6 +168,29 @@ export default function SendspinMediaPicker({ skin, ma, queue, playerId, onClose
       </div>
     ) : null;
 
+  const liveSourcesSection = (sources: MaPlayerSource[]) =>
+    sources.length > 0 ? (
+      <div key="live-sources" className="space-y-1">
+        <h4 className={`${skin.sendspinListMeta} uppercase tracking-wider px-2 pt-2`}>Live sources</h4>
+        <ul>
+          {sources.map(source => (
+            <SendspinMediaRow
+              key={source.id}
+              skin={skin}
+              imageUrl={null}
+              title={source.name}
+              subtitle="Live audio input"
+              trailing={<Radio size={12} className="opacity-60 flex-shrink-0" aria-hidden="true" />}
+              busy={starting === `source:${source.id}`}
+              disabled={starting !== null}
+              onClick={() => startSource(source)}
+              testId="sendspin-live-source"
+            />
+          ))}
+        </ul>
+      </div>
+    ) : null;
+
   const status = (loading: boolean, error: string | null, empty: boolean, emptyText: string) =>
     loading ? <p className={`${skin.sendspinListMeta} py-4 text-center`}>Loading…</p>
       : error ? <p className={`${skin.sendspinListMeta} py-4 text-center`} role="alert">{error}</p>
@@ -134,6 +199,8 @@ export default function SendspinMediaPicker({ skin, ma, queue, playerId, onClose
 
   const searchResults = results.data;
   const searchEmpty = !!searchResults && !['playlists', 'albums', 'artists', 'tracks', 'radio'].some(k => (searchResults[k as keyof typeof searchResults]?.length ?? 0) > 0);
+  const libraryEmpty = !!library.data && library.data.playlists.length === 0 && library.data.radios.length === 0 && library.data.liveSources.length === 0;
+  const hasMultipleSections = !!library.data && (library.data.radios.length > 0 || library.data.liveSources.length > 0);
 
   return (
     <div className={skin.sendspinPanel} role="dialog" aria-label="Start music" data-testid="sendspin-picker">
@@ -172,10 +239,10 @@ export default function SendspinMediaPicker({ skin, ma, queue, playerId, onClose
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain" role="tabpanel">
         {tab === 'playlists' && (
-          status(library.loading, library.error, !!library.data && library.data.playlists.length === 0 && library.data.radios.length === 0, 'No playlists in your library yet')
+          status(library.loading, library.error, libraryEmpty, 'No playlists in your library yet')
           ?? (library.data && (
-            library.data.radios.length > 0
-              ? <>{section('Playlists', library.data.playlists)}{section('Radio', library.data.radios)}</>
+            hasMultipleSections
+              ? <>{section('Playlists', library.data.playlists)}{section('Radio', library.data.radios)}{liveSourcesSection(library.data.liveSources)}</>
               : renderItems(library.data.playlists, item => artistNames(item) || 'Playlist')
           ))
         )}

@@ -244,19 +244,137 @@ test.describe('Sendspin bar with Music Assistant', () => {
     await expect(page.getByTestId('sendspin-status')).toHaveText('Paused');
   });
 
-  test('adds the current track to the favorites', async ({ page }) => {
+  test('adds and dislikes the current track via MA 2.11 set_item and syncs favorite_updated events', async ({ page }) => {
     await inject(page, { state: { metadata: playing }, progress, ma: { queue } });
     const heart = page.getByTestId('sendspin-favorite');
+    const dislike = page.getByTestId('sendspin-dislike');
     await expect(heart).toHaveAttribute('aria-pressed', 'false');
+    await expect(dislike).toHaveAttribute('aria-pressed', 'false');
+
+    await heart.click();
+    await expect(heart).toHaveAttribute('aria-pressed', 'true');
+    expect((await calls(page)).ma).toContainEqual({ command: 'music/favorites/set_item', args: { item: 'library://track/1', favorite: true } });
+
+    await dislike.click();
+    await expect(dislike).toHaveAttribute('aria-pressed', 'true');
+    await expect(heart).toHaveAttribute('aria-pressed', 'false');
+    expect((await calls(page)).ma).toContainEqual({ command: 'music/favorites/set_item', args: { item: 'library://track/1', favorite: false } });
+
+    // Live update from another MA client
+    await page.evaluate(() => (window as any).__voltvizSendspin.emitMaEvent({
+      event: 'favorite_updated',
+      object_id: 'library://track/1',
+      data: { uri: 'library://track/1', favorite: true },
+    }));
+    await expect(heart).toHaveAttribute('aria-pressed', 'true');
+    await expect(dislike).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('falls back to legacy add_item when MA 2.10 does not implement set_item', async ({ page }) => {
+    await inject(page, {
+      state: { metadata: playing },
+      progress,
+      ma: { queue, failing: { 'music/favorites/set_item': 'Invalid command: music/favorites/set_item' } },
+    });
+    const heart = page.getByTestId('sendspin-favorite');
     await heart.click();
     await expect(heart).toHaveAttribute('aria-pressed', 'true');
     expect((await calls(page)).ma).toContainEqual({ command: 'music/favorites/add_item', args: { item: 'library://track/1' } });
+    await expect(page.getByTestId('sendspin-dislike')).toHaveCount(0);
   });
 
   test('hides the heart when favorites cannot be changed', async ({ page }) => {
-    await inject(page, { state: { metadata: playing }, progress, ma: { queue, failing: ['music/favorites/add_item'] } });
+    await inject(page, { state: { metadata: playing }, progress, ma: { queue, failing: ['music/favorites/set_item'] } });
     await page.getByTestId('sendspin-favorite').click();
     await expect(page.getByTestId('sendspin-favorite')).toHaveCount(0);
+  });
+
+  test('falls back to Music Assistant queue artwork when Sendspin omits artwork_url', async ({ page }) => {
+    const queueWithImage = {
+      ...queue,
+      current_item: { ...current, image: { path: '/api/hassio_ingress/ma/imageproxy/queuecover?size=512' } },
+    };
+    await inject(page, { state: { metadata: playing }, progress, ma: { queue: queueWithImage } });
+    await expect(page.getByTestId('sendspin-track').locator('img')).toHaveAttribute('src', '/api/hassio_ingress/ma/imageproxy/queuecover?size=512');
+  });
+
+  test('supports relative skip, queue remove/clear, autoplay, crossfade, play next and live sources', async ({ page }) => {
+    await inject(page, {
+      state: { metadata: playing, supportedCmds: ['play', 'pause', 'stop', 'next', 'previous', 'volume', 'mute', 'switch'] },
+      progress,
+      ma: {
+        queue: { ...queue, autoplay_enabled: true, crossfade_available: true, crossfade_enabled: false },
+        queueItems: [current, queueItem('2', 'Ghosts n Stuff')],
+        playlists: [playlist('1', 'Night Drive', true)],
+        liveSources: [{ id: 'turntable', name: 'Record player', passive: false }],
+      },
+    });
+    // Group switch button
+    await page.getByTestId('sendspin-switch').click();
+    expect((await calls(page)).sendspin).toContainEqual({ command: 'switch', args: undefined });
+
+    // Relative skip via MA fallback
+    await page.getByTestId('sendspin-skip-forward').click();
+    expect((await calls(page)).ma).toContainEqual({ command: 'player_queues/skip', args: { queue_id: 'test-player', seconds: 15 } });
+
+    // Queue panel: autoplay, crossfade, remove upcoming item, clear
+    await page.getByTestId('sendspin-queue').click();
+    await page.getByTestId('sendspin-autoplay').click();
+    await page.getByTestId('sendspin-crossfade').click();
+    await page.getByTestId('sendspin-queue-remove').click();
+    await page.getByTestId('sendspin-queue-clear').click();
+    const maCalls = (await calls(page)).ma;
+    expect(maCalls).toContainEqual({ command: 'player_queues/autoplay', args: { queue_id: 'test-player', autoplay_enabled: false } });
+    expect(maCalls).toContainEqual({ command: 'player_queues/crossfade', args: { queue_id: 'test-player', crossfade_enabled: true } });
+    expect(maCalls).toContainEqual({ command: 'player_queues/delete_item', args: { queue_id: 'test-player', item_id_or_index: '2' } });
+    expect(maCalls).toContainEqual({ command: 'player_queues/clear', args: { queue_id: 'test-player' } });
+
+    // Media picker: play next + live source
+    await page.getByTestId('sendspin-add-music').click();
+    await page.getByTestId('sendspin-media-next').click();
+    expect((await calls(page)).ma).toContainEqual({
+      command: 'player_queues/play_media',
+      args: { queue_id: 'test-player', media: 'library://playlist/1', option: 'next' },
+    });
+    await page.getByTestId('sendspin-live-source').click();
+    expect((await calls(page)).ma).toContainEqual({
+      command: 'players/cmd/select_source',
+      args: { player_id: 'test-player', source: 'turntable' },
+    });
+  });
+
+  test('ignores local inactive queue events when grouped under a leader queue', async ({ page }) => {
+    const leaderQueue = { ...queue, queue_id: 'living-room', state: 'playing' };
+    await inject(page, { state: { metadata: playing }, progress, ma: { queue: leaderQueue } });
+    await expect(page.getByTestId('sendspin-status')).toHaveText('');
+    // Local playerId queue event must not overwrite the group leader's queue
+    await page.evaluate(() => (window as any).__voltvizSendspin.emitMaEvent({
+      event: 'queue_updated',
+      object_id: 'test-player',
+      data: { queue_id: 'test-player', active: false, items: 0, state: 'idle' },
+    }));
+    await expect(page.getByTestId('sendspin-status')).toHaveText('');
+    // Leader's queue event updates state
+    await page.evaluate(q => (window as any).__voltvizSendspin.emitMaEvent({
+      event: 'queue_updated',
+      object_id: 'living-room',
+      data: { ...q, state: 'paused' },
+    }), leaderQueue);
+    await expect(page.getByTestId('sendspin-status')).toHaveText('Paused');
+  });
+
+  test('hides write controls for MA 2.11 Guest users', async ({ page }) => {
+    await inject(page, {
+      state: { metadata: playing, supportedCmds: [] },
+      progress,
+      ma: { queue, user: { user_id: 'u-guest', username: 'guest', role: 'guest' } },
+    });
+    await expect(page.getByTestId('sendspin-favorite')).toHaveCount(0);
+    await expect(page.getByTestId('sendspin-shuffle')).toBeDisabled();
+    await expect(page.getByTestId('sendspin-repeat')).toBeDisabled();
+    await page.getByTestId('sendspin-queue').click();
+    await expect(page.getByTestId('sendspin-add-music')).toHaveCount(0);
+    await expect(page.getByTestId('sendspin-queue-clear')).toHaveCount(0);
   });
 
   test('seeks through Music Assistant when Sendspin cannot', async ({ page }) => {

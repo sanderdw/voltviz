@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ServerStateMetadata } from '@sendspin/sendspin-js';
 import { hasTrack, mapSdkState, sendspinWebSocketUrl, trackKey } from '../../src/audio/sources/sendspinState';
 import { tapPlayerOutput } from '../../src/audio/sources/sendspinOutput';
-import { asRepeatMode, deriveBarStatus, favoritesFirst, formatTime, nextRepeatMode, playOption, seekMode, statusLabel, withPending, type PendingChange } from '../../src/app/sendspinView';
+import { asRepeatMode, deriveBarStatus, favoritesFirst, formatTime, nextRepeatMode, playOption, seekMode, skipMode, statusLabel, withPending, type PendingChange } from '../../src/app/sendspinView';
 import type { MaMediaItem, MaPlayerQueue } from '../../src/audio/sources/musicAssistant';
 
 const track: ServerStateMetadata = {
@@ -159,12 +159,17 @@ describe('deriveBarStatus', () => {
   });
 });
 
-describe('seekMode', () => {
+describe('seekMode & skipMode', () => {
   it('prefers Sendspin, falls back to the Music Assistant queue, never on live streams', () => {
     expect(seekMode({ supportedCmds: ['seek'], durationMs: 185000, maQueue: true })).toBe('sendspin');
     expect(seekMode({ supportedCmds: ['play'], durationMs: 185000, maQueue: true })).toBe('ma');
     expect(seekMode({ supportedCmds: ['play'], durationMs: 185000, maQueue: false })).toBeNull();
     expect(seekMode({ supportedCmds: ['seek'], durationMs: 0, maQueue: true })).toBeNull();
+
+    expect(skipMode({ supportedCmds: ['seek_relative'], durationMs: 185000, maQueue: true })).toBe('sendspin');
+    expect(skipMode({ supportedCmds: ['play'], durationMs: 185000, maQueue: true })).toBe('ma');
+    expect(skipMode({ supportedCmds: ['play'], durationMs: 185000, maQueue: false })).toBeNull();
+    expect(skipMode({ supportedCmds: ['seek_relative'], durationMs: 0, maQueue: true })).toBeNull();
   });
 });
 
@@ -194,7 +199,8 @@ describe('shuffle and repeat', () => {
 
 describe('playOption', () => {
   const item = { queue_id: 'q', queue_item_id: 'i', name: 'Song' };
-  it('replaces an empty or finished queue and otherwise keeps it', () => {
+  it('avoids destructive replace while unresolved, replaces empty queues, and keeps active queues', () => {
+    expect(playOption(undefined)).toBe('play');
     expect(playOption(null)).toBe('replace');
     expect(playOption({ queue_id: 'q', active: true, items: 0 })).toBe('replace');
     expect(playOption({ queue_id: 'q', active: true, items: 3, current_item: null })).toBe('replace');

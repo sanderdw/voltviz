@@ -1,12 +1,21 @@
 /**
  * The Sendspin connection as the app uses it: the session and its state, the Music Assistant
- * API that comes with it inside the Home Assistant add-on, and the commands of the Sendspin bar.
+ * API (and active queue) that comes with it inside the Home Assistant add-on, browser media
+ * session wiring, and the commands of the Sendspin bar.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { initialSendspinState, trackKey, type ControllerCommand, type ControllerCommands, type SendspinSession, type SendspinState } from '../audio/sources/sendspinState';
-import type { MusicAssistantApi } from '../audio/sources/musicAssistant';
+import {
+  hasTrack,
+  initialSendspinState,
+  trackKey,
+  type ControllerCommand,
+  type ControllerCommands,
+  type SendspinSession,
+  type SendspinState,
+} from '../audio/sources/sendspinState';
+import { discoverMusicAssistant, pickImage, type MaEndpoint, type MusicAssistantApi } from '../audio/sources/musicAssistant';
 import { removeUrlParam } from './useAppState';
-import { useMaStatus } from './useMusicAssistant';
+import { useMaPermissions, useMaQueue, useMaStatus } from './useMusicAssistant';
 
 interface SendspinEvents {
   /** The audio to visualize; null when the connection is gone for good. */
@@ -23,21 +32,30 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
   // Music Assistant's API, only inside the Home Assistant add-on
   const [ma, setMa] = useState<MusicAssistantApi | null>(null);
   const maStatus = useMaStatus(ma);
+  const maEndpointRef = useRef<MaEndpoint | null | undefined>(undefined);
   const sessionRef = useRef<SendspinSession | null>(null);
   const eventsRef = useRef(events);
   eventsRef.current = events;
 
   const update = useCallback((patch: Partial<SendspinState>) => setState(prev => ({ ...prev, ...patch })), []);
 
-  // Load before Connect so the SDK can unlock audio in the click handler on mobile.
+  // Load Sendspin and pre-discover ma-config.json before Connect so player.unlock() stays
+  // synchronous inside the click handler on mobile browsers.
   useEffect(() => {
-    if (!dialogOpen || client) return;
+    if (!dialogOpen) return;
     let active = true;
-    import('../audio/sources/sendspin').then(module => {
-      if (active) setClient(module);
-    }, () => {
-      if (active) eventsRef.current.onError('Could not load Sendspin. Check your connection and reload VoltViz.');
-    });
+    if (!client) {
+      import('../audio/sources/sendspin').then(module => {
+        if (active) setClient(module);
+      }, () => {
+        if (active) eventsRef.current.onError('Could not load Sendspin. Check your connection and reload VoltViz.');
+      });
+    }
+    if (maEndpointRef.current === undefined) {
+      void discoverMusicAssistant().then(endpoint => {
+        if (active) maEndpointRef.current = endpoint;
+      });
+    }
     return () => { active = false; };
   }, [dialogOpen, client]);
 
@@ -91,33 +109,96 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
         // The connection is gone for good: back to the source selection instead of a dead stream
         eventsRef.current.onStream(null);
       },
-      onMusicAssistant: client => {
-        if (sessionRef.current === controller) setMa(client);
+      onMusicAssistant: maClient => {
+        if (sessionRef.current === controller) setMa(maClient);
       },
     });
     sessionRef.current = controller;
-    await controller.connect(serverUrl);
+    await controller.connect(serverUrl, maEndpointRef.current);
   };
 
-  const command = <T extends ControllerCommand>(name: T, params?: ControllerCommands[T]) =>
-    sessionRef.current?.command(name, params) ?? false;
-  const seek = (positionMs: number) => sessionRef.current?.seek(positionMs) ?? false;
+  const command = useCallback(<T extends ControllerCommand>(name: T, params?: ControllerCommands[T]) =>
+    sessionRef.current?.command(name, params) ?? false, []);
+  const seek = useCallback((positionMs: number) => sessionRef.current?.seek(positionMs) ?? false, []);
+  const seekRelative = useCallback((offsetMs: number) => sessionRef.current?.seekRelative(offsetMs) ?? false, []);
+  const setLocalVolume = useCallback((volume: number) => sessionRef.current?.setLocalVolume?.(volume), []);
+  const setLocalMuted = useCallback((muted: boolean) => sessionRef.current?.setLocalMuted?.(muted), []);
   // Stable, so the progress bar's timer isn't restarted on every render
   const getProgress = useCallback(() => sessionRef.current?.trackProgress ?? null, []);
 
+  // Lifted here so both SendspinBar and the artwork fallback (all visualizers) share one queue subscription
+  const refreshKey = `${trackKey(state.metadata) ?? ''}\u0000${state.groupName ?? ''}`;
+  const { queue, ready: maReady } = useMaQueue(ma, state.playerId, { refreshKey });
+  const maPermissions = useMaPermissions(ma);
+
   // Music Assistant's artwork URLs point at its own port (http://<host>:8095), which an https://
-  // page can't load and a phone away from home can't reach: through ingress when available.
-  // Memoized, so the metadata only changes when the server sends new metadata.
+  // page can't load and a phone away from home can't reach: rewrite through ingress. Also fall
+  // back to the MA queue item's image when Sendspin omits `artwork_url` (Sendspin/spec#388).
   const metadata = useMemo(() => {
-    const artwork = state.metadata?.artwork_url;
-    if (!state.metadata || !artwork || !ma) return state.metadata;
-    const local = ma.localImageUrl(artwork);
-    return local === artwork ? state.metadata : { ...state.metadata, artwork_url: local };
+    if (!state.metadata || !ma) return state.metadata;
+    const artwork = state.metadata.artwork_url;
+    if (artwork) {
+      const local = ma.localImageUrl(artwork);
+      return local === artwork ? state.metadata : { ...state.metadata, artwork_url: local };
+    }
+    if (!hasTrack(state.metadata) || !queue?.current_item) return state.metadata;
+    const fallback = ma.imageUrl(pickImage(queue.current_item), 512);
+    return fallback ? { ...state.metadata, artwork_url: fallback } : state.metadata;
     // maStatus: the rewrite needs Music Assistant's base_url from its handshake
-  }, [state.metadata, ma, maStatus]);
+  }, [state.metadata, ma, maStatus, queue?.current_item]);
   const shown = useMemo(() => (metadata === state.metadata ? state : { ...state, metadata }), [state, metadata]);
 
-  return { state: shown, ready: !!client, connecting, ma, connect, disconnect, command, seek, getProgress, update };
+  // Wire browser MediaSession metadata & hardware media keys while Sendspin is active
+  useEffect(() => {
+    const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
+    if (!ms || !shown.active) return;
+    if (typeof MediaMetadata !== 'undefined' && shown.metadata && hasTrack(shown.metadata)) {
+      ms.metadata = new MediaMetadata({
+        title: shown.metadata.title ?? '',
+        artist: shown.metadata.artist ?? '',
+        album: shown.metadata.album ?? '',
+        artwork: shown.metadata.artwork_url ? [{ src: shown.metadata.artwork_url }] : [],
+      });
+    } else {
+      ms.metadata = null;
+    }
+    const setHandler = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
+      try { ms.setActionHandler(action, fn); } catch { /* unsupported action in this browser */ }
+    };
+    const cmds = shown.supportedCmds;
+    setHandler('play', cmds.includes('play') ? () => { command('play'); } : null);
+    setHandler('pause', cmds.includes('pause') ? () => { command('pause'); } : null);
+    setHandler('stop', cmds.includes('stop') ? () => { command('stop'); } : null);
+    setHandler('previoustrack', cmds.includes('previous') ? () => { command('previous'); } : null);
+    setHandler('nexttrack', cmds.includes('next') ? () => { command('next'); } : null);
+    setHandler('seekbackward', cmds.includes('seek_relative') ? (d) => { seekRelative(-((d.seekOffset ?? 15) * 1000)); } : null);
+    setHandler('seekforward', cmds.includes('seek_relative') ? (d) => { seekRelative((d.seekOffset ?? 15) * 1000); } : null);
+    setHandler('seekto', cmds.includes('seek') ? (d) => { if (typeof d.seekTime === 'number') seek(d.seekTime * 1000); } : null);
+    return () => {
+      for (const action of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
+        setHandler(action, null);
+      }
+    };
+  }, [shown.active, shown.metadata, shown.supportedCmds, command, seek, seekRelative]);
+
+  return {
+    state: shown,
+    ready: !!client,
+    connecting,
+    ma,
+    maReady,
+    queue,
+    maPermissions,
+    connect,
+    disconnect,
+    command,
+    seek,
+    seekRelative,
+    setLocalVolume,
+    setLocalMuted,
+    getProgress,
+    update,
+  };
 }
 
 /**

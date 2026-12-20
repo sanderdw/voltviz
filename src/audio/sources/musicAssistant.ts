@@ -30,9 +30,36 @@ export interface MaMediaItem extends MaImageSource {
   uri: string;
   media_type: string;
   version?: string;
-  favorite?: boolean;
+  /** True = favorite, false = disliked (MA 2.11), null/undefined = unset. */
+  favorite?: boolean | null;
   artists?: { name: string }[];
   duration?: number | null;
+}
+
+export interface MaFavoriteUpdate {
+  uri: string;
+  media_type?: string;
+  item_id?: string;
+  favorite: boolean | null;
+}
+
+export interface MaUser {
+  user_id?: string;
+  username?: string;
+  role?: string;
+  permissions?: string[];
+}
+
+export interface MaPlayerSource {
+  id: string;
+  name: string;
+  passive?: boolean;
+  can_play_pause?: boolean;
+  can_seek?: boolean;
+  can_next_previous?: boolean;
+  can_shuffle?: boolean;
+  can_repeat?: boolean;
+  in_use_by?: string | null;
 }
 
 export interface MaQueueItem extends MaImageSource {
@@ -55,6 +82,10 @@ export interface MaPlayerQueue {
   repeat_mode?: string;
   /** A smart mix Music Assistant keeps filling; shuffle and repeat are locked. */
   is_dynamic?: boolean;
+  autoplay_enabled?: boolean;
+  crossfade_enabled?: boolean;
+  crossfade_available?: boolean;
+  dont_stop_the_music_enabled?: boolean;
   current_index?: number | null;
   /** Seconds. */
   elapsed_time?: number;
@@ -102,17 +133,67 @@ export interface MusicAssistantApi {
   close(): void;
 }
 
-export type MaEndpoint = { wsUrl: string; httpBase: string };
+export type MaEndpoint = {
+  wsUrl: string;
+  httpBase: string;
+  /** MA 2.11 authenticated Sendspin proxy over HA Ingress. */
+  sendspinUrl?: string;
+  /** Browser key sent on both MA `/ws` and `/sendspin` so MA binds this web player to the session. */
+  ingressClientKey?: string;
+};
+
+export interface MaStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
 
 const INGRESS_PREFIX = '/api/hassio_ingress/';
+const INGRESS_CLIENT_KEY_STORAGE = 'voltviz:ma_ingress_client_key';
+const CONFIGURED_PLAYER_STORAGE = 'voltviz:ma_configured_player';
+
+const defaultStorage = (): MaStorage | null => {
+  try {
+    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Persistent per-browser key (namespaced for VoltViz so it never collides with MA's own web player)
+ * used to bind the browser's Ingress Sendspin player to its MA API WebSocket session.
+ */
+export function getIngressClientKey(storage: MaStorage | null = defaultStorage()): string {
+  try {
+    const existing = storage?.getItem(INGRESS_CLIENT_KEY_STORAGE);
+    if (existing) return existing;
+  } catch { /* private mode / sandboxed iframe */ }
+  let key: string;
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    key = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  } else {
+    key = `${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`.slice(0, 32);
+  }
+  try {
+    storage?.setItem(INGRESS_CLIENT_KEY_STORAGE, key);
+  } catch { /* non-persistent fallback */ }
+  return key;
+}
 
 type PageLocation = Pick<Location, 'href' | 'pathname' | 'protocol' | 'host'>;
 
 /**
- * Finds Music Assistant's WebSocket, or null outside the add-on's ingress. The add-on's direct
- * port also serves ma-config.json, but MA's ingress path only exists on Home Assistant itself.
+ * Finds Music Assistant's WebSocket and authenticated Sendspin proxy, or null outside the
+ * add-on's ingress. The add-on's direct port also serves ma-config.json, but MA's ingress path
+ * only exists on Home Assistant itself.
  */
-export async function discoverMusicAssistant(loc: PageLocation = window.location, fetchImpl: typeof fetch = fetch): Promise<MaEndpoint | null> {
+export async function discoverMusicAssistant(
+  loc: PageLocation = window.location,
+  fetchImpl: typeof fetch = fetch,
+  storage: MaStorage | null = defaultStorage(),
+): Promise<MaEndpoint | null> {
   if (!loc.pathname.startsWith(INGRESS_PREFIX)) return null;
   try {
     const resp = await fetchImpl(new URL('ma-config.json', loc.href).href, { cache: 'no-store' });
@@ -122,7 +203,10 @@ export async function discoverMusicAssistant(loc: PageLocation = window.location
     if (typeof ingress_entry !== 'string' || !ingress_entry.startsWith(INGRESS_PREFIX)) return null;
     const httpBase = ingress_entry.endsWith('/') ? ingress_entry : ingress_entry + '/';
     const wsProto = loc.protocol === 'https:' ? 'wss:' : 'ws:';
-    return { wsUrl: `${wsProto}//${loc.host}${httpBase}ws`, httpBase };
+    const ingressClientKey = getIngressClientKey(storage);
+    const wsUrl = `${wsProto}//${loc.host}${httpBase}ws?ingress_client_key=${encodeURIComponent(ingressClientKey)}`;
+    const sendspinUrl = `${wsProto}//${loc.host}${httpBase}sendspin`;
+    return { wsUrl, httpBase, sendspinUrl, ingressClientKey };
   } catch {
     return null;
   }
@@ -285,9 +369,16 @@ export class MusicAssistantClient implements MusicAssistantApi {
   }
 
   private handleMessage(raw: unknown): void {
+    const text = String(raw);
+    // MA broadcasts queue_time_updated once per second per playing queue. Count it for liveness
+    // without paying JSON.parse overhead on mobile devices.
+    if (this._status === 'connected' && text.includes('"queue_time_updated"')) {
+      this.received++;
+      return;
+    }
     let msg: Record<string, any>;
     try {
-      msg = JSON.parse(String(raw));
+      msg = JSON.parse(text);
     } catch {
       return;
     }
@@ -471,16 +562,30 @@ export const maApi = {
     ma.request<null>('player_queues/play_index', { queue_id: queueId, index: queueItemId }),
   playMedia: (ma: MusicAssistantApi, queueId: string, uri: string, option: MaQueueOption) =>
     ma.request<null>('player_queues/play_media', { queue_id: queueId, media: uri, option }),
+  deleteQueueItem: (ma: MusicAssistantApi, queueId: string, queueItemId: string) =>
+    ma.request<null>('player_queues/delete_item', { queue_id: queueId, item_id_or_index: queueItemId }),
+  clearQueue: (ma: MusicAssistantApi, queueId: string) =>
+    ma.request<null>('player_queues/clear', { queue_id: queueId }),
   seek: (ma: MusicAssistantApi, queueId: string, seconds: number) =>
     ma.request<null>('player_queues/seek', { queue_id: queueId, position: Math.max(0, Math.round(seconds)) }),
+  skip: (ma: MusicAssistantApi, queueId: string, seconds: number) =>
+    ma.request<null>('player_queues/skip', { queue_id: queueId, seconds: Math.round(seconds) }),
   setShuffle: (ma: MusicAssistantApi, queueId: string, enabled: boolean) =>
     ma.request<null>('player_queues/shuffle', { queue_id: queueId, shuffle_enabled: enabled }),
   setRepeat: (ma: MusicAssistantApi, queueId: string, mode: RepeatMode) =>
     ma.request<null>('player_queues/repeat', { queue_id: queueId, repeat_mode: mode }),
+  setAutoplay: (ma: MusicAssistantApi, queueId: string, enabled: boolean) =>
+    ma.request<null>('player_queues/autoplay', { queue_id: queueId, autoplay_enabled: enabled }),
+  setCrossfade: (ma: MusicAssistantApi, queueId: string, enabled: boolean) =>
+    ma.request<null>('player_queues/crossfade', { queue_id: queueId, crossfade_enabled: enabled }),
   playlists: (ma: MusicAssistantApi, favorite?: boolean) =>
     ma.request<MaMediaItem[]>('music/playlists/library_items', { favorite, limit: 100, order_by: 'sort_name' }),
   radios: (ma: MusicAssistantApi) =>
     ma.request<MaMediaItem[]>('music/radios/library_items', { limit: 50, order_by: 'sort_name' }),
+  liveSources: (ma: MusicAssistantApi, playerId?: string) =>
+    ma.request<MaPlayerSource[]>('music/live_sources', playerId ? { player_id: playerId } : {}),
+  selectSource: (ma: MusicAssistantApi, playerId: string, source: string | null) =>
+    ma.request<null>('players/cmd/select_source', { player_id: playerId, source }),
   recentlyPlayed: (ma: MusicAssistantApi) =>
     ma.request<MaMediaItem[]>('music/recently_played_items', { limit: 20 }),
   search: (ma: MusicAssistantApi, query: string) =>
@@ -488,26 +593,71 @@ export const maApi = {
   /** The library version of a provider item, if it is in the library. */
   libraryItem: (ma: MusicAssistantApi, mediaType: string, itemId: string, provider: string) =>
     ma.request<MaMediaItem | null>('music/get_library_item', { media_type: mediaType, item_id: itemId, provider_instance_id_or_domain: provider }),
+  /** MA 2.11 tri-state favorite: true = like, false = dislike, null = clear. */
+  setFavorite: (ma: MusicAssistantApi, uri: string, favorite: boolean | null) =>
+    ma.request<null>('music/favorites/set_item', { item: uri, favorite }),
   addFavorite: (ma: MusicAssistantApi, uri: string) =>
     ma.request<null>('music/favorites/add_item', { item: uri }),
   removeFavorite: (ma: MusicAssistantApi, mediaType: string, libraryItemId: string) =>
     ma.request<null>('music/favorites/remove_item', { media_type: mediaType, library_item_id: libraryItemId }),
+  currentUser: (ma: MusicAssistantApi) =>
+    ma.request<MaUser | null>('auth/me'),
+  pairWebPlayer: (ma: MusicAssistantApi, pairingToken: string) =>
+    ma.request<null>('sendspin/pair_web_player', { pairing_token: pairingToken }),
   savePlayerConfig: (ma: MusicAssistantApi, playerId: string) =>
     ma.request<unknown>('config/players/save', { player_id: playerId, values: { hide_in_ui: false, expose_player_to_ha: true } }),
 };
 
-// Music Assistant registers Sendspin web players hidden and not exposed to
-// Home Assistant; flip both so the player is usable as soon as it appears.
-// MA may not have finished registering the player when the first server state
-// arrives, hence the retries.
-export async function configurePlayerInMA(ma: MusicAssistantApi, playerId: string): Promise<boolean> {
+export const isPermissionError = (err: unknown): boolean =>
+  err instanceof MaError && (
+    err.code === 401 || err.code === 403
+    || /permission|forbidden|unauthorized|requires the .* scope|not allowed|authentication required/i.test(err.message)
+  );
+
+export const isUnknownCommandError = (err: unknown): boolean =>
+  err instanceof MaError && /invalid command|unknown command/i.test(err.message);
+
+/**
+ * Pair a Sendspin web player with Music Assistant 2.11+ using its pairing token so the Noise
+ * session upgrades to a user-bound long-term PSK. Safe no-op on older MA servers.
+ */
+export async function pairWebPlayerInMA(ma: MusicAssistantApi, pairingToken: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await new Promise(r => setTimeout(r, 1500));
+    if (ma.status === 'unavailable' || ma.status === 'closed') return false;
+    try {
+      await maApi.pairWebPlayer(ma, pairingToken);
+      return true;
+    } catch (err) {
+      if (isUnknownCommandError(err) || isPermissionError(err)) return false;
+    }
+  }
+  return false;
+}
+
+// Music Assistant registers Sendspin web players hidden and not exposed to Home Assistant.
+// Flip both once per player id so deliberate changes made in MA are not overwritten on every
+// reconnect, and stop immediately when the signed-in user lacks player-config permissions
+// (standard MA 2.11 User and Guest roles).
+export async function configurePlayerInMA(
+  ma: MusicAssistantApi,
+  playerId: string,
+  storage: MaStorage | null = defaultStorage(),
+): Promise<boolean> {
+  try {
+    if (storage?.getItem(CONFIGURED_PLAYER_STORAGE) === playerId) return true;
+  } catch { /* ignore */ }
   for (let attempt = 0; attempt < 5; attempt++) {
     if (attempt > 0) await new Promise(r => setTimeout(r, 2000));
     if (ma.status === 'unavailable' || ma.status === 'closed') return false;
     try {
       await maApi.savePlayerConfig(ma, playerId);
+      try { storage?.setItem(CONFIGURED_PLAYER_STORAGE, playerId); } catch { /* ignore */ }
       return true;
-    } catch { /* not registered yet, or the connection is still coming up */ }
+    } catch (err) {
+      if (isPermissionError(err) || isUnknownCommandError(err)) return false;
+      /* not registered yet, or the connection is still coming up */
+    }
   }
   return false;
 }

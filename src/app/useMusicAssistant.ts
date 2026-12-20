@@ -1,9 +1,20 @@
 /**
- * React side of the Music Assistant API: its connection status, the queue that plays on the
- * VoltViz player, the upcoming items and the favorite state of the current track.
+ * React side of the Music Assistant API: its connection status, user permissions, the queue
+ * that plays on the VoltViz player, the upcoming items and the like/dislike state of the
+ * current track.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { maApi, type MaMediaItem, type MaPlayerQueue, type MaQueueItem, type MaStatus, type MusicAssistantApi } from '../audio/sources/musicAssistant';
+import {
+  isPermissionError,
+  isUnknownCommandError,
+  maApi,
+  type MaFavoriteUpdate,
+  type MaMediaItem,
+  type MaPlayerQueue,
+  type MaQueueItem,
+  type MaStatus,
+  type MusicAssistantApi,
+} from '../audio/sources/musicAssistant';
 
 const noSubscription = () => () => {};
 
@@ -14,15 +25,62 @@ export function useMaStatus(ma: MusicAssistantApi | null): MaStatus {
 
 export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
+export interface MaPermissions {
+  canControl: boolean;
+  canWriteLibrary: boolean;
+  isGuest: boolean;
+}
+
+const DEFAULT_PERMISSIONS: MaPermissions = { canControl: true, canWriteLibrary: true, isGuest: false };
+
 /**
- * The player's active queue. Fetched on connect, on every track change and on group changes,
- * then kept current by queue_updated events; polled while `poll` is set in case events are missed.
+ * Checks whether the signed-in MA 2.11 user is a read-only Guest so write controls can be
+ * hidden upfront instead of failing on click. Defaults to permissive on MA 2.10 or fakes.
  */
-export function useMaQueue(ma: MusicAssistantApi | null, playerId: string | null, { refreshKey, poll }: { refreshKey: string; poll: boolean }) {
+export function useMaPermissions(ma: MusicAssistantApi | null): MaPermissions {
+  const status = useMaStatus(ma);
+  const ready = status === 'connected' && ma !== null;
+  const [perms, setPerms] = useState<MaPermissions>(DEFAULT_PERMISSIONS);
+
+  useEffect(() => {
+    if (!ready || !ma) {
+      setPerms(DEFAULT_PERMISSIONS);
+      return;
+    }
+    let cancelled = false;
+    maApi.currentUser(ma)
+      .then(user => {
+        if (cancelled || !user) return;
+        const isGuest = user.role === 'guest';
+        const scopes = Array.isArray(user.permissions) ? user.permissions : null;
+        const canControl = isGuest ? false : scopes ? (scopes.includes('*') || scopes.includes('queues.control') || scopes.includes('players.control')) : true;
+        const canWriteLibrary = isGuest ? false : scopes ? (scopes.includes('*') || scopes.includes('library.write')) : true;
+        setPerms({ canControl, canWriteLibrary, isGuest });
+      })
+      .catch(() => {
+        if (!cancelled) setPerms(DEFAULT_PERMISSIONS);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ready, ma]);
+
+  return perms;
+}
+
+/**
+ * The player's active queue. Fetched on connect, on track/group/topology changes and on wake,
+ * then kept current by queue_updated events (strictly for the active queue id so a local
+ * inactive queue event never overwrites a group leader's queue).
+ */
+export function useMaQueue(ma: MusicAssistantApi | null, playerId: string | null, { refreshKey }: { refreshKey: string }) {
   const status = useMaStatus(ma);
   const ready = status === 'connected' && ma !== null && playerId !== null;
-  const [queue, setQueue] = useState<MaPlayerQueue | null>(null);
+  // undefined = still loading; null = resolved and no active queue
+  const [queue, setQueue] = useState<MaPlayerQueue | null | undefined>(undefined);
   const queueId = useRef<string | null>(null);
+  const resolved = useRef(false);
+  const playerTopology = useRef<string | null>(null);
   const seq = useRef(0);
 
   const refresh = useCallback(() => {
@@ -31,6 +89,7 @@ export function useMaQueue(ma: MusicAssistantApi | null, playerId: string | null
     maApi.activeQueue(ma, playerId)
       .then(q => {
         if (n !== seq.current) return;
+        resolved.current = true;
         queueId.current = q?.queue_id ?? null;
         setQueue(q ?? null);
       })
@@ -38,29 +97,45 @@ export function useMaQueue(ma: MusicAssistantApi | null, playerId: string | null
   }, [ma, playerId]);
 
   useEffect(() => {
-    if (ready) refresh();
-    else setQueue(null);
+    if (ready) {
+      refresh();
+    } else {
+      resolved.current = false;
+      queueId.current = null;
+      playerTopology.current = null;
+      setQueue(undefined);
+    }
   }, [ready, refresh, refreshKey]);
 
   useEffect(() => {
-    if (!ready || !ma) return;
+    if (!ready || !ma || !playerId) return;
     return ma.onEvent(event => {
-      // Every client gets every event: only take this player's queue. queue_time_updated
-      // (every second while playing) is left out on purpose.
+      // Re-resolve active queue when this player joins/leaves a group or switches active source
+      if (event.event === 'player_updated' && event.object_id === playerId && event.data && typeof event.data === 'object') {
+        const p = event.data as { synced_to?: string | null; active_source?: string | null; active_group?: string | null };
+        const nextTopology = `${p.synced_to ?? ''}\u0000${p.active_group ?? ''}\u0000${p.active_source ?? ''}`;
+        if (playerTopology.current !== null && playerTopology.current !== nextTopology) {
+          refresh();
+        }
+        playerTopology.current = nextTopology;
+        return;
+      }
       if (event.event !== 'queue_updated' && event.event !== 'queue_added') return;
-      if (!event.object_id || (event.object_id !== queueId.current && event.object_id !== playerId)) return;
-      if (!event.data || typeof event.data !== 'object') return;
+      if (!event.object_id || !event.data || typeof event.data !== 'object') return;
+      // Once we know the active queue (which may belong to a group leader), ignore events for
+      // other queues — including our own inactive local playerId queue.
+      const targetId = queueId.current;
+      if (targetId !== null) {
+        if (event.object_id !== targetId) return;
+      } else if (event.object_id !== playerId) {
+        return;
+      }
       seq.current++;
+      resolved.current = true;
       queueId.current = (event.data as MaPlayerQueue).queue_id ?? queueId.current;
       setQueue(event.data as MaPlayerQueue);
     });
-  }, [ready, ma, playerId]);
-
-  useEffect(() => {
-    if (!ready || !poll) return;
-    const id = window.setInterval(refresh, 5000);
-    return () => window.clearInterval(id);
-  }, [ready, poll, refresh]);
+  }, [ready, ma, playerId, refresh]);
 
   useEffect(() => {
     if (!ready) return;
@@ -77,11 +152,11 @@ export function useMaQueue(ma: MusicAssistantApi | null, playerId: string | null
     };
   }, [ready, refresh]);
 
-  return { queue: ready ? queue : null, ready };
+  return { queue: ready ? queue : undefined, ready };
 }
 
 /** The current and upcoming queue items, while `open`. */
-export function useMaQueueItems(ma: MusicAssistantApi | null, queue: MaPlayerQueue | null, open: boolean) {
+export function useMaQueueItems(ma: MusicAssistantApi | null, queue: MaPlayerQueue | null | undefined, open: boolean) {
   const [items, setItems] = useState<MaQueueItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const queueId = queue?.queue_id ?? null;
@@ -118,33 +193,56 @@ export function useMaQueueItems(ma: MusicAssistantApi | null, queue: MaPlayerQue
     if (!queueId) setItems(null);
   }, [queueId]);
 
-  return { items: open && queueId ? items : null, error };
+  return { items: open && queueId ? items : null, error, reload: load };
 }
 
 const FAVORITABLE = new Set(['track', 'radio']);
 
-type FavoriteState = { uri: string; favorite: boolean; libraryItemId: string | null };
+type FavoriteValue = boolean | null;
+type FavoriteState = { uri: string; favorite: FavoriteValue; libraryItemId: string | null };
+
+const normalizeFavorite = (value: unknown): FavoriteValue =>
+  value === true ? true : value === false ? false : null;
 
 async function resolveFavorite(ma: MusicAssistantApi, item: MaMediaItem): Promise<FavoriteState> {
-  if (item.provider === 'library') return { uri: item.uri, favorite: !!item.favorite, libraryItemId: item.item_id };
+  if (item.provider === 'library') {
+    // MA 2.10 uses false for "not favorite"; MA 2.11 uses true/false/null (where false = disliked,
+    // though MA 2.10 tracks report boolean false). Keep boolean | null as reported.
+    return { uri: item.uri, favorite: item.favorite === true ? true : null, libraryItemId: item.item_id };
+  }
   try {
     const libraryItem = await maApi.libraryItem(ma, item.media_type, item.item_id, item.provider);
-    return { uri: item.uri, favorite: !!libraryItem?.favorite, libraryItemId: libraryItem?.item_id ?? null };
+    return {
+      uri: item.uri,
+      favorite: libraryItem ? (libraryItem.favorite === true ? true : null) : null,
+      libraryItemId: libraryItem?.item_id ?? null,
+    };
   } catch {
     // Not in the library (yet): adding it as a favorite puts it there
-    return { uri: item.uri, favorite: false, libraryItemId: null };
+    return { uri: item.uri, favorite: null, libraryItemId: null };
   }
 }
 
-/** Favorite state of the current track or radio station, with an optimistic toggle. */
-export function useFavorite(ma: MusicAssistantApi | null, item: MaMediaItem | null | undefined) {
+/**
+ * Tri-state favorite/dislike for the current track or radio station:
+ * - Uses MA 2.11's single `music/favorites/set_item` command (true = like, false = dislike, null = clear)
+ * - Falls back seamlessly to `add_item` / `remove_item` on MA 2.10
+ * - Stays in sync with MA 2.11 `favorite_updated` events
+ */
+export function useFavorite(ma: MusicAssistantApi | null, item: MaMediaItem | null | undefined, { enabled = true }: { enabled?: boolean } = {}) {
   const [state, setState] = useState<FavoriteState | null>(null);
   const [busy, setBusy] = useState(false);
-  /** Items the toggle failed for (e.g. a user without library write access): hide the heart. */
+  /** False once MA reports `music/favorites/set_item` is unknown (MA 2.10). */
+  const [supportsTriState, setSupportsTriState] = useState(true);
+  /** Items the toggle failed for (e.g. a user without library write access): hide controls. */
   const [failed, setFailed] = useState<string | null>(null);
   const itemRef = useRef(item);
   itemRef.current = item;
-  const uri = item && FAVORITABLE.has(item.media_type) ? item.uri : null;
+  const uri = enabled && item && FAVORITABLE.has(item.media_type) ? item.uri : null;
+
+  useEffect(() => {
+    setSupportsTriState(true);
+  }, [ma]);
 
   useEffect(() => {
     setState(prev => (prev?.uri === uri ? prev : null));
@@ -159,14 +257,39 @@ export function useFavorite(ma: MusicAssistantApi | null, item: MaMediaItem | nu
     };
   }, [ma, uri]);
 
-  const toggle = async () => {
+  useEffect(() => {
+    if (!ma || !uri) return;
+    return ma.onEvent(event => {
+      if (event.event !== 'favorite_updated') return;
+      const data = event.data as MaFavoriteUpdate | undefined;
+      const eventUri = data?.uri ?? event.object_id;
+      if (eventUri !== uri) return;
+      setState(prev => (prev && prev.uri === uri ? { ...prev, favorite: normalizeFavorite(data?.favorite) } : prev));
+    });
+  }, [ma, uri]);
+
+  const setTo = async (next: FavoriteValue) => {
     const current = itemRef.current;
     if (!ma || !current || !state || state.uri !== current.uri || busy) return;
     const previous = state;
-    setState({ ...state, favorite: !state.favorite });
+    setState({ ...state, favorite: next });
     setBusy(true);
     try {
-      if (!previous.favorite) {
+      if (supportsTriState) {
+        try {
+          await maApi.setFavorite(ma, current.uri, next);
+          return;
+        } catch (err) {
+          if (!isUnknownCommandError(err)) throw err;
+          // MA 2.10: fall back to legacy add_item / remove_item
+          setSupportsTriState(false);
+          if (next === false) {
+            setState(previous);
+            return;
+          }
+        }
+      }
+      if (next === true) {
         await maApi.addFavorite(ma, current.uri);
         const libraryItemId = current.provider === 'library'
           ? current.item_id
@@ -179,12 +302,20 @@ export function useFavorite(ma: MusicAssistantApi | null, item: MaMediaItem | nu
     } catch (err) {
       console.warn('VoltViz: could not change the favorite', err);
       setState(previous);
-      setFailed(current.uri);
+      if (isPermissionError(err) || next !== false) setFailed(current.uri);
     } finally {
       setBusy(false);
     }
   };
 
-  const available = state !== null && uri !== null && state.uri === uri && failed !== uri;
-  return { available, favorite: available && state.favorite, busy, toggle };
+  const available = enabled && state !== null && uri !== null && state.uri === uri && failed !== uri;
+  return {
+    available,
+    favorite: available && state.favorite === true,
+    disliked: available && state.favorite === false,
+    canDislike: available && supportsTriState && item?.media_type === 'track',
+    busy,
+    toggle: () => setTo(state?.favorite === true ? null : true),
+    toggleDislike: () => setTo(state?.favorite === false ? null : false),
+  };
 }
