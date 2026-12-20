@@ -126,12 +126,17 @@ const FaultCathedral: VisualizerFactory = async ({ container }) => {
     u.set([(.72 * Math.sin(sun) + .13 * s.pan) * (1 - release * .92), -.66 - .15 * Math.cos(sun * 1.41) - .072 * s.mid, shadow.w, shadow.h], offset.sun);
   }
 
+  const shadowClear = new Float32Array([1, 1, 1, 1]);
+  // The scene stores HDR light in RGB and the haze ray's far distance in alpha.
+  const sceneClear = new Float32Array([0, 0, 0, 64]);
   function geometry(target: typeof shadow, light: boolean) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
     gl.viewport(0, 0, target.w, target.h);
-    if (light) gl.clearColor(1, 1, 1, 1);
-    else gl.clearColor(u[offset.colA] * 6, u[offset.colA + 1] * 6, u[offset.colA + 2] * 6, 64);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!light) {
+      for (let i = 0; i < 3; i++) sceneClear[i] = u[offset.colA + i] * 6;
+    }
+    gl.clearBufferfv(gl.COLOR, 0, light ? shadowClear : sceneClear);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
     passes.use(light ? prog.shadow : prog.wall);
     if (!light) {
       gl.activeTexture(gl.TEXTURE0);

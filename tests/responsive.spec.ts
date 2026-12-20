@@ -13,7 +13,8 @@ const headerFits = async (page: Page) => {
 
 const startMicrophone = async (page: Page) => {
   await page.getByRole('button', { name: 'Microphone' }).click();
-  await expect(page.getByTestId('visualizer-picker-open')).toBeVisible();
+  // The picker is already visible on the idle screen, before capture resolves.
+  await expect(page.getByRole('button', { name: 'Change audio source, Microphone' })).toBeVisible();
 };
 
 for (const viewport of [{ width: 320, height: 640 }, { width: 375, height: 740 }, { width: 768, height: 1024 }]) {
