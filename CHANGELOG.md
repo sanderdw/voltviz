@@ -4,34 +4,14 @@
 
 ## [0.51.0] - 2026-12-21
 
-### Visualizers
-- Give the VU Meter more headroom on loud music. The needles now damp brief peaks, return to zero in silence and leave the scale markings clear.
-- Data Dashboard now shows live band levels and overall RMS instead of preset percentages. Meters return to zero in silence. Removed the decorative play and pause icons below the equalizer.
-- Keep changes in loud passages visible in Liquid Smoke, Inside Quantum, Smoke Rings, Eclipse Rings, Pendulum Wave, Prism Bloom, Arc Loom, Hex Tide and Fault Cathedral. Beat hits retain their original strength.
-
-### Sendspin
-- Choose **Visualize only** before connecting or from **Audio output**. This device stays silent even if another player unmutes the group. Speaker volume and mute no longer change the signal used for beat detection.
-- Play in sync with other speakers by default. Adjust output delay for external speakers, with the same compensation applied to the visuals. **Stream details** shows audio format, clock status, sync error, output latency and resyncs.
-- Use the bar for this device's volume. Open the speaker button for group volume, mute, Switch group and Leave group. Repeat skips modes the server does not offer.
-- Set a player name, pair with servers that display a code request, and reuse the last standalone server address. The player keeps the last track visible during connection loss and offers **Reconnect** after automatic retries.
-- Enable **Keep screen awake** on supported displays and follow track progress on the lock screen in browsers with Media Session support.
-
-### Radio
-- Keep station names when opening M3U playlists with a space after the comment marker, including lists from Webradiostreams.nl.
+- **Sendspin** syncs by default. Control device and group volume separately or choose **Visualize only** for silent playback.
+- **VU Meter**, **Data Dashboard** and other visualizers respond better to loud music.
+- **Radio** keeps station names from Webradiostreams.nl playlists.
 
 ## [0.50.1] - 2026-12-20
 
-### Music Assistant & Sendspin
-- Connect Sendspin directly through Music Assistant 2.11's authenticated Ingress `/sendspin` proxy with a persistent, VoltViz-namespaced `ingress_client_key` shared with the Music Assistant API WebSocket (falling back to the add-on proxy on older Music Assistant versions).
-- Start Music Assistant's API connection in parallel with Sendspin and pair the web player via `sendspin/pair_web_player` so encrypted sessions upgrade cleanly for every user role.
-- Save default player visibility settings at most once per browser player ID and stop retrying immediately when the signed-in user lacks player-configuration permissions.
-- Fall back to the Music Assistant queue item's artwork whenever Sendspin metadata omits `artwork_url` (future-proofing for Sendspin spec #388 across both the player bar and all cover-art visualizers).
-- Fix grouped-player queue synchronization so inactive local queue events no longer overwrite a group leader's queue, re-resolve active queues on group/source changes, drop 5-second queue polling, pre-skip `queue_time_updated` frames before JSON parsing, and fetch library playlists in a single request.
-
-### Controls
-- Upgrade favorites to Music Assistant 2.11's tri-state `music/favorites/set_item` (with automatic fallback for MA 2.10), add a **Dislike** button next to favorites, and stay in sync with live `favorite_updated` events.
-- Add **±15s skip** controls (`seek_relative` / `player_queues/skip`), **Play next** and **Live sources** (`music/live_sources`) in the media picker, **remove item**, **clear queue**, **Autoplay** and **Crossfade** toggles in the queue panel, a **Switch group** button when advertised, and browser **MediaSession** hardware/lock-screen controls.
-- Throttle volume slider updates while dragging, label group volume clearly when grouped, clamp the seek slider to `seek_max_ms`, display Music Assistant refusal reasons in the bar, avoid destructive queue replacement before queue state resolves, and hide write controls for Music Assistant 2.11 Guest accounts.
+- **Music Assistant** connects faster and keeps group queues, covers and favorites in sync.
+- Skip 15 seconds, play a track next, edit the queue or control playback from the lock screen.
 
 ## [0.50.0] - 2026-12-20
 
