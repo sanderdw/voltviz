@@ -45,6 +45,7 @@ Use `look` to choose a palette for the [kinetic light installations](renderers.m
 | Visualizer | `viz` | `shot` values |
 | --- | --- | --- |
 | Fault Cathedral | `faultcathedral` | `side`, `nave`, `floor`, `gallery`, `rift` |
+| Code Rain | `coderain` | `aisle`, `hall`, `orbit`, `rise`, `skim`, `crane`, `macro` |
 | Smoke Rings | `smokerings` | `stage`, `low`, `axis`, `fixture`, `rim` |
 | Eclipse Rings | `eclipserings` | `stage`, `rim`, `low`, `plan`, `halo` |
 | Pendulum Wave | `pendulumwave` | `stage`, `end`, `macro`, `plan`, `low` |

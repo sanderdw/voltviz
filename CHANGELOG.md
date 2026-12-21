@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.52.0] - 2026-12-21
+
+- **Code Rain** is a new visualizer where glowing code falls onto black water. Kicks send shock waves through it, snares turn a layer red, and a drop freezes the code in mid-air while the camera swings around it.
+- The rain also forms a turning solid and a crown that follows the spectrum. Choose from seven camera views, or add `&look=cyber`, `amber` or `ice` to the link for other colours.
+
 ## [0.51.0] - 2026-12-21
 
 - **Sendspin** syncs by default. Adjust device and group volume separately or choose **Visualize only** for silent playback.

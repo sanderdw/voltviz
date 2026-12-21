@@ -59,6 +59,14 @@ These six installations share the [lens and film passes](../../src/visualizers/l
 
 Use `?viz=arcloom&shot=axis&figure=braid&look=aurora` to look down the length of the braid. Omit any of `shot`, `figure` or `look` to let that setting change with the music. All six accept `neon`, `ember`, `lagoon`, `aurora`, `dusk` and `gold` for `look`. Add `&drop=1` to rehearse the drop repeatedly.
 
+### Code Rain
+
+<img src="../../src/images/previews/coderain.jpg" width="240" alt="An aisle between walls of falling green glyphs, reflected in black water">
+
+In [**Code Rain**](../../src/visualizers/impl/CodeRain.ts) (`?viz=coderain`) the glyphs stay in a fixed lattice while light falls through them. Kicks send a shock wave through the code and the water. Snares corrupt a layer in red, and hats rewrite single cells. A drop bursts the lattice and holds it in the air while the camera swings around it.
+
+Hold a setting with `shot` (aisle, hall, orbit, rise, skim, crane, macro), `figure` (rain, core, crown) or `look` (code, cyber, amber, ice). Without `look` the code is green. Add `&drop=1` to repeat the drop.
+
 ### Simulation and persistent state
 
 | | Reference | Copy it for |

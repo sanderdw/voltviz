@@ -9,6 +9,7 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
+  { id: 'coderain', name: 'Code Rain', module: 'CodeRain' },
   { id: 'smokerings', name: 'Smoke Rings', module: 'SmokeRings' },
   { id: 'faultcathedral', name: 'Fault Cathedral', module: 'FaultCathedral' },
   { id: 'eclipserings', name: 'Eclipse Rings', module: 'EclipseRings' },

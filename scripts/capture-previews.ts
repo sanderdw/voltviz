@@ -21,12 +21,13 @@ const PORT = Number(process.env.PREVIEW_PORT ?? 3100);
 const BASE_URL = process.env.PREVIEW_BASE_URL ?? `http://127.0.0.1:${PORT}`;
 const WARMUP_MS = 3500;
 /** Simulations that need longer to take shape (this browser renders in software, a few frames a second). */
-const LONG_WARMUP_MS: Record<string, number> = { sheetmusic: 6500, fireworksshow: 6500, sungalizer: 7300, cybergridcanvas: 12_000, fluidsmoke: 12_000, murmuration: 9000, lamptheatre: 14_000, cymatics: 25000 };
+const LONG_WARMUP_MS: Record<string, number> = { sheetmusic: 6500, fireworksshow: 6500, sungalizer: 7300, cybergridcanvas: 12_000, coderain: 8000, fluidsmoke: 12_000, murmuration: 9000, lamptheatre: 14_000, cymatics: 25000 };
 
 // Extra query params for visualizers that need tweaking to screenshot well.
 // cybermatrix: its bloom pass saturates to white under headless software GL;
 // minimal sensitivity keeps the capture recognizable.
 const CAPTURE_PARAMS: Record<string, string> = {
+  coderain: '&shot=aisle&sensitivity=1.6',
   smokerings: '&shot=stage&look=aurora&speed=0.65',
   faultcathedral: '&shot=side&drop=1&speed=0.55',
   eclipserings: '&shot=low&figure=orbit&look=gold',

@@ -247,7 +247,8 @@ export function filmPrograms(common: string) {
   };
 }
 
-type FilmPrograms = Record<keyof ReturnType<typeof filmPrograms>, Program>;
+/** The temporal resolve is drawn by the renderers that keep a history, not by createFilm. */
+type FilmPrograms = Record<Exclude<keyof ReturnType<typeof filmPrograms>, 'taa'>, Program>;
 
 export function createFilm(gl: GL, passes: Passes, prog: FilmPrograms, width: number, height: number) {
   const targets: Target[] = [];

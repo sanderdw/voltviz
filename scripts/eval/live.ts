@@ -44,7 +44,7 @@ const RAW = '.cache/eval/live-raw';
 const ids = arg('ids', '') ? arg('ids', '').split(',') : visualizers.map(v => v.id);
 
 /** Visualizers whose effects are meant to hit on the beat (engine beat triggers). */
-export const BEAT_DRIVEN = new Set(['smokerings', 'faultcathedral', 'eclipserings', 'pendulumwave', 'prismbloom', 'arcloom', 'hextide',
+export const BEAT_DRIVEN = new Set(['coderain', 'smokerings', 'faultcathedral', 'eclipserings', 'pendulumwave', 'prismbloom', 'arcloom', 'hextide',
   'murmuration', 'lamptheatre', 'anunakisphere', 'cybercity', 'aurumleaf', 'fractalorb', 'razor1911', 'icons', 'yourlogo',
   'fireworksshow', 'defqonmainstage', 'mossball', 'msdefrag', 'disneydroneshow', 'halftonepulse', 'lasershow', 'kaleidoscope',
   'blobtracker', 'daybreak', 'oscilloscope', 'pulsar', 'cymatics', 'teslacoil', 'kintsugi', 'pinmirrors', 'caustics']);
