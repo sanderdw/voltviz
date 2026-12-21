@@ -11,7 +11,7 @@ export function stationUrl(value: string, base?: string): string {
 }
 
 export function parsePlaylist(text: string, base?: string): Station[] {
-  if (/^#EXT-X-/im.test(text)) throw new Error('HLS playlists need a direct audio stream URL instead.');
+  if (/^#[ \t]*EXT-X-/im.test(text)) throw new Error('HLS playlists need a direct audio stream URL instead.');
   const result: Station[] = [];
   const titles = new Map<string, string>();
   const lines = text.split(/\r?\n/).map(s => s.trim());
@@ -21,7 +21,8 @@ export function parsePlaylist(text: string, base?: string): Station[] {
   }
   let label = '';
   for (const line of lines) {
-    if (/^#EXTINF:/i.test(line)) label = line.slice(line.indexOf(',') + 1).trim();
+    // Some broadcasters and Webradiostreams.nl put a space after the comment marker.
+    if (/^#\s*EXTINF:[^,]*,/i.test(line)) label = line.slice(line.indexOf(',') + 1).trim();
     if (!line || /^[#;\[]/.test(line)) continue;
     const file = /^File(\d+)=(.*)/i.exec(line);
     if (!file && /^\w+=/.test(line)) continue;

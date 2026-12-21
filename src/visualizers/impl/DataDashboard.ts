@@ -1,3 +1,5 @@
+import { softLevel } from '../lib/audio';
+import { DashboardLevels } from '../lib/dashboardLevels';
 import { mountCanvas2D } from '../lib/canvas2d';
 import type { VisualizerFactory } from '../runtime/types';
 import type { VisualizerSettings } from '../../types';
@@ -11,21 +13,27 @@ const DataDashboard: VisualizerFactory = ({ container }) => {
   canvas.className = 'w-full h-full';
   canvas.style.background = '#0f0f1a';
 
+  const levels = new DashboardLevels();
+  const spectrum = new Float32Array(128);
   let time = 0;
 
   return {
     resize: (w, h, dpr) => c.resize(w, h, dpr),
-    frame({ audio, settings }) {
+    frame({ audio, settings, dt }) {
       const width = c.cssWidth;
       const height = c.cssHeight;
 
-      const dataArray = audio.spectrum({ fftSize: 256, smoothing: 0.8 });
+      levels.update(audio, settings.sensitivity, dt);
+      const data = audio.spectrum({ fftSize: 256, smoothing: 0.8 });
+      for (let i = 0; i < spectrum.length; i++) {
+        spectrum[i] = audio.silent ? 0 : softLevel(data[i] / 255 * settings.sensitivity);
+      }
 
       ctx.clearRect(0, 0, width, height);
       ctx.fillStyle = '#0f0f1a';
       ctx.fillRect(0, 0, width, height);
 
-      time += 0.01 * settings.speed;
+      time += dt * 0.6 * settings.speed;
 
       const padding = Math.min(width, height) * 0.05;
       const gap = padding;
@@ -37,36 +45,36 @@ const DataDashboard: VisualizerFactory = ({ container }) => {
       ctx.translate(padding, padding);
 
       // 1. Top Left: Equalizer
-      drawEqualizer(ctx, colWidth, rowHeight, dataArray, settings);
+      drawEqualizer(ctx, colWidth, rowHeight, spectrum, settings);
 
       // 2. Top Right: Circular Progress
       ctx.save();
       ctx.translate(colWidth + gap, 0);
-      drawCircularProgress(ctx, colWidth, rowHeight, dataArray, settings);
+      drawCircularProgress(ctx, colWidth, rowHeight, levels.meters, spectrum, settings);
       ctx.restore();
 
       // 3. Middle Left: Sine Waves
       ctx.save();
       ctx.translate(0, rowHeight + gap);
-      drawSineWaves(ctx, colWidth, rowHeight, dataArray, time, settings);
+      drawSineWaves(ctx, colWidth, rowHeight, levels.bands, time, settings);
       ctx.restore();
 
       // 4. Middle Right: Horizontal Bars
       ctx.save();
       ctx.translate(colWidth + gap, rowHeight + gap);
-      drawHorizontalBars(ctx, colWidth, rowHeight, dataArray, settings);
+      drawHorizontalBars(ctx, colWidth, rowHeight, levels.meters, settings);
       ctx.restore();
 
       // 5. Bottom Left: Area Chart
       ctx.save();
       ctx.translate(0, (rowHeight + gap) * 2);
-      drawAreaChart(ctx, colWidth, rowHeight, dataArray, time, settings);
+      drawAreaChart(ctx, colWidth, rowHeight, levels.meters, settings);
       ctx.restore();
 
       // 6. Bottom Right: Vertical Bars
       ctx.save();
       ctx.translate(colWidth + gap, (rowHeight + gap) * 2);
-      drawVerticalBars(ctx, colWidth, rowHeight, dataArray, settings);
+      drawVerticalBars(ctx, colWidth, rowHeight, levels.bands, settings);
       ctx.restore();
 
       ctx.restore();
@@ -82,63 +90,32 @@ export default DataDashboard;
 function drawEqualizer(ctx: CanvasRenderingContext2D, width: number, height: number, dataArray: ArrayLike<number>, settings: VisualizerSettings) {
   const barCount = 30;
   const barWidth = width / barCount - 2;
+  const segments = Math.min(15, Math.max(1, Math.floor(height * 0.9 / 3)));
+  const segmentHeight = height * 0.9 / segments;
+  const baseline = height * 0.95;
+  const gradient = ctx.createLinearGradient(0, baseline, 0, 0);
+  gradient.addColorStop(0, `hsl(${(150 + settings.hueShift) % 360}, 100%, 50%)`);
+  gradient.addColorStop(1, `hsl(${(280 + settings.hueShift) % 360}, 100%, 50%)`);
+  ctx.fillStyle = gradient;
 
   for (let i = 0; i < barCount; i++) {
-    const value = dataArray[i] / 255.0;
-    const barHeight = value * height * 0.7 * settings.sensitivity;
-
-    const gradient = ctx.createLinearGradient(0, height * 0.8, 0, 0);
-    gradient.addColorStop(0, `hsl(${(150 + settings.hueShift) % 360}, 100%, 50%)`);
-    gradient.addColorStop(1, `hsl(${(280 + settings.hueShift) % 360}, 100%, 50%)`);
-
-    ctx.fillStyle = gradient;
-
-    const segments = 15;
-    const segmentHeight = height * 0.7 / segments;
-    const activeSegments = Math.floor((barHeight / (height * 0.7)) * segments);
-
-    for (let j = 0; j < segments; j++) {
-      if (j < activeSegments) {
-        ctx.fillRect(i * (barWidth + 2), height * 0.8 - (j + 1) * segmentHeight, barWidth, segmentHeight - 2);
-      }
+    const activeSegments = Math.round(dataArray[i] * segments);
+    for (let j = 0; j < activeSegments; j++) {
+      ctx.fillRect(i * (barWidth + 2), baseline - (j + 1) * segmentHeight, barWidth, segmentHeight - 2);
     }
   }
-
-  ctx.fillStyle = '#ffffff';
-  const ctrlY = height * 0.9;
-
-  // Play controls
-  ctx.fillRect(width / 2 - 20, ctrlY, 4, 12);
-  ctx.fillRect(width / 2 - 12, ctrlY, 4, 12);
-
-  ctx.beginPath();
-  ctx.moveTo(width / 2 + 10, ctrlY);
-  ctx.lineTo(width / 2 + 10, ctrlY + 12);
-  ctx.lineTo(width / 2 + 20, ctrlY + 6);
-  ctx.fill();
-
-  // Progress bar
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, height * 0.85, width, 2);
 }
 
-function drawCircularProgress(ctx: CanvasRenderingContext2D, width: number, height: number, dataArray: ArrayLike<number>, settings: VisualizerSettings) {
-  const centerX1 = width * 0.25;
-  const centerY1 = height * 0.25;
-  const centerX2 = width * 0.75;
-  const centerY2 = height * 0.25;
-  const centerX3 = width * 0.25;
-  const centerY3 = height * 0.75;
-  const centerX4 = width * 0.75;
-  const centerY4 = height * 0.75;
+function drawCircularProgress(ctx: CanvasRenderingContext2D, width: number, height: number, meters: Float32Array, dataArray: ArrayLike<number>, settings: VisualizerSettings) {
+  const columns = width > height * 3 ? 4 : 2;
+  const rows = 4 / columns;
+  const radius = Math.min(width / columns, height / rows) * 0.29;
 
-  const radius = Math.min(width, height) * 0.15;
-
-  const drawRing = (x: number, y: number, value: number, hueStart: number, hueEnd: number, text: string, dataOffset: number) => {
+  const drawRing = (x: number, y: number, value: number, hueStart: number, hueEnd: number, dataOffset: number) => {
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.strokeStyle = '#1a1a2e';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = Math.min(6, radius * 0.22);
     ctx.stroke();
 
     const gradient = ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
@@ -148,7 +125,6 @@ function drawCircularProgress(ctx: CanvasRenderingContext2D, width: number, heig
     ctx.beginPath();
     ctx.arc(x, y, radius, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * value));
     ctx.strokeStyle = gradient;
-    ctx.lineWidth = 6;
     ctx.lineCap = 'round';
     ctx.stroke();
 
@@ -156,9 +132,9 @@ function drawCircularProgress(ctx: CanvasRenderingContext2D, width: number, heig
     for (let i = 0; i < ticks; i++) {
       const angle = (i / ticks) * Math.PI * 2 - Math.PI / 2;
       const tickValue = i / ticks;
-      const innerRadius = radius + 8;
-      const audioVal = (dataArray[(i * 2 + dataOffset) % dataArray.length] / 255) * 15 * settings.sensitivity;
-      const outerRadius = radius + 12 + (tickValue < value ? audioVal : 0);
+      const innerRadius = radius * 1.24;
+      const audioVal = dataArray[(i * 2 + dataOffset) % dataArray.length];
+      const outerRadius = radius * (1.36 + (tickValue < value ? 0.28 * audioVal : 0));
 
       ctx.beginPath();
       ctx.moveTo(x + Math.cos(angle) * innerRadius, y + Math.sin(angle) * innerRadius);
@@ -169,37 +145,25 @@ function drawCircularProgress(ctx: CanvasRenderingContext2D, width: number, heig
     }
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '12px Arial';
+    ctx.font = `${Math.max(8, Math.min(12, radius * 0.52))}px Arial`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, x, y);
+    ctx.fillText(`${Math.round(value * 100)}%`, x, y);
   };
 
-  const v1 = Math.min(1, (dataArray[10] / 255) * settings.sensitivity * 0.5 + 0.25);
-  const v2 = Math.min(1, (dataArray[30] / 255) * settings.sensitivity * 0.5 + 0.50);
-  const v3 = Math.min(1, (dataArray[50] / 255) * settings.sensitivity * 0.5 + 0.75);
-  const v4 = Math.min(1, (dataArray[70] / 255) * settings.sensitivity * 0.5 + 0.90);
-
-  drawRing(centerX1, centerY1, v1, 150, 180, '25%', 0);
-  drawRing(centerX2, centerY2, v2, 180, 210, '50%', 20);
-  drawRing(centerX3, centerY3, v3, 260, 290, '75%', 40);
-  drawRing(centerX4, centerY4, v4, 290, 320, '100%', 60);
+  const hues = [150, 180, 260, 290];
+  for (let i = 0; i < meters.length; i++) {
+    const x = (i % columns + 0.5) * width / columns;
+    const y = (Math.floor(i / columns) + 0.5) * height / rows;
+    drawRing(x, y, meters[i], hues[i], hues[i] + 30, i * 20);
+  }
 }
 
-function drawSineWaves(ctx: CanvasRenderingContext2D, width: number, height: number, dataArray: ArrayLike<number>, time: number, settings: VisualizerSettings) {
+function drawSineWaves(ctx: CanvasRenderingContext2D, width: number, height: number, bands: Float32Array, time: number, settings: VisualizerSettings) {
   const centerY = height / 2;
 
-  // Calculate average bass and treble for amplitude
-  let bassSum = 0;
-  for (let i = 0; i < 10; i++) bassSum += dataArray[i];
-  const bassAvg = bassSum / 10 / 255;
-
-  let trebleSum = 0;
-  for (let i = 50; i < 60; i++) trebleSum += dataArray[i];
-  const trebleAvg = trebleSum / 10 / 255;
-
-  const amp1 = height * 0.15 + (bassAvg * height * 0.3 * settings.sensitivity);
-  const amp2 = height * 0.15 + (trebleAvg * height * 0.3 * settings.sensitivity);
+  const amp1 = height * 0.45 * bands[1];
+  const amp2 = height * 0.45 * bands[5];
 
   ctx.strokeStyle = '#2a2a4a';
   ctx.lineWidth = 1;
@@ -231,8 +195,9 @@ function drawSineWaves(ctx: CanvasRenderingContext2D, width: number, height: num
   ctx.fillStyle = '#8888aa';
   ctx.font = '10px Arial';
   ctx.textAlign = 'center';
-  for (let i = 100; i <= 200; i += 10) {
-    const x = ((i - 100) / 100) * width;
+  const tickStep = width < 260 ? 25 : 10;
+  for (let i = 100; i <= 200; i += tickStep) {
+    const x = 10 + ((i - 100) / 100) * (width - 20);
     ctx.fillText(i.toString(), x, height - 5);
     ctx.fillRect(x, height - 20, 1, 5);
   }
@@ -242,11 +207,11 @@ function drawHorizontalBars(ctx: CanvasRenderingContext2D, width: number, height
   const barCount = 4;
   const barHeight = 12;
   const spacing = (height - barCount * barHeight) / (barCount + 1);
-  const labels = ['SUB BASS', 'MID RANGE', 'HIGH TREBLE', 'MASTER VOL'];
+  const labels = ['SUB BASS', 'MID RANGE', 'HIGH TREBLE', 'LEVEL (RMS)'];
 
   for (let i = 0; i < barCount; i++) {
     const y = spacing + i * (barHeight + spacing);
-    const value = Math.min(1, (dataArray[i * 10] / 255) * settings.sensitivity + 0.3 + i * 0.1);
+    const value = dataArray[i];
 
     ctx.fillStyle = '#1a1a2e';
     ctx.beginPath();
@@ -273,14 +238,9 @@ function drawHorizontalBars(ctx: CanvasRenderingContext2D, width: number, height
   ctx.fillRect(0, height - 5, width, 1);
 }
 
-function drawAreaChart(ctx: CanvasRenderingContext2D, width: number, height: number, dataArray: ArrayLike<number>, time: number, settings: VisualizerSettings) {
-  const points = 4;
+function drawAreaChart(ctx: CanvasRenderingContext2D, width: number, height: number, values: Float32Array, settings: VisualizerSettings) {
+  const points = values.length;
   const spacing = width / (points + 1);
-
-  const values = [];
-  for (let i = 0; i < points; i++) {
-    values.push(Math.min(1, (dataArray[i * 15] / 255) * settings.sensitivity + 0.2 + Math.sin(time + i) * 0.1));
-  }
 
   ctx.beginPath();
   ctx.moveTo(0, height);
@@ -350,7 +310,7 @@ function drawVerticalBars(ctx: CanvasRenderingContext2D, width: number, height: 
 
   for (let i = 0; i < barCount; i++) {
     const x = spacing + i * (barWidth + spacing);
-    const value = Math.min(1, (dataArray[i * 8] / 255) * settings.sensitivity + 0.1 + Math.sin(i) * 0.1);
+    const value = dataArray[i];
 
     ctx.fillStyle = '#1a1a2e';
     ctx.fillRect(x, 0, barWidth, height - 20);

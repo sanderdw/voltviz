@@ -40,7 +40,7 @@ test.describe('Sendspin bar', () => {
     await inject(page, { state: { groupName: 'VoltViz' } });
     const bar = page.getByTestId('sendspin-controls');
     await expect(bar.getByText('Nothing playing')).toBeVisible();
-    await expect(bar.getByText('Start music in Music Assistant on “VoltViz”')).toBeVisible();
+    await expect(bar.getByText('Start music on “VoltViz”')).toBeVisible();
     // Music Assistant's API is not available here
     await expect(page.getByTestId('sendspin-start')).toHaveCount(0);
     await expect(page.getByTestId('sendspin-queue')).toHaveCount(0);
@@ -310,7 +310,9 @@ test.describe('Sendspin bar with Music Assistant', () => {
       },
     });
     // Group switch button
+    await page.getByTestId("sendspin-output").click();
     await page.getByTestId('sendspin-switch').click();
+    await page.keyboard.press("Escape");
     expect((await calls(page)).sendspin).toContainEqual({ command: 'switch', args: undefined });
 
     // Relative skip via MA fallback
@@ -454,3 +456,104 @@ for (const viewport of [{ width: 320, height: 640 }, { width: 375, height: 740 }
     });
   });
 }
+
+test('standalone controls skip missing repeat modes and use local volume without a controller', async ({ page }) => {
+  await page.goto('/');
+  await inject(page, { state: { metadata: playing, supportedCmds: ['repeat_all', 'repeat_off'] } });
+  const repeat = page.getByTestId('sendspin-repeat');
+  await repeat.click();
+  await repeat.click();
+  await page.getByLabel('Mute device', { exact: true }).click();
+  await expect(page.getByLabel('Unmute device', { exact: true })).toBeVisible();
+  expect((await calls(page)).sendspin.map(c => c.command)).toEqual(['repeat_all', 'repeat_off']);
+  await setState(page, { retryPaused: true, reconnectAttempt: 10 });
+  await page.getByRole('button', { name: 'Reconnect' }).click();
+  expect((await calls(page)).sendspin.at(-1)?.command).toBe('retry');
+});
+
+for (const skin of ['modern', 'win95', 'winamp', 'crt']) {
+  test('speaker controls fit a phone and separate group and device in ' + skin, async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 720 });
+    await page.goto('/?skin=' + skin);
+    await inject(page, { state: { metadata: playing, groupName: 'Living room', localVolume: 45, volume: 82 }, progress });
+    await page.getByTestId('sendspin-output').click();
+    const panel = page.getByTestId('sendspin-output-panel');
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    await expect(panel.getByLabel('Device volume')).toHaveValue('45');
+    await expect(panel.getByLabel('Group volume')).toHaveValue('82');
+    await panel.getByLabel('Mute group').click();
+    await panel.getByLabel('Visualize only').check();
+    await panel.getByLabel('Output delay in milliseconds').fill('170');
+    await panel.getByText('Stream details').click();
+    await expect(panel.getByText(/FLAC/)).toBeVisible();
+    await panel.getByText('Leave group').click();
+    expect((await calls(page)).sendspin.map(c => c.command)).toEqual(['mute', 'silent', 'leave']);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('sendspin-output')).toContainText('Silent');
+    await page.reload();
+    await page.getByRole('button', { name: 'Sendspin', exact: true }).click();
+    await expect(page.getByLabel(/Visualize only/)).toBeChecked();
+  });
+}
+
+test('shows anonymous streams as playing and handles interactive pairing', async ({ page }) => {
+  await page.goto('/');
+  await inject(page, { state: { playing: true, pairing: 'pending' } });
+  await page.getByText('Allow pairing').click();
+  expect((await calls(page)).sendspin.at(-1)?.command).toBe('pair');
+  await setState(page, { pairing: 'started', pairingCode: '071234' });
+  await expect(page.getByText('071234')).toBeVisible();
+  await page.getByText('Cancel pairing').click();
+  await expect(page.getByText('071234')).toHaveCount(0);
+  await expect(page.getByText('Sendspin stream')).toBeVisible();
+  await expect(page.getByTestId('sendspin-pause')).toBeVisible();
+});
+
+test('updates lock screen position and releases a requested wake lock', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as any;
+    w.wakeCalls = [];
+    Object.defineProperty(navigator, 'wakeLock', { value: {
+      request: async () => {
+        w.wakeCalls.push('request');
+        return Object.assign(new EventTarget(), { release: async () => { w.wakeCalls.push('release'); } });
+      },
+    } });
+    navigator.mediaSession.setPositionState = state => { w.position = state; };
+  });
+  await page.goto('/');
+  await inject(page, { state: { metadata: playing }, progress });
+  await expect.poll(() => page.evaluate(() => (window as any).position))
+    .toMatchObject({ duration: 185, playbackRate: 1, position: 61 });
+  await page.getByTestId('sendspin-output').click();
+  await page.getByLabel(/Keep screen awake/).check();
+  await page.getByLabel(/Keep screen awake/).uncheck();
+  expect(await page.evaluate(() => (window as any).wakeCalls)).toEqual(['request', 'release']);
+  await setState(page, { reconnectAttempt: 1 });
+  await expect.poll(() => page.evaluate(() => (window as any).position)).toBeUndefined();
+});
+
+test('a server dropping the initial handshake returns to Connect without retrying', async ({ page }) => {
+  let opens = 0;
+  await page.routeWebSocket('**/sendspin', socket => {
+    opens++;
+    socket.onMessage(() => socket.close());
+  });
+  await page.goto('/?sendspin=https://player.invalid');
+  const connect = page.getByRole('button', { name: 'Connect', exact: true });
+  await connect.click();
+  await expect(page.getByRole('alert')).toContainText('Sendspin');
+  await expect(connect).toBeEnabled();
+  expect(opens).toBe(1);
+});
+
+test('a fatal SDK close reports an error instead of leaving a stale connection', async ({ page }) => {
+  await page.routeWebSocket('**/sendspin', socket => {
+    socket.onMessage(() => socket.send('invalid response'));
+  });
+  await page.goto('/?sendspin=https://player.invalid');
+  const connect = page.getByRole('button', { name: 'Connect', exact: true });
+  await connect.click();
+  await expect(page.getByRole('alert')).toContainText('Sendspin ended the session');
+  await expect(connect).toBeEnabled();
+});

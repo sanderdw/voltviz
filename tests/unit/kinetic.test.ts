@@ -122,6 +122,26 @@ describe('kinetic installations', () => {
     expect(b.phase).toBeCloseTo(a.phase * 30, 6);
   });
 
+  it('keeps continuous levels responsive in loud mixes without weakening a beat', () => {
+    const s = new Score(), audio = frame();
+    const settle = (value: number) => {
+      for (const key of Object.keys(audio.bands) as (keyof AudioFrame['bands'])[]) audio.bands[key] = value;
+      audio.level.rms = value / 2;
+      for (let i = 0; i < 60; i++) s.update(audio, 1 / 60, 1, 1, false);
+      return [s.bass, s.mid, s.high, s.level];
+    };
+    const loud = settle(0.7);
+    const louder = settle(0.95);
+    louder.forEach((value, i) => {
+      expect(value).toBeLessThan(0.99);
+      expect(value - loud[i]).toBeGreaterThan(0.04);
+    });
+    audio.beat.isBeat = true;
+    audio.beat.strength = 1;
+    s.update(audio, 1 / 60, 1, 1, false);
+    expect(s.pulse).toBe(1);
+  });
+
   it('bounds the spectrum and waveform and falls quiet even if stale samples remain', () => {
     const s = new Score(), audio = frame();
     audio.spectrum().fill(255);

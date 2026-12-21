@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { captureMicrophone, captureSystemAudio } from '../audio/sources/capture';
 import { Player } from '../audio/sources/player';
-import { normalizeSendspinUrl } from '../audio/sources/sendspinState';
+import { lastSendspinServer, normalizeSendspinUrl } from '../audio/sources/sendspinState';
 import { startTestAudio, testAudioParams } from '../audio/sources/testFile';
 import type { Station } from '../audio/sources/radio';
 import type { AudioInput } from '../audio/types';
@@ -26,7 +26,7 @@ export function useAudioSource(style: StyleId, neural: boolean) {
   const [progress, setProgress] = useState(0);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [error, setError] = useState<string | null>(null);
-  const [sendspinUrl, setSendspinUrl] = useState('');
+  const [sendspinUrl, setSendspinUrl] = useState(lastSendspinServer);
   const request = useRef(0);
 
   const sendspin = useSendspin(dialog === 'sendspin', {

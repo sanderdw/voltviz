@@ -10,7 +10,7 @@ import ModalDialog from './ModalDialog';
 import { reportUsage, type AudioSource } from './analytics';
 import Header from './Header';
 import SendspinBar from './SendspinBar';
-import SendspinDialog from './SendspinDialog';
+import SendspinDialog, { PairingPrompt } from './SendspinDialog';
 import SettingsPanel from './SettingsPanel';
 import VisualizerPicker from './VisualizerPicker';
 import VisualizerStage from './VisualizerStage';
@@ -206,6 +206,7 @@ export default function App() {
       {sendspin.state.active && showControls && (
         <SendspinBar
           skin={skin}
+          output={sendspin.output}
           sendspin={sendspin.state}
           sendspinCommand={sendspin.command}
           sendspinSeek={sendspin.seek}
@@ -250,12 +251,21 @@ export default function App() {
         />
       )}
 
+      {dialog !== 'sendspin' && sendspin.state.active && (sendspin.state.pairingCode || sendspin.state.pairing === 'pending') && (
+        <ModalDialog skin={skin} panelClassName={skin.dialog} labelledBy="pair-title" onClose={sendspin.output.cancelPairing}>
+          <h3 id="pair-title" className={skin.dialogTitle}>Pair with Sendspin</h3>
+          <PairingPrompt skin={skin} state={sendspin.state} output={sendspin.output}/>
+          <button className={skin.dialogButtonSecondary} onClick={sendspin.output.cancelPairing}>Cancel pairing</button>
+        </ModalDialog>
+      )}
       {dialog === 'sendspin' && (
         <SendspinDialog
           skin={skin}
           setShowSendspinDialog={close}
           sendspinUrl={sources.sendspinUrl}
           setSendspinUrl={sources.setSendspinUrl}
+          output={sendspin.output}
+          state={sendspin.state}
           sendspinReady={sendspin.ready}
           sendspinConnecting={sendspin.connecting}
           startSendspin={sources.connect}

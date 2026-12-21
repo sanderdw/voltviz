@@ -20,10 +20,11 @@ import {
   SENDSPIN_RECONNECT_ATTEMPTS,
   sendspinWebSocketUrl,
   type SendspinSession,
+  type SendspinPreferences,
   type SendspinState,
   type TrackProgress,
 } from './sendspinState';
-import { tapPlayerOutput } from './sendspinOutput';
+import { splitPlayerOutput } from './sendspinOutput';
 
 // The Sendspin SDK persists its identity keypair (whose public key is the
 // client id, which Music Assistant uses as the player id) under bare
@@ -62,7 +63,7 @@ export interface SendspinCallbacks {
   onConnecting(connecting: boolean): void;
   /** The server activated the player: the connect dialog can close. */
   onActivated(): void;
-  /** The connection is gone for good (reconnects exhausted, activation timeout). */
+  /** Initial connection failure or a session that can no longer authenticate. */
   onClosed(): void;
   /** Music Assistant's API became available (inside the Home Assistant add-on), or went away. */
   onMusicAssistant?(ma: MusicAssistantApi | null): void;
@@ -72,8 +73,11 @@ export class SendspinController implements SendspinSession {
   private player: SendspinPlayer | null = null;
   private proxySocket: MaSendspinProxySocket | null = null;
   private audio: HTMLAudioElement | null = null;
-  /** What is visualized when the SDK does not play through the audio element (Android). */
-  private outputTap: MediaStream | null = null;
+  private output: ReturnType<typeof splitPlayerOutput> | null = null;
+  private pairing = false;
+  private recovering = false;
+  private watchdog: number | null = null;
+  private graceUntil = 0;
   private activated = false;
   private activationTimeout: number | null = null;
   private ma: MusicAssistantClient | null = null;
@@ -81,7 +85,7 @@ export class SendspinController implements SendspinSession {
   private sessionSeq = 0;
   private readonly cb: SendspinCallbacks;
 
-  constructor(callbacks: SendspinCallbacks) {
+  constructor(callbacks: SendspinCallbacks, private preferences: SendspinPreferences) {
     this.cb = callbacks;
   }
 
@@ -98,14 +102,6 @@ export class SendspinController implements SendspinSession {
       (audioEl as any).playsInline = true;
       this.audio = audioEl;
 
-      audioEl.addEventListener('playing', () => {
-        // Don't start the visualizer before the server has activated the
-        // player: the element plays the SDK's (still silent) MediaStream as
-        // soon as connect() resolves, even when the handshake later fails.
-        const stream = this.activated ? this.visualizerStream() : null;
-        if (stream) cb.onStream(stream);
-      });
-
       const identity = loadSendspinClientIdentity(sendspinStorage);
       const useMaProxy = !!(
         prediscoveredMa?.sendspinUrl
@@ -113,63 +109,70 @@ export class SendspinController implements SendspinSession {
         && isAddonProxyUrl(serverUrl)
       );
 
-      let proxySocket: MaSendspinProxySocket | null = null;
-      if (useMaProxy && prediscoveredMa?.sendspinUrl && prediscoveredMa.ingressClientKey) {
-        proxySocket = new MaSendspinProxySocket(prediscoveredMa.sendspinUrl, {
-          ingressClientKey: prediscoveredMa.ingressClientKey,
-          clientId: identity.clientId,
-          maxAttempts: SENDSPIN_RECONNECT_ATTEMPTS,
-          onReconnecting: (attempt) => cb.onState({ reconnectAttempt: attempt }),
-          onReconnected: () => {
-            cb.onState({ reconnectAttempt: 0 });
-            cb.onError(null);
-          },
-          onExhausted: () => {
-            cb.onError('Sendspin connection lost — could not reconnect');
+      cb.onConnecting(true);
+      const directUrl = sendspinWebSocketUrl(serverUrl, window.location.href);
+      const endpoint = useMaProxy ? prediscoveredMa : null;
+      const socket = new MaSendspinProxySocket(endpoint?.sendspinUrl ?? directUrl, {
+        ingressClientKey: endpoint?.ingressClientKey,
+        fallbackUrl: endpoint ? directUrl : undefined,
+        clientId: identity.clientId,
+        maxAttempts: SENDSPIN_RECONNECT_ATTEMPTS,
+        onReconnecting: attempt => {
+          this.recovering = true;
+          this.pairing = false;
+          cb.onState({ pairing: null, pairingCode: null });
+          this.clearActivationTimeout();
+          cb.onState({ reconnectAttempt: attempt, retryPaused: false });
+        },
+        onReconnected: () => this.armActivationTimeout(seq),
+        onProtocolClose: () => {
+          // Let the SDK finish handling the frame before destroying its player.
+          queueMicrotask(() => {
+            if (seq !== this.sessionSeq || socket !== this.proxySocket) return;
+            cb.onError('Sendspin ended the session. Check the server and pairing settings, then reconnect.');
             this.cleanup();
             cb.onClosed();
-          },
-        });
-        this.proxySocket = proxySocket;
-      }
-
-      const player = this.createPlayer(audioEl, serverUrl, proxySocket);
-      this.player = player;
-      this.activated = false;
-      cb.onConnecting(true);
-
-      // Unlock audio synchronously inside the click gesture before any network await.
-      await player.unlock();
-      if (seq !== this.sessionSeq) return;
-
-      // Start Music Assistant's API in parallel so ingress_client_key binding, base_url artwork
-      // rewriting and web-player pairing are ready before/during Sendspin activation.
-      const maPromise = this.startMusicAssistant(seq, prediscoveredMa);
-
-      if (proxySocket) {
-        proxySocket.start();
-        try {
-          await player.connect();
-        } catch (proxyErr) {
-          if (seq !== this.sessionSeq) return;
-          if (proxySocket.authDenied) {
-            throw new Error('Music Assistant denied Sendspin access for this session');
+          });
+        },
+        onExhausted: () => {
+          if (socket.authDenied || !this.activated) {
+            cb.onError(socket.authDenied ? 'Music Assistant denied Sendspin access.' : 'Sendspin could not connect.');
+            this.cleanup();
+            cb.onClosed();
+            return;
           }
-          // Older Music Assistant (< 2.11) or custom proxy without /sendspin: fall back to serverUrl.
-          this.proxySocket = null;
-          proxySocket.close();
-          player.destroy('user_request');
-          const fallback = this.createPlayer(audioEl, serverUrl, null);
-          this.player = fallback;
-          await fallback.unlock();
-          if (seq !== this.sessionSeq) return;
-          await fallback.connect();
-          void proxyErr;
-        }
-      } else {
-        await player.connect();
+          cb.onState({ retryPaused: true, reconnectAttempt: SENDSPIN_RECONNECT_ATTEMPTS });
+        },
+      });
+      this.proxySocket = socket;
+      const player = this.createPlayer(audioEl, socket);
+      this.player = player;
+      // Unlock synchronously in the gesture, then split before any packets can arrive.
+      const unlocked = player.unlock();
+      const maPromise = isAddonProxyUrl(serverUrl) ? this.startMusicAssistant(seq, prediscoveredMa) : Promise.resolve(null);
+      await unlocked;
+      if (seq !== this.sessionSeq) return;
+      this.output = splitPlayerOutput(player, this.preferences.silent);
+      this.output.setVolume(player.volume, player.muted);
+      cb.onState({ delayMs: this.output.syncDelayMs });
+      // Adopt before opening so even synchronous construction failures reach the SDK.
+      const opening = player.connect();
+      socket.start();
+      try {
+        await opening;
+      } catch {
+        throw new Error(socket.authDenied
+          ? 'Music Assistant denied Sendspin access for this session.'
+          : 'Could not reach Sendspin. Check your server address and network connection.');
       }
       if (seq !== this.sessionSeq || !this.player) return;
+      window.addEventListener('online', this.wake);
+      document.addEventListener('visibilitychange', this.wake);
+      this.watchdog = window.setInterval(() => {
+        if (!document.hidden && Date.now() >= this.graceUntil && this.activated && !this.recovering && !this.pairing) {
+          this.proxySocket?.checkConnection();
+        }
+      }, 15000);
 
       // Kick-start playback on mobile where autoplay may be blocked
       audioEl.play().catch(() => {});
@@ -183,7 +186,7 @@ export class SendspinController implements SendspinSession {
         if (token) void pairWebPlayerInMA(ma, token);
       });
 
-      this.armActivationTimeout(seq);
+      if (!this.pairing && !this.activated) this.armActivationTimeout(seq);
     } catch (err: any) {
       if (seq !== this.sessionSeq) return;
       cb.onError(err?.message || 'Failed to connect to Sendspin server');
@@ -192,12 +195,16 @@ export class SendspinController implements SendspinSession {
     }
   }
 
-  private createPlayer(audioEl: HTMLAudioElement, serverUrl: string, proxySocket: MaSendspinProxySocket | null): SendspinPlayer {
+  private createPlayer(audioEl: HTMLAudioElement, proxySocket: MaSendspinProxySocket): SendspinPlayer {
     const cb = this.cb;
     const seq = this.sessionSeq;
     const baseConfig: SendspinPlayerConfig = {
       audioElement: audioEl,
-      clientName: 'VoltViz',
+      webSocket: proxySocket as unknown as WebSocket,
+      clientName: this.preferences.name.trim() || 'VoltViz',
+      softwareVersion: __APP_VERSION__,
+      useHardwareVolume: true,
+      onDelayCommand: ms => this.applyDelay(ms),
       // Music Assistant only treats a client as a standalone web player when
       // product_name is one of its known web/app values ("Web Browser",
       // "Web Player", "Mobile Application", "PWA"). Anything else is
@@ -208,20 +215,49 @@ export class SendspinController implements SendspinSession {
       // thus its MA player id) with the Music Assistant web player when both
       // run same-origin under HA Ingress. See sendspinStorage above.
       storage: sendspinStorage,
-      correctionMode: 'quality-local',
-      onPairing: (event) => {
-        if (seq !== this.sessionSeq) return;
-        // Pause the activation timeout while an active pairing handshake runs.
-        if (event === 'started' || event === 'pending') this.clearActivationTimeout();
-        else if (event === 'aborted' && !this.activated) this.armActivationTimeout(seq);
+      correctionMode: this.preferences.sync ? 'sync' : 'quality-local',
+      onPairingCode: code => {
+        if (seq === this.sessionSeq) cb.onState({ pairingCode: code });
       },
-      onStateChange: (state) => {
+      onPairing: (event, reason) => {
         if (seq !== this.sessionSeq) return;
-        // A non-empty serverState is the first proof the player is actually
-        // registered: the SDK initializes it to {} and only merges content
-        // into it from server/state messages, which the server sends only
-        // after activation. The socket opening alone proves nothing.
-        if (state.serverState && Object.keys(state.serverState).length > 0 && !this.activated) {
+        this.pairing = event === 'started' || event === 'pending';
+        if (event === 'started' || event === 'pending') {
+          this.clearActivationTimeout();
+          cb.onError(null);
+          cb.onState({ pairing: event });
+        } else {
+          cb.onState({ pairing: null, pairingCode: null });
+          if (event === 'aborted' && reason !== 'user_cancelled' && reason !== 'superseded') {
+            cb.onError(reason === 'attempt_timeout' ? 'Pairing timed out. Try again on your server.'
+              : 'Pairing failed. Check the code and try again on your server.');
+          }
+          if (!this.activated || this.recovering) this.armActivationTimeout(seq);
+        }
+      },
+      onStateChange: state => {
+        if (seq !== this.sessionSeq || proxySocket !== this.proxySocket) return;
+        this.output?.setVolume(state.volume, state.muted);
+        const local = { localVolume: state.volume, localMuted: state.muted };
+        if (this.activated && !this.player?.isConnected) {
+          cb.onState(this.recovering ? local : { ...local, reconnectAttempt: 1 });
+          this.recovering = true;
+          return;
+        }
+        const ready = !!state.serverState && Object.keys(state.serverState).length > 0;
+        // A player-only server can report its group with no controller or metadata.
+        const registered = ready || !!state.groupState?.group_id;
+        if (this.recovering && !registered) {
+          cb.onState(local);
+          return;
+        }
+        if (registered && (!this.activated || this.recovering)) {
+          this.recovering = false;
+          this.clearActivationTimeout();
+          proxySocket.activated();
+          cb.onState({ reconnectAttempt: 0, retryPaused: false });
+        }
+        if (registered && !this.activated) {
           this.activated = true;
           this.clearActivationTimeout();
           cb.onConnecting(false);
@@ -229,46 +265,13 @@ export class SendspinController implements SendspinSession {
           const clientId = this.player?.clientId ?? null;
           cb.onState({ active: true, playerId: clientId });
           cb.onActivated();
-          // The audio element usually started playing before activation, so
-          // the 'playing' listener has already come and gone — pick up the
-          // stream here.
-          const activeStream = this.visualizerStream();
-          if (activeStream) cb.onStream(activeStream);
+          if (this.output) cb.onStream(this.output.stream);
           if (this.ma && clientId) void configurePlayerInMA(this.ma, clientId);
         }
         cb.onState(mapSdkState(state));
-        const stream = state.isPlaying ? this.visualizerStream() : null;
-        if (stream) {
-          cb.onStream(stream);
-          // Ensure playback on mobile where autoplay may be blocked
-          if (audioEl.paused) {
-            audioEl.play().catch(() => {});
-          }
-        }
+        if (state.isPlaying && audioEl.paused) audioEl.play().catch(() => {});
       },
     };
-
-    if (proxySocket) {
-      baseConfig.webSocket = proxySocket as unknown as WebSocket;
-    } else {
-      // The SDK only takes an absolute ws(s) URL; people enter (and the add-on configures) http(s) or relative ones
-      baseConfig.url = sendspinWebSocketUrl(serverUrl, window.location.href);
-      baseConfig.reconnect = {
-        maxAttempts: SENDSPIN_RECONNECT_ATTEMPTS,
-        // The bar shows the attempts; the banner only reports it when they run out
-        onReconnecting: (attempt) => cb.onState({ reconnectAttempt: attempt }),
-        onReconnected: () => {
-          cb.onState({ reconnectAttempt: 0 });
-          cb.onError(null);
-        },
-        onExhausted: () => {
-          cb.onError('Sendspin connection lost — could not reconnect');
-          this.cleanup();
-          cb.onClosed();
-        },
-      };
-    }
-
     return new SendspinPlayer(baseConfig);
   }
 
@@ -278,8 +281,11 @@ export class SendspinController implements SendspinSession {
     // callback, so give the server a bounded window to activate the player.
     this.activationTimeout = window.setTimeout(() => {
       this.activationTimeout = null;
-      if (seq === this.sessionSeq && !this.activated) {
-        this.cb.onError('Connected, but the server never activated the player — check that Music Assistant is 2.10.7 or newer and its Sendspin pairing settings.');
+      if (seq !== this.sessionSeq || this.pairing) return;
+      if (this.recovering) {
+        this.proxySocket?.restart();
+      } else if (!this.activated) {
+        this.cb.onError('The Sendspin server did not activate this player. Check the address and pairing settings.');
         this.cleanup();
         this.cb.onClosed();
       }
@@ -287,7 +293,7 @@ export class SendspinController implements SendspinSession {
   }
 
   command<T extends ControllerCommand>(command: T, params?: ControllerCommands[T]): boolean {
-    if (!this.player) return false;
+    if (!this.player || this.recovering) return false;
     try {
       // Throws when the server does not list the command as supported
       this.player.sendCommand(command, params as never);
@@ -316,18 +322,57 @@ export class SendspinController implements SendspinSession {
 
   get trackProgress(): TrackProgress | null {
     // Before the clock is synced the SDK's extrapolation is meaningless
-    if (!this.player || !this.activated || !this.player.timeSyncInfo.synced) return null;
+    if (!this.player || !this.activated || this.recovering || !this.player.timeSyncInfo.synced) return null;
     return this.player.trackProgress;
   }
 
-  /**
-   * The audio to visualize: the MediaStream the SDK plays through our audio element, or on
-   * Android, where it plays straight to the speakers, a tap on its output (see sendspinOutput).
-   */
-  private visualizerStream(): MediaStream | null {
-    if (this.audio?.srcObject instanceof MediaStream) return this.audio.srcObject;
-    this.outputTap ??= tapPlayerOutput(this.player);
-    return this.outputTap;
+  private wake = () => {
+    if (!this.activated || document.hidden || this.pairing) return;
+    // Allow a full clock exchange after the browser unthrottles timers.
+    this.graceUntil = Date.now() + 12000;
+    this.proxySocket?.retry();
+  };
+
+  retry() { this.proxySocket?.retry(); }
+
+  setSilent(silent: boolean) {
+    this.preferences = { ...this.preferences, silent };
+    this.output?.setSilent(silent);
+  }
+
+  setSync(sync: boolean) {
+    this.preferences = { ...this.preferences, sync };
+    this.player?.setCorrectionMode(sync ? 'sync' : 'quality-local');
+  }
+
+  private applyDelay(ms: number) {
+    this.output?.setDelay(ms);
+    this.cb.onState({ delayMs: ms });
+  }
+
+  setDelay(ms: number) {
+    if (!Number.isFinite(ms)) return;
+    const value = Math.max(0, Math.min(5000, Math.round(ms)));
+    this.player?.setSyncDelay(value);
+    this.applyDelay(value);
+  }
+
+  leaveGroup() { this.player?.leaveGroup(); }
+  allowPairing() {
+    this.player?.releasePairingHold();
+    this.player?.openPairingWindow();
+  }
+  cancelPairing() { this.player?.cancelPairing(); }
+
+  diagnostics() {
+    if (!this.player?.isConnected || this.recovering) return null;
+    const f = this.player.currentFormat;
+    const { syncErrorMs, outputLatencyMs, resyncCount } = this.player.syncInfo;
+    return {
+      format: f ? [f.codec.toUpperCase(), (f.sample_rate / 1000) + ' kHz', f.channels + ' ch', f.bit_depth + ' bit'].join(' · ') : 'No stream',
+      synced: this.player.timeSyncInfo.synced,
+      syncErrorMs, outputLatencyMs, resyncCount,
+    };
   }
 
   private async startMusicAssistant(seq: number, prediscovered?: MaEndpoint | null): Promise<MusicAssistantClient | null> {
@@ -356,13 +401,21 @@ export class SendspinController implements SendspinSession {
     this.activated = false;
     this.cb.onConnecting(false);
     this.sessionSeq++;
+    window.removeEventListener('online', this.wake);
+    document.removeEventListener('visibilitychange', this.wake);
+    if (this.watchdog !== null) window.clearInterval(this.watchdog);
+    this.watchdog = null;
+    this.recovering = false;
+    this.pairing = false;
+    this.output?.close();
+    this.output = null;
     if (this.ma) {
       this.ma.close();
       this.ma = null;
       this.cb.onMusicAssistant?.(null);
     }
     if (this.proxySocket) {
-      this.proxySocket.close();
+      this.proxySocket.shutdown();
       this.proxySocket = null;
     }
     if (this.player) {
@@ -370,8 +423,6 @@ export class SendspinController implements SendspinSession {
       this.player.destroy('user_request');
       this.player = null;
     }
-    // Its AudioContext closed with the player
-    this.outputTap = null;
     if (this.audio) {
       this.audio.pause();
       this.audio.srcObject = null;

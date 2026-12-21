@@ -468,7 +468,8 @@ describe('MaSendspinProxySocket', () => {
     first.receive(frame.buffer);
     expect(received).toEqual([frame.buffer]);
 
-    // Drop after authentication triggers exponential backoff reconnect
+    sock.activated();
+    // Drop after activation triggers exponential backoff reconnect
     first.close(1006, 'dropped');
     expect(events).toEqual(['open', 'close', 'reconnecting:1']);
     vi.advanceTimersByTime(1000);
@@ -478,13 +479,86 @@ describe('MaSendspinProxySocket', () => {
     second.receive(JSON.stringify({ type: 'auth_ok' }));
     expect(events).toEqual(['open', 'close', 'reconnecting:1', 'reconnected', 'open']);
 
+    sock.shutdown();
+  });
+
+  it('resumes a direct Sendspin session after a stale socket and exhausted retries', () => {
+    const exhausted = vi.fn();
+    const sock = new MaSendspinProxySocket('ws://localhost:8927/sendspin', {
+      WebSocketImpl: FakeRawSocket as unknown as typeof WebSocket,
+      maxAttempts: 1,
+      onExhausted: exhausted,
+    });
+    sock.start();
+    const first = FakeRawSocket.last;
+    first.open();
+    expect(first.sent).toEqual([]); // no ingress auth on a direct server
+    expect(sock.readyState).toBe(1);
+    sock.activated();
+    vi.advanceTimersByTime(34000);
+    first.receive('frame');
+    vi.advanceTimersByTime(2000);
+    sock.checkConnection();
+    expect(first.closed).toBe(false);
+    // A blackholed socket never finishes its closing handshake.
+    first.close = () => { first.closed = true; };
+    vi.advanceTimersByTime(36000);
+    sock.checkConnection();
+    expect(first.closed).toBe(true);
+    sock.checkConnection(); // wake before backoff expires
+    const second = FakeRawSocket.last;
+    expect(second).not.toBe(first);
+    second.open();
+    second.close(); // never activated
+    expect(exhausted).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(30000);
+    expect(FakeRawSocket.instances).toHaveLength(2);
+    sock.retry();
+    FakeRawSocket.last.open();
+    sock.activated();
+    expect(sock.readyState).toBe(1);
     sock.close();
+    sock.retry();
+    expect(FakeRawSocket.instances).toHaveLength(3);
+  });
+
+  it('falls back before opening without credentials, and fails fast before activation', () => {
+    const exhausted = vi.fn();
+    const sock = new MaSendspinProxySocket('wss://ha/ma/sendspin', {
+      ingressClientKey: 'secret', fallbackUrl: 'wss://ha/direct/sendspin',
+      WebSocketImpl: FakeRawSocket as unknown as typeof WebSocket,
+      onExhausted: exhausted,
+    });
+    sock.start();
+    FakeRawSocket.last.close(1006);
+    const direct = FakeRawSocket.last;
+    expect(direct.url).toBe('wss://ha/direct/sendspin');
+    direct.open();
+    expect(direct.sent).toEqual([]);
+    direct.close();
+    expect(exhausted).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(15000);
+    expect(FakeRawSocket.instances).toHaveLength(2);
+  });
+
+  it('distinguishes SDK failure from intentional teardown', () => {
+    const onProtocolClose = vi.fn();
+    const opts = { WebSocketImpl: FakeRawSocket as unknown as typeof WebSocket, onProtocolClose };
+    const sock = new MaSendspinProxySocket('ws://localhost/sendspin', opts);
+    sock.start();
+    sock.close();
+    expect(onProtocolClose).toHaveBeenCalledOnce();
+    const other = new MaSendspinProxySocket('ws://localhost/sendspin', opts);
+    other.start();
+    other.shutdown();
+    other.close();
+    expect(onProtocolClose).toHaveBeenCalledOnce();
   });
 
   it('marks explicit 4001 auth rejection and does not retry', () => {
     const events: string[] = [];
     const sock = new MaSendspinProxySocket('wss://ha.local/api/hassio_ingress/ma/sendspin', {
-      ingressClientKey: 'k-123',
+      ingressClientKey: 'k-123', fallbackUrl: 'wss://ha/direct/sendspin',
       WebSocketImpl: FakeRawSocket as unknown as typeof WebSocket,
       onReconnecting: n => events.push(`reconnecting:${n}`),
     });

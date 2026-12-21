@@ -11,6 +11,12 @@ describe('radio station selection', () => {
       { name: 'next.example', url: 'https://next.example/' },
     ]);
   });
+  it('accepts spaced M3U metadata without treating spaced HLS segments as stations', () => {
+    expect(parsePlaylist('#EXTM3U\r\n# EXTINF:-1,Omrop Fryslân\r\nhttps://radio.example/fryslan')).toEqual([
+      { name: 'Omrop Fryslân', url: 'https://radio.example/fryslan' },
+    ]);
+    expect(() => parsePlaylist('#EXTM3U\n# EXT-X-TARGETDURATION:5\nhttps://a.example/part.ts')).toThrow('HLS');
+  });
   it('pairs PLS titles by index and skips local paths and embedded credentials', () => {
     expect(parsePlaylist('[playlist]\nFile1=file:///song.mp3\nFile2=https://a.example/live\nTitle2=Station\nFile3=http://user:pass@b.example')).toEqual([
       { name: 'Station', url: 'https://a.example/live' },

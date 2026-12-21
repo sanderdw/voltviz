@@ -6,6 +6,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   hasTrack,
+  readPreferences,
+  rememberServer,
+  type SendspinPreferences,
   initialSendspinState,
   trackKey,
   type ControllerCommand,
@@ -28,6 +31,7 @@ interface SendspinEvents {
 export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
   const [client, setClient] = useState<typeof import('../audio/sources/sendspin') | null>(null);
   const [state, setState] = useState<SendspinState>(initialSendspinState);
+  const [preferences, setPreferences] = useState(readPreferences);
   const [connecting, setConnecting] = useState(false);
   // Music Assistant's API, only inside the Home Assistant add-on
   const [ma, setMa] = useState<MusicAssistantApi | null>(null);
@@ -95,12 +99,23 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
 
   const connect = async (serverUrl: string) => {
     if (!client) return;
+    if (sessionRef.current) {
+      sessionRef.current.cleanup();
+      sessionRef.current = null;
+      setMa(null);
+      setState(initialSendspinState);
+      eventsRef.current.onStream(null);
+    }
     const controller = new client.SendspinController({
       onStream: stream => { if (sessionRef.current === controller) eventsRef.current.onStream(stream); },
       onState: patch => { if (sessionRef.current === controller) update(patch); },
       onError: message => { if (sessionRef.current === controller) eventsRef.current.onError(message); },
       onConnecting: value => { if (sessionRef.current === controller) setConnecting(value); },
-      onActivated: () => { if (sessionRef.current === controller) eventsRef.current.onActivated(); },
+      onActivated: () => {
+        if (sessionRef.current !== controller) return;
+        rememberServer(serverUrl);
+        eventsRef.current.onActivated();
+      },
       onClosed: () => {
         // A newer source (or controller) has already taken over: leave its stream alone
         if (sessionRef.current !== controller) return;
@@ -112,7 +127,7 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
       onMusicAssistant: maClient => {
         if (sessionRef.current === controller) setMa(maClient);
       },
-    });
+    }, preferences);
     sessionRef.current = controller;
     await controller.connect(serverUrl, maEndpointRef.current);
   };
@@ -121,8 +136,26 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
     sessionRef.current?.command(name, params) ?? false, []);
   const seek = useCallback((positionMs: number) => sessionRef.current?.seek(positionMs) ?? false, []);
   const seekRelative = useCallback((offsetMs: number) => sessionRef.current?.seekRelative(offsetMs) ?? false, []);
-  const setLocalVolume = useCallback((volume: number) => sessionRef.current?.setLocalVolume?.(volume), []);
-  const setLocalMuted = useCallback((muted: boolean) => sessionRef.current?.setLocalMuted?.(muted), []);
+  const changePreferences = (patch: Partial<SendspinPreferences>) => {
+    const next = { ...preferences, ...patch };
+    setPreferences(next);
+    if (patch.silent !== undefined) sessionRef.current?.setSilent(patch.silent);
+    if (patch.sync !== undefined) sessionRef.current?.setSync(patch.sync);
+    try { localStorage.setItem('voltviz:sendspinOptions', JSON.stringify(next)); }
+    catch { /* Session-only settings if storage is blocked. */ }
+  };
+  const diagnostics = useCallback(() => sessionRef.current?.diagnostics() ?? null, []);
+  const wakeStatus = useScreenWakeLock(state.active && preferences.keepAwake);
+  const output = {
+    preferences, changePreferences, diagnostics, wakeStatus,
+    setLocalVolume: (volume: number) => sessionRef.current?.setLocalVolume(volume),
+    setLocalMuted: (muted: boolean) => sessionRef.current?.setLocalMuted(muted),
+    setDelay: (ms: number) => sessionRef.current?.setDelay(ms),
+    leaveGroup: () => sessionRef.current?.leaveGroup(),
+    retry: () => sessionRef.current?.retry(),
+    allowPairing: () => sessionRef.current?.allowPairing(),
+    cancelPairing: () => sessionRef.current?.cancelPairing(),
+  };
   // Stable, so the progress bar's timer isn't restarted on every render
   const getProgress = useCallback(() => sessionRef.current?.trackProgress ?? null, []);
 
@@ -148,6 +181,31 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
   }, [state.metadata, ma, maStatus, queue?.current_item]);
   const shown = useMemo(() => (metadata === state.metadata ? state : { ...state, metadata }), [state, metadata]);
 
+  // Update the OS timeline on a new position, and once clock sync catches up.
+  useEffect(() => {
+    const ms = navigator.mediaSession;
+    if (!ms?.setPositionState || !shown.active) return;
+    const publish = () => {
+      const p = shown.reconnectAttempt ? null : getProgress();
+      try {
+        if (!p || p.durationMs <= 0) ms.setPositionState();
+        else {
+          ms.playbackState = p.playbackSpeed > 0 ? 'playing' : 'paused';
+          ms.setPositionState({
+            duration: p.durationMs / 1000, playbackRate: p.playbackSpeed || 1,
+            position: Math.min(p.durationMs, Math.max(0, p.positionMs)) / 1000,
+          });
+        }
+      } catch { /* Some browsers implement only part of Media Session. */ }
+    };
+    publish();
+    const timer = window.setInterval(publish, 5000);
+    return () => {
+      window.clearInterval(timer);
+      try { ms.setPositionState(); } catch { /* unsupported */ }
+    };
+  }, [shown.active, shown.metadata, shown.reconnectAttempt, getProgress]);
+
   // Wire browser MediaSession metadata & hardware media keys while Sendspin is active
   useEffect(() => {
     const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : undefined;
@@ -165,7 +223,7 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
     const setHandler = (action: MediaSessionAction, fn: MediaSessionActionHandler | null) => {
       try { ms.setActionHandler(action, fn); } catch { /* unsupported action in this browser */ }
     };
-    const cmds = shown.supportedCmds;
+    const cmds = shown.reconnectAttempt ? [] : shown.supportedCmds;
     setHandler('play', cmds.includes('play') ? () => { command('play'); } : null);
     setHandler('pause', cmds.includes('pause') ? () => { command('pause'); } : null);
     setHandler('stop', cmds.includes('stop') ? () => { command('stop'); } : null);
@@ -173,13 +231,13 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
     setHandler('nexttrack', cmds.includes('next') ? () => { command('next'); } : null);
     setHandler('seekbackward', cmds.includes('seek_relative') ? (d) => { seekRelative(-((d.seekOffset ?? 15) * 1000)); } : null);
     setHandler('seekforward', cmds.includes('seek_relative') ? (d) => { seekRelative((d.seekOffset ?? 15) * 1000); } : null);
-    setHandler('seekto', cmds.includes('seek') ? (d) => { if (typeof d.seekTime === 'number') seek(d.seekTime * 1000); } : null);
+    setHandler('seekto', cmds.includes('seek') ? (d) => { if (typeof d.seekTime === 'number') seek(Math.min(d.seekTime * 1000, shown.seekMaxMs ?? Infinity)); } : null);
     return () => {
       for (const action of ['play', 'pause', 'stop', 'previoustrack', 'nexttrack', 'seekbackward', 'seekforward', 'seekto'] as MediaSessionAction[]) {
         setHandler(action, null);
       }
     };
-  }, [shown.active, shown.metadata, shown.supportedCmds, command, seek, seekRelative]);
+  }, [shown.active, shown.metadata, shown.supportedCmds, shown.reconnectAttempt, shown.seekMaxMs, command, seek, seekRelative]);
 
   return {
     state: shown,
@@ -194,8 +252,7 @@ export function useSendspin(dialogOpen: boolean, events: SendspinEvents) {
     command,
     seek,
     seekRelative,
-    setLocalVolume,
-    setLocalMuted,
+    output,
     getProgress,
     update,
   };
@@ -220,4 +277,39 @@ export function useTrackChange(state: SendspinState, onChange: () => void): void
     if (lastTrack.current !== null && track !== lastTrack.current) onChangeRef.current();
     lastTrack.current = track;
   }, [track, state.active]);
+}
+
+export type SendspinOutputControls = ReturnType<typeof useSendspin>['output'];
+
+function useScreenWakeLock(enabled: boolean) {
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (!enabled || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | undefined;
+    let cancelled = false;
+    let pending = false;
+    const request = async () => {
+      if (document.hidden || pending || (lock && !lock.released)) return;
+      pending = true;
+      try {
+        const next = await navigator.wakeLock.request('screen');
+        if (cancelled || document.hidden) { await next.release(); return; }
+        lock = next;
+        setHeld(true);
+        next.addEventListener('release', () => {
+          if (!cancelled && lock === next) setHeld(false);
+        }, { once: true });
+      } catch { if (!cancelled) setHeld(false); }
+      finally { pending = false; }
+    };
+    void request();
+    document.addEventListener('visibilitychange', request);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', request);
+      void lock?.release().catch(() => {});
+      setHeld(false);
+    };
+  }, [enabled]);
+  return !navigator.wakeLock ? 'unsupported' : held ? 'active' : 'inactive';
 }

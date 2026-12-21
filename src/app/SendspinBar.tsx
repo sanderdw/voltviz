@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Square, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, VolumeX, Heart, ThumbsDown, ListMusic, ListPlus, Music, ArrowLeftRight } from 'lucide-react';
+import { Square, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Speaker, VolumeX, Heart, ThumbsDown, ListMusic, ListPlus, Music } from 'lucide-react';
 import type { SkinDefinition } from '../skins';
 import { hasTrack, trackKey, type SendspinState, type TrackProgress, type ControllerCommand, type ControllerCommands } from '../audio/sources/sendspinState';
 import { maApi, type MaPlayerQueue, type MusicAssistantApi } from '../audio/sources/musicAssistant';
@@ -10,8 +10,11 @@ import SendspinProgress from './SendspinProgress';
 import SendspinQueuePanel from './SendspinQueuePanel';
 import SendspinMediaPicker from './SendspinMediaPicker';
 import PlayerDrawer from './PlayerDrawer';
+import SendspinOutputPanel, { VolumeControl } from './SendspinOutputPanel';
+import type { SendspinOutputControls } from './useSendspin';
 
 interface SendspinBarProps {
+  output: SendspinOutputControls;
   skin: SkinDefinition;
   sendspin: SendspinState;
   sendspinCommand: <T extends ControllerCommand>(command: T, params?: ControllerCommands[T]) => boolean;
@@ -26,13 +29,13 @@ interface SendspinBarProps {
   maPermissions: MaPermissions;
 }
 
-type Panel = 'queue' | 'picker' | null;
+type Panel = 'queue' | 'output' | 'picker' | null;
 
-const VOLUME_THROTTLE_MS = 80;
 const NOTICE_DURATION_MS = 4000;
 
 export default function SendspinBar({
   skin,
+  output,
   sendspin,
   sendspinCommand,
   sendspinSeek,
@@ -47,9 +50,6 @@ export default function SendspinBar({
   const [panel, setPanel] = useState<Panel>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const noticeTimer = useRef<number | null>(null);
-  const volumeTimer = useRef<number | null>(null);
-  const pendingVolume = useRef<number | null>(null);
-
   const showNotice = useCallback((message: string) => {
     setNotice(message);
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
@@ -61,11 +61,11 @@ export default function SendspinBar({
 
   useEffect(() => () => {
     if (noticeTimer.current !== null) window.clearTimeout(noticeTimer.current);
-    if (volumeTimer.current !== null) window.clearTimeout(volumeTimer.current);
   }, []);
 
   const metadata = sendspin.metadata;
-  const idle = !hasTrack(metadata);
+  const anonymousStream = !hasTrack(metadata) && (sendspin.playing || sendspin.groupPlayback === 'playing');
+  const idle = !hasTrack(metadata) && !anonymousStream;
   const canControlMa = maReady && maPermissions.canControl;
   const favorite = useFavorite(maReady ? ma : null, queue?.current_item?.media_item, { enabled: maPermissions.canWriteLibrary });
   const modes = usePlaybackModes({
@@ -113,48 +113,9 @@ export default function SendspinBar({
         });
       } : null;
 
-  // Throttle volume slider drags and flush the final value on release
-  const flushVolume = useCallback((vol: number) => {
-    if (volumeTimer.current !== null) {
-      window.clearTimeout(volumeTimer.current);
-      volumeTimer.current = null;
-    }
-    pendingVolume.current = null;
-    sendspinCommand('volume', { volume: vol });
-  }, [sendspinCommand]);
-
-  const scheduleVolume = (vol: number) => {
-    updateSendspin({ volume: vol });
-    if (sendspin.muted && vol > 0 && sendspin.supportedCmds.includes('mute') && sendspinCommand('mute', { mute: false })) {
-      updateSendspin({ muted: false });
-    }
-    pendingVolume.current = vol;
-    if (volumeTimer.current === null) {
-      sendspinCommand('volume', { volume: vol });
-      pendingVolume.current = null;
-      volumeTimer.current = window.setTimeout(() => {
-        volumeTimer.current = null;
-        if (pendingVolume.current !== null) {
-          const latest = pendingVolume.current;
-          pendingVolume.current = null;
-          sendspinCommand('volume', { volume: latest });
-        }
-      }, VOLUME_THROTTLE_MS);
-    }
-  };
-
-  const volumeSliderRef = useCallback((el: HTMLInputElement | null) => {
-    if (!el) return;
-    const onRelease = () => {
-      if (pendingVolume.current !== null) flushVolume(pendingVolume.current);
-    };
-    el.addEventListener('change', onRelease);
-    return () => el.removeEventListener('change', onRelease);
-  }, [flushVolume]);
-
   useEffect(() => {
-    if (!maReady) setPanel(null);
-  }, [maReady]);
+    if (!maReady || reconnecting) setPanel(p => p === 'output' ? p : null);
+  }, [maReady, reconnecting]);
 
   useEffect(() => {
     if (!panel) return;
@@ -165,20 +126,30 @@ export default function SendspinBar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [panel]);
 
-  const isGrouped = !!sendspin.groupName && sendspin.groupName !== 'VoltViz';
-  const volumeLabel = isGrouped ? `Group volume (${sendspin.groupName})` : 'Volume';
-
-  const statusChip = (
-    <span className={label ? skin.sendspinStatus : 'sr-only'} aria-live="polite" data-testid="sendspin-status">{label}</span>
+  const outputName = sendspin.groupName || output.preferences.name.trim() || 'VoltViz';
+  const trackTitle = anonymousStream ? 'Sendspin stream' : metadata?.title || metadata?.artist;
+  const statusChip = sendspin.retryPaused
+    ? <button className={skin.sendspinTab} onClick={output.retry}>Reconnect</button>
+    : <span className={label ? skin.sendspinStatus : 'sr-only'} aria-live="polite" data-testid="sendspin-status">{label}</span>;
+  const groupVolume = (can('volume') || can('mute')) && (
+    <VolumeControl key={sendspin.groupName} skin={skin} label="Group" volume={sendspin.volume} muted={sendspin.muted}
+      setMuted={can('mute') ? mute => sendspinCommand('mute', { mute }) : undefined}
+      setVolume={can('volume') ? volume => {
+        if (sendspinCommand('volume', { volume })) updateSendspin({ volume });
+      } : undefined}/>
   );
 
   return (
     <PlayerDrawer
       source="sendspin"
       skin={skin}
-      title={idle ? undefined : metadata?.title || metadata?.artist}
+      title={trackTitle}
       onCollapse={() => setPanel(null)}
       panel={<>
+        {panel === 'output' && <SendspinOutputPanel skin={skin} state={sendspin} output={output}
+          groupVolume={groupVolume} onSwitch={can('switch') ? () => sendspinCommand('switch') : undefined}
+          onClose={() => setPanel(null)}/>}
+
         {panel === 'queue' && ma && (
           <SendspinQueuePanel
             skin={skin}
@@ -206,7 +177,7 @@ export default function SendspinBar({
               <div className={skin.sendspinTrackArtist}>
                 {canControlMa
                   ? 'Pick something to start'
-                  : `Start music in Music Assistant on “${sendspin.groupName ?? 'VoltViz'}”`}
+                  : `Start music on “${outputName}”`}
               </div>
             </div>
             {statusChip}
@@ -227,7 +198,7 @@ export default function SendspinBar({
               <img src={metadata.artwork_url} alt="" className="w-10 h-10 rounded-lg object-cover flex-shrink-0" />
             )}
             <div className="min-w-0">
-              <div className={skin.sendspinTrackTitle}>{metadata?.title || metadata?.artist}</div>
+              <div className={skin.sendspinTrackTitle}>{trackTitle}</div>
               {metadata?.title && metadata.artist && (
                 <div className={skin.sendspinTrackArtist}>{metadata.artist}</div>
               )}
@@ -327,38 +298,22 @@ export default function SendspinBar({
         {/* Divider */}
         <div className={skin.sendspinDivider} />
 
-        {/* Volume */}
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => sendspinCommand('mute', { mute: !sendspin.muted })}
-            disabled={!can('mute')}
-            className={`${skin.sendspinButton} ${sendspin.muted ? 'text-red-400' : ''}`}
-            title={sendspin.muted ? 'Unmute' : 'Mute'}
-            aria-label={sendspin.muted ? 'Unmute' : 'Mute'}
-            data-testid="sendspin-mute"
-          >
-            {sendspin.muted ? <VolumeX size={16} /> : <Volume2 size={16} />}
+        <div className="flex items-center gap-1">
+          <button type="button" className={panel === 'output' ? skin.sendspinTabActive : skin.sendspinTab}
+            title={outputName} aria-label={'Audio output · ' + outputName} aria-expanded={panel === 'output'}
+            data-testid="sendspin-output" onClick={() => setPanel(p => p === 'output' ? null : 'output')}>
+            <span className="flex items-center gap-1">
+              {output.preferences.silent ? <VolumeX size={14}/> : <Speaker size={14}/>}
+              <span className="max-w-24 truncate">{outputName}</span>
+              {output.preferences.silent && <span>Silent</span>}
+            </span>
           </button>
-          <input
-            ref={volumeSliderRef}
-            type="range"
-            min="0"
-            max="100"
-            step="1"
-            value={sendspin.muted ? 0 : sendspin.volume}
-            onChange={e => scheduleVolume(parseInt(e.target.value, 10))}
-            disabled={!can('volume')}
-            className={skin.sendspinVolumeSlider}
-            title={`${volumeLabel}: ${sendspin.volume}%`}
-            aria-label={volumeLabel}
-            data-testid="sendspin-volume"
-          />
+          {!output.preferences.silent && panel !== 'output' &&
+            <VolumeControl skin={skin} label="Device" volume={sendspin.localVolume} muted={sendspin.localMuted}
+              setVolume={output.setLocalVolume} setMuted={output.setLocalMuted}/>}
         </div>
 
-        {/* Divider */}
-        <div className={skin.sendspinDivider} />
-
-        {/* Shuffle, repeat, group switch & queue */}
+        {/* Shuffle, repeat & queue */}
         <div className="flex items-center gap-1">
           <button
             onClick={modes.toggleShuffle}
@@ -381,17 +336,6 @@ export default function SendspinBar({
           >
             {modes.repeat === 'one' ? <Repeat1 size={16} /> : <Repeat size={16} />}
           </button>
-          {can('switch') && (
-            <button
-              onClick={() => sendspinCommand('switch')}
-              className={skin.sendspinButton}
-              title="Switch to next playing group"
-              aria-label="Switch group"
-              data-testid="sendspin-switch"
-            >
-              <ArrowLeftRight size={16} />
-            </button>
-          )}
           {maReady && (
             <button
               onClick={() => setPanel(p => (p === 'queue' ? null : 'queue'))}

@@ -134,6 +134,16 @@ export function installSendspinDevApi({ sendspinRef, setSendspin, setMa }: {
       calls.sendspin.push({ command: 'seek_relative', args: { offset_ms: offsetMs } });
       return true;
     },
+    setLocalVolume: localVolume => setSendspin(s => ({ ...s, localVolume })),
+    setLocalMuted: localMuted => setSendspin(s => ({ ...s, localMuted })),
+    setDelay: delayMs => setSendspin(s => ({ ...s, delayMs })),
+    setSilent: silent => { calls.sendspin.push({ command: 'silent', args: silent }); },
+    setSync: sync => { calls.sendspin.push({ command: 'sync', args: sync }); },
+    leaveGroup: () => { calls.sendspin.push({ command: 'leave' }); },
+    retry: () => { calls.sendspin.push({ command: 'retry' }); },
+    allowPairing: () => { calls.sendspin.push({ command: 'pair' }); },
+    cancelPairing: () => setSendspin(s => ({ ...s, pairing: null, pairingCode: null })),
+    diagnostics: () => ({ format: 'FLAC · 48 kHz · 2 ch · 16 bit', synced: true, syncErrorMs: 1.5, outputLatencyMs: 12, resyncCount: 0 }),
     get trackProgress() {
       return progress;
     },

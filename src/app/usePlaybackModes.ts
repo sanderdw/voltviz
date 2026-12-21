@@ -45,7 +45,10 @@ export function usePlaybackModes({ sendspin, command, ma, queue, canControl = tr
   const [repeat, changeRepeat] = usePendingChange(asRepeatMode(maQueue ? maQueue.queue.repeat_mode : sendspin.repeat), revision, onError);
   const [autoplay, changeAutoplay] = usePendingChange(!!maQueue?.queue.autoplay_enabled, revision, onError);
   const [crossfade, changeCrossfade] = usePendingChange(!!maQueue?.queue.crossfade_enabled, revision, onError);
-  const nextRepeat = nextRepeatMode(repeat);
+  let nextRepeat = nextRepeatMode(repeat);
+  if (!maQueue && !sendspin.supportedCmds.includes(`repeat_${nextRepeat}`)) {
+    nextRepeat = nextRepeatMode(nextRepeat);
+  }
   const shuffleCommand = shuffle ? 'unshuffle' : 'shuffle';
   const repeatCommand = `repeat_${nextRepeat}` as const;
   // Music Assistant refuses shuffle/repeat on a dynamic queue, a smart mix it keeps filling itself

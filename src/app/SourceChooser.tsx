@@ -7,7 +7,7 @@ import ModalDialog from './ModalDialog';
 
 export const sources = {
   system: { name: 'System Audio', icon: MonitorUp, detail: 'Share audio from a tab or screen' },
-  sendspin: { name: 'Sendspin', icon: () => <img src={logo} className="sendspin-mark" width="21" alt=""/>, detail: 'Connect to Music Assistant' },
+  sendspin: { name: 'Sendspin', icon: () => <img src={logo} className="sendspin-mark" width="21" alt=""/>, detail: 'Music Assistant or another Sendspin server' },
   file: { name: 'Local File', icon: FileMusic },
   radio: { name: 'Radio', icon: Radio },
   microphone: { name: 'Microphone', icon: Mic },

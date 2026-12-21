@@ -4,6 +4,20 @@ import type { AudioFrame } from '../../audio/types';
  * Small audio helpers for visualizers (all pure, frame-rate aware where it matters).
  */
 
+/** Keep quiet detail linear, then approach 1 smoothly without flattening loud passages.
+ * For continuous visual levels only. Beat strengths and timing stay independent. */
+export function softLevel(value: number): number {
+  const knee = 0.7;
+  if (value <= knee) return Math.max(0, value);
+  const headroom = 1 - knee;
+  return 1 - headroom ** 2 / (headroom + value - knee);
+}
+
+/** Display gain for RMS levels. A typical 0.25 RMS mix drives the effect to 65%. */
+export function rmsLevel(rms: number, sensitivity: number): number {
+  return softLevel(rms * sensitivity * 2.6);
+}
+
 /** Mean of `data[from..to)` (clamped), as 0..255. */
 export function avg(data: ArrayLike<number>, from: number, to: number): number {
   const a = Math.max(0, from);

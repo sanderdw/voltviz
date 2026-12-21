@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.51.0] - 2026-12-21
+
+### Visualizers
+- Give the VU Meter more headroom on loud music. The needles now damp brief peaks, return to zero in silence and leave the scale markings clear.
+- Data Dashboard now shows live band levels and overall RMS instead of preset percentages. Meters return to zero in silence. Removed the decorative play and pause icons below the equalizer.
+- Keep changes in loud passages visible in Liquid Smoke, Inside Quantum, Smoke Rings, Eclipse Rings, Pendulum Wave, Prism Bloom, Arc Loom, Hex Tide and Fault Cathedral. Beat hits retain their original strength.
+
+### Sendspin
+- Choose **Visualize only** before connecting or from **Audio output**. This device stays silent even if another player unmutes the group. Speaker volume and mute no longer change the signal used for beat detection.
+- Play in sync with other speakers by default. Adjust output delay for external speakers, with the same compensation applied to the visuals. **Stream details** shows audio format, clock status, sync error, output latency and resyncs.
+- Use the bar for this device's volume. Open the speaker button for group volume, mute, Switch group and Leave group. Repeat skips modes the server does not offer.
+- Set a player name, pair with servers that display a code request, and reuse the last standalone server address. The player keeps the last track visible during connection loss and offers **Reconnect** after automatic retries.
+- Enable **Keep screen awake** on supported displays and follow track progress on the lock screen in browsers with Media Session support.
+
+### Radio
+- Keep station names when opening M3U playlists with a space after the comment marker, including lists from Webradiostreams.nl.
+
 ## [0.50.1] - 2026-12-20
 
 ### Music Assistant & Sendspin

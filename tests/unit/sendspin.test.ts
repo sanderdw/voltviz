@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ServerStateMetadata } from '@sendspin/sendspin-js';
-import { hasTrack, mapSdkState, sendspinWebSocketUrl, trackKey } from '../../src/audio/sources/sendspinState';
-import { tapPlayerOutput } from '../../src/audio/sources/sendspinOutput';
+import { lastSendspinServer, rememberServer, hasTrack, mapSdkState, sendspinWebSocketUrl, trackKey } from '../../src/audio/sources/sendspinState';
+import { splitPlayerOutput } from '../../src/audio/sources/sendspinOutput';
 import { asRepeatMode, deriveBarStatus, favoritesFirst, formatTime, nextRepeatMode, playOption, seekMode, skipMode, statusLabel, withPending, type PendingChange } from '../../src/app/sendspinView';
 import type { MaMediaItem, MaPlayerQueue } from '../../src/audio/sources/musicAssistant';
 
@@ -84,26 +84,65 @@ describe('sendspinWebSocketUrl', () => {
   });
 });
 
-describe('tapPlayerOutput', () => {
-  it('streams the output gain node of the player when it plays straight to the speakers (Android)', () => {
-    const stream = { id: 'tap' };
-    const destination = { stream };
-    const connected: unknown[] = [];
-    const player = {
-      scheduler: {
-        audioContext: { createMediaStreamDestination: () => destination },
-        gainNode: { connect: (node: unknown) => connected.push(node) },
+describe('splitPlayerOutput', () => {
+  it.each([true, false])('keeps analysis independent of volume and mute (Android %s)', android => {
+    const links: unknown[] = [];
+    let gain = 0;
+    const node = () => ({
+      connect: (target: unknown) => { links.push(target); return target; },
+      disconnect: () => {},
+    });
+    const output = { ...node(), gain: {
+      cancelScheduledValues() {},
+      setValueAtTime(value: number) { gain = value; },
+      linearRampToValueAtTime(value: number) { gain = value; },
+      setTargetAtTime(value: number) { gain = value; },
+    } };
+    const delay = { ...node(), delayTime: { value: 0 } };
+    const analysis = { stream: { id: 'analysis' } };
+    const speakers = { id: 'device' };
+    const media = { id: 'element' };
+    const player = { scheduler: {
+      gainNode: node(), isAndroid: android, syncDelayMs: 120,
+      streamDestination: android ? undefined : media,
+      audioContext: {
+        destination: speakers, createGain: () => output,
+        createDelay: () => delay, createMediaStreamDestination: () => analysis,
       },
-    };
-    expect(tapPlayerOutput(player)).toBe(stream);
-    expect(connected).toEqual([destination]);
+    } };
+    const split = splitPlayerOutput(player, true);
+    expect(links).toEqual([output, android ? speakers : media, delay, analysis]);
+    expect(split.stream).toBe(analysis.stream);
+    expect(delay.delayTime.value).toBe(0.12);
+    split.setVolume(100, false);
+    expect(gain).toBe(0);
+    split.setSilent(false);
+    expect(gain).toBe(1);
+    split.setVolume(25, false);
+    expect(gain).toBe(0.125);
+    split.setVolume(25, true);
+    expect(gain).toBe(0);
+    split.setDelay(250);
+    expect(delay.delayTime.value).toBe(0.25);
   });
 
-  it('has nothing before the player has its AudioContext, or on an SDK shaped differently', () => {
-    expect(tapPlayerOutput({ scheduler: { audioContext: null, gainNode: null } })).toBeNull();
-    expect(tapPlayerOutput({})).toBeNull();
-    expect(tapPlayerOutput(null)).toBeNull();
+  it('refuses to play through an unknown output graph', () => {
+    expect(() => splitPlayerOutput({}, true)).toThrow();
   });
+});
+
+it('remembers standalone addresses without credentials or ingress routes', () => {
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    setItem: (key: string, value: string) => values.set(key, value),
+    getItem: (key: string) => values.get(key),
+  });
+  try {
+    rememberServer('https://user:password@player.local/stream?key=private#token');
+    rememberServer('./sendspin-proxy/');
+    rememberServer('https://ha.local/api/hassio_ingress/private/');
+    expect(lastSendspinServer()).toBe('https://player.local/stream');
+  } finally { vi.unstubAllGlobals(); }
 });
 
 describe('trackKey', () => {
@@ -135,6 +174,7 @@ describe('deriveBarStatus', () => {
 
   it.each([
     ['reconnecting wins', { ...base, reconnectAttempt: 2 }, 'reconnecting'],
+    ['streams without metadata', { ...base, metadata: null, playing: true }, 'playing'],
     ['no track is idle', { ...base, metadata: null }, 'idle'],
     ['cleared fields are idle', { ...base, metadata: { timestamp: 0 } }, 'idle'],
     ['Music Assistant playing', { ...base, metadata: paused, queueState: 'playing' }, 'playing'],

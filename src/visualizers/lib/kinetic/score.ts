@@ -1,5 +1,5 @@
 import type { AudioFrame } from '../../../audio/types';
-import { avg, beatHit, beatStrength, STRONG_BEAT } from '../audio';
+import { avg, beatHit, beatStrength, rmsLevel, softLevel, STRONG_BEAT } from '../audio';
 
 export const TAU = Math.PI * 2;
 export const clamp = (x: number, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
@@ -51,10 +51,12 @@ export class Score {
     const follow = (x: number, target: number, seconds: number) => mix(target, x, decay(seconds));
     const rms = audio.silent ? 0 : audio.level.rms;
     const { sub, bass, lowMid, mid, highMid, treble } = audio.bands;
-    this.level = follow(this.level, clamp(2.6 * gain * rms), 0.065);
-    this.bass = follow(this.bass, clamp((0.55 * sub + 0.65 * bass) * gain), 0.08);
-    this.mid = follow(this.mid, clamp((0.55 * lowMid + mid) * gain), 0.1);
-    this.high = follow(this.high, clamp((highMid + 1.4 * treble) * gain), 0.05);
+    // Mix bands as weighted averages before applying the sensitivity. Adding them
+    // outright used to peg the mid and high controls throughout loud sections.
+    this.level = follow(this.level, rmsLevel(rms, gain), 0.065);
+    this.bass = follow(this.bass, softLevel((0.45 * sub + 0.55 * bass) * gain), 0.08);
+    this.mid = follow(this.mid, softLevel((0.35 * lowMid + 0.65 * mid) * gain), 0.1);
+    this.high = follow(this.high, softLevel((0.4 * highMid + 0.6 * treble) * gain), 0.05);
     this.calm = audio.silent || (audio.beat.confidence < 0.3 && this.level < 0.32) || this.level < 0.08;
     this.step = dt * speed;
     this.phase += this.step * (0.32 + this.level * 0.84 + this.mid * 0.28);

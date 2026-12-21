@@ -10,6 +10,10 @@ export type { ControllerCommand, ControllerCommands, ServerStateMetadata };
 export type RepeatMode = 'off' | 'one' | 'all';
 
 export type SendspinState = {
+  delayMs: number;
+  pairing: "pending" | "started" | null;
+  pairingCode: string | null;
+  retryPaused: boolean;
   active: boolean;
   /** The local audio stream is running (stream/start … stream/end), not the group's state. */
   playing: boolean;
@@ -37,6 +41,7 @@ export type SendspinState = {
 };
 
 export const initialSendspinState: SendspinState = {
+  delayMs: 0, pairing: null, pairingCode: null, retryPaused: false,
   active: false,
   playing: false,
   metadata: null,
@@ -83,8 +88,16 @@ export interface SendspinSession {
   command<T extends ControllerCommand>(command: T, params?: ControllerCommands[T]): boolean;
   seek(positionMs: number): boolean;
   seekRelative(offsetMs: number): boolean;
-  setLocalVolume?(volume: number): void;
-  setLocalMuted?(muted: boolean): void;
+  setLocalVolume(volume: number): void;
+  setLocalMuted(muted: boolean): void;
+  setSilent(silent: boolean): void;
+  setSync(sync: boolean): void;
+  setDelay(ms: number): void;
+  leaveGroup(): void;
+  retry(): void;
+  allowPairing(): void;
+  cancelPairing(): void;
+  diagnostics(): SendspinDiagnostics | null;
   /** Real-time position of the current track, or null when unknown. */
   readonly trackProgress: TrackProgress | null;
   cleanup(): void;
@@ -126,3 +139,45 @@ export const hasTrack = (m: ServerStateMetadata | null | undefined): boolean => 
 /** Identifies the current track, or null when nothing is loaded. */
 export const trackKey = (m: ServerStateMetadata | null | undefined): string | null =>
   m && hasTrack(m) ? `${m.artist ?? ''}\u0000${m.title ?? ''}` : null;
+
+export type SendspinPreferences = {
+  name: string;
+  silent: boolean;
+  keepAwake: boolean;
+  sync: boolean;
+};
+
+export function readPreferences(): SendspinPreferences {
+  const defaults = { name: 'VoltViz', silent: false, keepAwake: false, sync: true };
+  try {
+    const data = JSON.parse(localStorage.getItem('voltviz:sendspinOptions') ?? '{}');
+    return {
+      name: typeof data.name === 'string' ? data.name.slice(0, 60) : defaults.name,
+      silent: data.silent === true,
+      keepAwake: data.keepAwake === true,
+      sync: data.sync !== false,
+    };
+  } catch { return defaults; }
+}
+
+export function lastSendspinServer(): string {
+  try { return localStorage.getItem('voltviz:sendspinServer') ?? ''; }
+  catch { return ''; }
+}
+
+export function rememberServer(address: string) {
+  try {
+    const url = new URL(normalizeSendspinUrl(address));
+    // Keep credentials, query strings and Home Assistant ingress paths out of storage.
+    if (!/^(wss?|https?):$/.test(url.protocol) || url.pathname.includes('/hassio_ingress/')) return;
+    localStorage.setItem('voltviz:sendspinServer', url.origin + (url.pathname === '/' ? '' : url.pathname));
+  } catch { /* Relative add-on URL or unavailable storage. */ }
+}
+
+export type SendspinDiagnostics = {
+  format: string;
+  synced: boolean;
+  syncErrorMs: number;
+  outputLatencyMs: number;
+  resyncCount: number;
+};

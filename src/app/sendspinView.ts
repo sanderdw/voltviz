@@ -25,7 +25,8 @@ export function deriveBarStatus({ reconnectAttempt, metadata, groupPlayback, pla
   queueState?: string | null;
 }): BarStatus {
   if (reconnectAttempt > 0) return 'reconnecting';
-  if (!hasTrack(metadata)) return 'idle';
+  // A standalone server can stream without ever sending metadata.
+  if (!hasTrack(metadata)) return playing || groupPlayback === 'playing' ? 'playing' : 'idle';
   // Music Assistant knows; Sendspin alone has no "paused" state
   if (queueState === 'playing') return 'playing';
   if (queueState === 'paused') return 'paused';

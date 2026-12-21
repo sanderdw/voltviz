@@ -1,4 +1,5 @@
 import { mountCanvas2D } from '../lib/canvas2d';
+import { VU_STOP, VuNeedle } from '../lib/vuNeedle';
 import type { VisualizerFactory } from '../runtime/types';
 
 // --- VU meter arc geometry (angles from vertical in radians, negative = left) ---
@@ -8,19 +9,12 @@ const ARC_START = (ARC_START_DEG * Math.PI) / 180;
 const ARC_END = (ARC_END_DEG * Math.PI) / 180;
 const ARC_SPAN = ARC_END - ARC_START;
 
-function vuToPercent(vu: number): number {
-  return Math.pow(10, vu / 20) * 100;
-}
-
-const MAX_PCT = vuToPercent(3); // ~141.25%
-
 function vuToAngle(vu: number): number {
-  const pct = vuToPercent(Math.max(-50, Math.min(4, vu)));
-  return ARC_START + (pct / MAX_PCT) * ARC_SPAN;
+  return pctToAngle(100 * 10 ** (vu / 20));
 }
 
 function pctToAngle(pct: number): number {
-  return ARC_START + (pct / MAX_PCT) * ARC_SPAN;
+  return ARC_START + (pct / VU_STOP) * ARC_SPAN;
 }
 
 function drawArc(
@@ -42,7 +36,7 @@ function drawArc(
 function drawMeterFace(
   ctx: CanvasRenderingContext2D,
   x: number, y: number, w: number, h: number,
-  vuLevel: number, hueShift: number, label: string
+  needlePct: number, hueShift: number, label: string
 ) {
   const cx = x + w / 2;
   const pivotY = y + h * 0.85;
@@ -86,15 +80,18 @@ function drawMeterFace(
   ctx.textBaseline = 'middle';
   ctx.fillText('VU', cx, y + h * 0.1);
 
-  // Screw dot
-  ctx.fillStyle = '#333';
-  ctx.beginPath();
-  ctx.arc(cx, y + h * 0.19, w * 0.016, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.1)';
-  ctx.beginPath();
-  ctx.arc(cx - 0.5, y + h * 0.19 - 0.5, w * 0.007, 0, Math.PI * 2);
-  ctx.fill();
+  // Keep the screws clear of the scale.
+  for (const screwX of [x + w * 0.06, x + w * 0.94]) {
+    const screwY = y + h * 0.075;
+    ctx.fillStyle = '#333';
+    ctx.beginPath();
+    ctx.arc(screwX, screwY, w * 0.016, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.beginPath();
+    ctx.arc(screwX - 0.5, screwY - 0.5, w * 0.007, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // === dB SCALE ===
   // Black arc: -20 to 0
@@ -193,7 +190,7 @@ function drawMeterFace(
   }
 
   // === NEEDLE ===
-  const needleAngle = vuToAngle(vuLevel);
+  const needleAngle = pctToAngle(needlePct);
   const needleLen = R * 1.02;
   const tipX = cx + Math.sin(needleAngle) * needleLen;
   const tipY = pivotY - Math.cos(needleAngle) * needleLen;
@@ -268,42 +265,17 @@ const VUMeter: VisualizerFactory = ({ container }) => {
   const canvas = c.canvas;
   const ctx = c.ctx;
 
-  let smoothedL = -40;
-  let smoothedR = -40;
+  const left = new VuNeedle();
+  const right = new VuNeedle();
 
   return {
     resize: (w, h, dpr) => c.resize(w, h, dpr),
-    frame({ audio, settings, dt: frameDt }) {
-      const dt = Math.min(frameDt, 0.1);
-
+    frame({ audio, settings: s, dt }) {
       const w = canvas.width;
       const h = canvas.height;
-      const s = settings;
-
-      const { left: bufL, right: bufR } = audio.stereo();
-      const N = bufL.length;
-
-      let sumL = 0, sumR = 0;
-      for (let i = 0; i < N; i++) {
-        sumL += bufL[i] * bufL[i];
-        sumR += bufR[i] * bufR[i];
-      }
-      let rmsL = Math.sqrt(sumL / N);
-      let rmsR = Math.sqrt(sumR / N);
-      // Mono fallback: mirror left channel if right is silent
-      if (rmsR < 1e-5) rmsR = rmsL;
-
-      const gain = s.sensitivity * 6;
-      const dbL = rmsL > 0 ? 20 * Math.log10(rmsL * gain) : -60;
-      const dbR = rmsR > 0 ? 20 * Math.log10(rmsR * gain) : -60;
-
-      // VU ballistic smoothing (~300 ms rise/fall)
-      const attack = 1 - Math.exp(-dt * 3.5 * s.speed);
-      const release = 1 - Math.exp(-dt * 2.5 * s.speed);
-      const tL = Math.max(-25, Math.min(4, dbL));
-      const tR = Math.max(-25, Math.min(4, dbR));
-      smoothedL += (tL - smoothedL) * (tL > smoothedL ? attack : release);
-      smoothedR += (tR - smoothedR) * (tR > smoothedR ? attack : release);
+      const stereo = audio.stereo();
+      const leftPct = left.update(stereo.left, s.sensitivity, s.speed, dt);
+      const rightPct = right.update(stereo.right, s.sensitivity, s.speed, dt);
 
       // Clear
       ctx.fillStyle = '#111';
@@ -325,11 +297,8 @@ const VUMeter: VisualizerFactory = ({ container }) => {
       const sx = (w - totalW) / 2;
       const sy = (h - mH) / 2;
 
-      const clL = Math.max(-20, Math.min(3, smoothedL));
-      const clR = Math.max(-20, Math.min(3, smoothedR));
-
-      drawMeterFace(ctx, sx, sy, mW, mH, clL, s.hueShift, 'L');
-      drawMeterFace(ctx, sx + mW + gap, sy, mW, mH, clR, s.hueShift, 'R');
+      drawMeterFace(ctx, sx, sy, mW, mH, leftPct, s.hueShift, 'L');
+      drawMeterFace(ctx, sx + mW + gap, sy, mW, mH, rightPct, s.hueShift, 'R');
     },
     dispose() {
       canvas.remove();

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { beatHit, beatStrength, ema } from '../lib/audio';
+import { beatHit, beatStrength, ema, softLevel } from '../lib/audio';
 import { createRenderer, disposeRenderer } from '../lib/three';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -94,12 +94,12 @@ const InsideQuantum: VisualizerFactory = ({ container, width, height, dpr }) => 
     },
     frame({ audio, settings: s, dt }) {
       const { bass, sub, mid, treble, highMid } = audio.bands;
-      const level = (v: number) => Math.min(1, v * s.sensitivity);
+      const level = (v: number) => audio.silent ? 0 : softLevel(v * s.sensitivity);
       uniforms.phase.value += dt * s.speed * (0.48 + 1.4 * level(mid));
       uniforms.bass.value = ema(uniforms.bass.value, level((bass + sub) * 0.5), 0.22, dt);
-      uniforms.treble.value = ema(uniforms.treble.value, level(highMid + treble), 0.26, dt);
+      uniforms.treble.value = ema(uniforms.treble.value, level((highMid + treble) * 0.5), 0.26, dt);
       uniforms.pulse.value *= Math.exp(-dt * 8);
-      if (beatHit(audio)) uniforms.pulse.value = level(beatStrength(audio));
+      if (beatHit(audio)) uniforms.pulse.value = Math.min(1, beatStrength(audio) * s.sensitivity);
       uniforms.zoom.value = s.scale;
       const h = s.hueShift / 360;
       uniforms.lime.value.setHSL(h + 0.21, 1, 0.52);

@@ -52,6 +52,19 @@ Choose **Microphone** and grant permission, or choose **System Audio** and selec
 
 For a local demo server, run `uvx sendspin serve --demo`. To prefill the dialog, bookmark a URL such as `http://localhost:8080/?sendspin=http://homeassistant.local:8927`.
 
+## Set up a Sendspin display
+
+Open **Sendspin** and expand **Player name** to distinguish devices. The name is sent on connection. Music Assistant may retain a name you set there. VoltViz remembers the last standalone server address in this browser. If a pairing code appears, enter it on your server.
+
+For a silent wall display, select **Visualize only** before connecting. Start playback on this player or include it in a playing group. The browser still receives the stream. Changing volume or unmuting the group leaves this device silent until you clear **Visualize only**.
+
+Use the volume controls in the bar for this browser. Select the speaker name for **Audio output**.
+
+- Use the group controls to change volume for everyone. **Switch group** cycles through playing groups when available. **Leave group** stops playback on this device and returns it to a solo group.
+- Keep **Synchronize with speakers** on for multiroom playback. Turn it off to use the previous local playback mode, which can drift relative to other speakers.
+- If a receiver adds a known delay, enter it in **Output delay** in milliseconds. VoltViz schedules audio earlier and delays its analysis by the same amount. Start at zero and compensate only for extra delay after the browser output.
+- Expand **Stream details** for the current format and timing. **Keep screen awake** needs a supported browser and permission. It applies while Sendspin is active and the screen is visible.
+
 ## Share a visualizer
 
 Pick a visualizer, change the settings and copy the address bar. VoltViz omits default settings. A link can combine a visualizer, its settings and a server address. Check the address for private hostnames before sharing.

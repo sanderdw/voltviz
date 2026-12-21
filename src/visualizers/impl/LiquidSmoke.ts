@@ -4,7 +4,7 @@
  * kinds of fog on the GPU, so the strands outlive the forces that made them.
  * ?scene=roll|drift|crosswind|collision &palette=copper|moon|orchid
  */
-import { beatHit, beatStrength, binFor, STRONG_BEAT } from '../lib/audio';
+import { beatHit, beatStrength, binFor, rmsLevel, softLevel, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, startGL, type Target } from '../lib/webgl2';
 import type { VisualizerFactory } from '../runtime/types';
 
@@ -375,9 +375,10 @@ const LiquidSmoke: VisualizerFactory = async ({ container }) => {
       if (onsets.snare.hit) side *= -1;
       snare = Math.max(snare * Math.exp(-dt / 0.135), onsets.snare.hit ? amp(onsets.snare.strength) * drive : 0);
       hat = Math.max(hat * Math.exp(-dt / 0.046), onsets.hat.hit ? amp(onsets.hat.strength) * drive : 0);
-      bass = follow(bass, amp(0.45 * bands.sub + 0.55 * bands.bass), dt, 0.135);
-      mid = follow(mid, amp(0.4 * bands.lowMid + 0.6 * bands.mid), dt, 0.2);
-      treble = follow(treble, amp(bands.treble * 1.8), dt, 0.14);
+      const gain = silent ? 0 : sens;
+      bass = follow(bass, softLevel((0.45 * bands.sub + 0.55 * bands.bass) * gain), dt, 0.135);
+      mid = follow(mid, softLevel((0.4 * bands.lowMid + 0.6 * bands.mid) * gain), dt, 0.2);
+      treble = follow(treble, softLevel(bands.treble * 1.4 * gain), dt, 0.14);
       const fft = audio.spectrum({ fftSize: 2048, smoothing: 0.8 });
       const lo = binFor(320, audio.sampleRate, fft.length);
       const hi = Math.min(fft.length, binFor(3200, audio.sampleRate, fft.length));
@@ -392,7 +393,7 @@ const LiquidSmoke: VisualizerFactory = async ({ container }) => {
       // clock for the field, its moving cores, and the transported fog.
       // With no reliable pulse, the music's phrasing sets the speed and
       // light of the plume. Retain the tail as each note rings out.
-      breath = follow(breath, amp(audio.level.rms * 5), dt, 0.065);
+      breath = follow(breath, rmsLevel(audio.level.rms, gain), dt, 0.065);
       const phrasing = Math.max(drift, 1 - clamp(beat.confidence * 2.5));
       const surge = 1 - 0.28 * drive + 1.47 * pulse + 0.24 * kick
         + phrasing * (breath - 0.53) * 1.12;

@@ -1,5 +1,5 @@
 /**
- * Authenticated Sendspin proxy socket for Music Assistant's Ingress `/sendspin` endpoint.
+ * Reconnectable Sendspin socket, optionally authenticated via Music Assistant ingress.
  *
  * Kept free of the Sendspin SDK runtime so Vitest unit tests can run it without a browser.
  * Implements the WebSocket subset that sendspin-js's `WebSocketManager.adopt()` uses, while
@@ -8,7 +8,8 @@
  */
 
 export interface MaSendspinProxySocketOptions {
-  ingressClientKey: string;
+  ingressClientKey?: string;
+  fallbackUrl?: string;
   clientId?: string;
   WebSocketImpl?: typeof WebSocket;
   authTimeoutMs?: number;
@@ -18,6 +19,7 @@ export interface MaSendspinProxySocketOptions {
   onReconnecting?: (attempt: number) => void;
   onReconnected?: () => void;
   onExhausted?: () => void;
+  onProtocolClose?: () => void;
 }
 
 const WS_CONNECTING = 0;
@@ -38,7 +40,9 @@ export function isAddonProxyUrl(input: string): boolean {
 }
 
 export class MaSendspinProxySocket {
-  private readonly url: string;
+  private url: string;
+  private ingressClientKey?: string;
+  private everActivated = false;
   private readonly opts: MaSendspinProxySocketOptions;
   private raw: WebSocket | null = null;
   private _readyState = WS_CONNECTING;
@@ -47,10 +51,36 @@ export class MaSendspinProxySocket {
   private everAuthenticated = false;
   private closedByUser = false;
   private attempt = 0;
+  private lastFrame = 0;
   private authTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set when the server explicitly denied authentication (close code 4001). */
   authDenied = false;
+
+  /** A wake/network event can shorten backoff. Never bypass an ingress refusal. */
+  retry(): void {
+    if (this.closedByUser || this.authDenied || !this.everActivated || this.raw) return;
+    this.clearTimers();
+    this.opts.onReconnecting?.(this.attempt || 1);
+    this.openUnderlying(true);
+  }
+
+  restart(): void {
+    this.drop(4008, 'Sendspin timed out');
+  }
+
+  checkConnection(): void {
+    // Even idle Sendspin players exchange clock frames every nine seconds.
+    if (this.authenticated && Date.now() - this.lastFrame > 35000) {
+      this.drop(4008, 'No Sendspin frames');
+    } else if (!this.raw) this.retry();
+  }
+
+  /** Only a fully activated session resets the retry budget. */
+  activated(): void {
+    this.everActivated = true;
+    this.attempt = 0;
+  }
 
   onopen: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -60,6 +90,7 @@ export class MaSendspinProxySocket {
   constructor(url: string, options: MaSendspinProxySocketOptions) {
     this.url = url;
     this.opts = options;
+    this.ingressClientKey = options.ingressClientKey;
   }
 
   get readyState(): number {
@@ -87,14 +118,26 @@ export class MaSendspinProxySocket {
     }
   }
 
+  // The SDK drops an adopted socket on a fatal protocol error. Its
+  // WebSocketManager no longer owns this socket, so retrying it cannot work.
   close(code?: number, reason?: string): void {
+    if (this.closedByUser) return;
+    this.shutdown(code, reason);
+    this.opts.onProtocolClose?.();
+  }
+
+  shutdown(code?: number, reason?: string): void {
     if (this.closedByUser) return;
     this.closedByUser = true;
     this._readyState = WS_CLOSED;
     this.clearTimers();
+    this.authenticated = false;
+    this.detach(code, reason);
+  }
+
+  private detach(code?: number, reason?: string): void {
     const raw = this.raw;
     this.raw = null;
-    this.authenticated = false;
     if (raw) {
       raw.onopen = null;
       raw.onmessage = null;
@@ -102,6 +145,14 @@ export class MaSendspinProxySocket {
       raw.onclose = null;
       try { raw.close(code, reason); } catch { /* already closed */ }
     }
+  }
+
+  // A blackholed connection may never deliver a close event. Detach first
+  // so even a late close can't tear down the new session.
+  private drop(code: number, reason: string): void {
+    if (!this.raw) return;
+    this.detach(code, reason);
+    this.handleUnderlyingClose({ code, reason } as CloseEvent);
   }
 
   private openUnderlying(isReconnect: boolean): void {
@@ -113,7 +164,7 @@ export class MaSendspinProxySocket {
     try {
       raw = new WebSocketImpl(this.url);
     } catch {
-      this.handleUnderlyingClose({ code: 1006, reason: 'Failed to open WebSocket' } as CloseEvent, isReconnect);
+      this.handleUnderlyingClose({ code: 1006, reason: 'Failed to open WebSocket' } as CloseEvent);
       return;
     }
 
@@ -124,30 +175,36 @@ export class MaSendspinProxySocket {
     this.authTimer = setTimeout(() => {
       this.authTimer = null;
       if (this.raw === raw && !this.authenticated) {
-        try { raw.close(4008, 'Auth timeout'); } catch { /* ignore */ }
+        this.drop(4008, 'Connection timed out');
       }
     }, authTimeoutMs);
 
     raw.onopen = () => {
       if (this.raw !== raw || this.closedByUser) return;
+      if (!this.ingressClientKey) {
+        this.clearAuthTimer();
+        this.opened(isReconnect);
+        return;
+      }
       const payload: Record<string, string> = {
         type: 'auth',
-        ingress_client_key: this.opts.ingressClientKey,
+        ingress_client_key: this.ingressClientKey,
       };
       if (this.opts.clientId) payload.client_id = this.opts.clientId;
       try {
         raw.send(JSON.stringify(payload));
       } catch {
-        try { raw.close(); } catch { /* ignore */ }
+        this.drop(4008, 'Authentication interrupted');
       }
     };
 
     raw.onmessage = event => {
       if (this.raw !== raw || this.closedByUser) return;
       if (!this.authenticated) {
-        this.handleAuthMessage(raw, event.data, isReconnect);
+        this.handleAuthMessage(event.data, isReconnect);
         return;
       }
+      this.lastFrame = Date.now();
       this.onmessage?.(event);
     };
 
@@ -159,11 +216,11 @@ export class MaSendspinProxySocket {
     raw.onclose = event => {
       if (this.raw !== raw) return;
       this.raw = null;
-      this.handleUnderlyingClose(event, isReconnect);
+      this.handleUnderlyingClose(event);
     };
   }
 
-  private handleAuthMessage(raw: WebSocket, data: unknown, isReconnect: boolean): void {
+  private handleAuthMessage(data: unknown, isReconnect: boolean): void {
     this.clearAuthTimer();
     let parsed: { type?: unknown } | null = null;
     try {
@@ -172,33 +229,45 @@ export class MaSendspinProxySocket {
       parsed = null;
     }
     if (parsed?.type !== 'auth_ok') {
-      try { raw.close(MA_PROXY_AUTH_DENIED_CODE, 'Unexpected auth response'); } catch { /* ignore */ }
+      this.drop(MA_PROXY_AUTH_DENIED_CODE, 'Unexpected auth response');
       return;
     }
+    this.opened(isReconnect);
+  }
+
+  private opened(isReconnect: boolean): void {
+    this.lastFrame = Date.now();
     this.authenticated = true;
     this.everAuthenticated = true;
-    this.attempt = 0;
     this._readyState = WS_OPEN;
     if (isReconnect) this.opts.onReconnected?.();
     this.onopen?.(typeof Event === 'function' ? new Event('open') : ({ type: 'open' } as Event));
   }
 
-  private handleUnderlyingClose(event: CloseEvent, isReconnect: boolean): void {
+  private handleUnderlyingClose(event: CloseEvent): void {
     this.clearAuthTimer();
     const wasAuthenticated = this.authenticated;
     this.authenticated = false;
     this._readyState = WS_CLOSED;
     if (this.closedByUser) return;
 
+    this.authDenied = !!this.ingressClientKey && event.code === MA_PROXY_AUTH_DENIED_CODE;
     if (!this.everAuthenticated) {
-      if (event?.code === MA_PROXY_AUTH_DENIED_CODE) this.authDenied = true;
+      // Older versions have no ingress endpoint. Keep the same unlocked
+      // player, never send ingress credentials to the direct connection.
+      if (this.ingressClientKey && this.opts.fallbackUrl && !this.authDenied && event.code === 1006) {
+        this.ingressClientKey = undefined;
+        this.url = this.opts.fallbackUrl;
+        this.openUnderlying(false);
+        return;
+      }
       this.onclose?.(event);
       return;
     }
 
     if (wasAuthenticated) this.onclose?.(event);
-    if (event?.code === MA_PROXY_AUTH_DENIED_CODE) {
-      this.authDenied = true;
+    if (this.closedByUser) return;
+    if (this.authDenied || !this.everActivated) {
       this.opts.onExhausted?.();
       return;
     }
