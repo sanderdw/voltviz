@@ -44,6 +44,11 @@ Use `look` to choose a palette for the [kinetic light installations](renderers.m
 
 | Visualizer | `viz` | `shot` values |
 | --- | --- | --- |
+| Nixie Clock | `nixieclock` | `front`, `slant`, `low`, `along`, `macro`, `high`, `pair` |
+| Backlit VU | `backlitvu` | `pair`, `slant`, `low`, `left`, `right`, `macro` |
+| Split Flap | `splitflap` | `wide`, `left`, `low`, `macro`, `high`, `skim` |
+| Ink Marbling | `inkmarbling` | `sheet`, `slant`, `drift`, `close` |
+| Event Horizon | `eventhorizon` | `tilt`, `edge`, `high`, `dive`, `over`, `rim`, `far` |
 | Fault Cathedral | `faultcathedral` | `side`, `nave`, `floor`, `gallery`, `rift` |
 | Code Rain | `coderain` | `aisle`, `hall`, `orbit`, `rise`, `skim`, `crane`, `macro` |
 | Smoke Rings | `smokerings` | `stage`, `low`, `axis`, `fixture`, `rim` |

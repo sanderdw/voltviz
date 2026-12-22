@@ -74,6 +74,56 @@ Hold a setting with `shot` (aisle, hall, orbit, rise, skim, crane, macro), `figu
 | <img src="../../src/images/previews/cymatics.jpg" width="200" alt="Cymatics Sand Plate"> | **Cymatics Sand Plate** (`?viz=cymatics`)<br>[`impl/Cymatics.ts`](../../src/visualizers/impl/Cymatics.ts), [`lib/plateModes.ts`](../../src/visualizers/lib/plateModes.ts) | Plate modes calculated during initialization drive 262,144 simulated grains on the GPU. |
 | <img src="../../src/images/previews/kintsugi.jpg" width="200" alt="Kintsugi"> | **Kintsugi** (`?viz=kintsugi`)<br>[`impl/Kintsugi.ts`](../../src/visualizers/impl/Kintsugi.ts) | Object-space maps retain cracks and gold deposits, keeping frame cost steady as the plate fills. |
 
+### Split Flap, Ink Marbling and Event Horizon
+
+These scenes use the camera, quality ladder and film passes in [`lib/cinema.ts`](../../src/visualizers/lib/cinema.ts). Add `&drop=1` to repeat the drop, `look` to hold a palette and `shot` to hold a [camera view](settings.md#camera-view).
+
+#### Split Flap
+
+<img src="../../src/images/previews/splitflap.jpg" width="240" alt="A departure board whose modules show rings of colour">
+
+[**Split Flap**](../../src/visualizers/impl/SplitFlap.ts) (`?viz=splitflap`) is a departure board of 600 modules in one fullscreen pass. Every ray solves the falling flaps as rectangles on a hinge, with exact edges and shadows. Hold a program with `figure` (`spectrum`, `words`, `rings`, `departures`). The board shows the track title and artist when the source supplies them. Looks: `neon`, `solari`, `mint`, `candy`.
+
+#### Ink Marbling
+
+<img src="../../src/images/previews/inkmarbling.jpg" width="240" alt="Marbled paper with curls of red, blue, teal and gold ink">
+
+[**Ink Marbling**](../../src/visualizers/impl/InkMarbling.ts) (`?viz=inkmarbling`) calculates the classic paper technique in closed form: each drop, comb and whirl is an invertible map, and a pixel follows the strokes backwards to its ink. Up to 14 strokes stay live. Older ones are baked into one picture, so the cost does not grow with the song. Looks: `ebru`, `sumi`, `lagoon`, `nocturne`, `orchid`.
+
+#### Event Horizon
+
+<img src="../../src/images/previews/eventhorizon.jpg" width="240" alt="A black hole bends the light of its glowing disk">
+
+[**Event Horizon**](../../src/visualizers/impl/EventHorizon.ts) (`?viz=eventhorizon`) follows light around a black hole. The bent paths are calculated once into a lookup texture, so a pixel finds each crossing with the disk in a few reads. The disk is a record of the last second and a half: the spectrum enters at the inner edge and runs outwards. Kicks send gravitational waves through the picture. Looks: `gargantua`, `quasar`, `magnetar`, `absinthe`.
+
+### Nixie Clock
+
+<img src="../../src/images/previews/nixieclock.jpg" width="240" alt="Six glowing nixie tubes on a black block with blue light under them, mirrored in a dark table">
+
+[**Nixie Clock**](../../src/visualizers/impl/NixieClock.tsx) (`?viz=nixieclock`) shows the time of day, with 12 or 24 hours as the browser's language prefers. One pass follows each ray through the glass, the honeycomb anode, ten stacked numerals and the discs that hold them, and once more from the table. The temporal pass in [`lib/film.ts`](../../src/visualizers/lib/film.ts) refines a smaller picture to the full size. Tall screens show hours and minutes.
+
+Each tube burns on its own band of the spectrum. Kicks surge through all tubes, and snares light the mercury vapour blue.
+
+Between two looks at the time the tubes show two other designs, each for 9 to 18 seconds. A drop brings a loud one at once. [`lib/nixie.ts`](../../src/visualizers/lib/nixie.ts) draws them once per frame as distances into a picture with a cell per tube, and the clock's shader reads that like a numeral. Hold one with the menu at the top right or with `figure`:
+
+| `figure` | The tubes show |
+| --- | --- |
+| `clock` | The time. `time=123456` holds these digits |
+| `bars` | 24 bands of the spectrum with falling peaks |
+| `scope` | The waveform, through all tubes |
+| `eye` | Green magic eyes that close with their band |
+| `plasma` | Lightning between two electrodes |
+| `letters` | Title and artist, also as soon as a new song starts. Without them, or in a script the segments cannot show, the tempo |
+| `coil` | Stacked rings; every kick runs up through them |
+
+Local files and Sendspin supply a title; the microphone and system audio do not. Add `&drop=1` to repeat the drop. The buttons beside the menu choose the look (`midnight`, the standard, `walnut` or `ivory`) and keep it in the link as `look`.
+
+### Backlit VU
+
+<img src="../../src/images/previews/backlitvu.jpg" width="240" alt="Two VU meters with warm orange light behind glass, on a black mirror">
+
+[**Backlit VU**](../../src/visualizers/impl/BacklitVU.ts) (`?viz=backlitvu`) shows the left and right channel on two meters in boxes behind glass. One fullscreen pass follows each ray through the glass, past the needle to the printed dial, or to a wall of the box that mirrors it. The [needle ballistics](../../src/visualizers/lib/vuNeedle.ts) are those of VU Meter, a little slower and on a scale that runs to +5. The lamps burn steadily. They share one supply, so they dip and turn redder each time the needles push up into the red. Looks: `amber`, `ice`, `mint`, `rose`.
+
 ### Geometry and state
 
 | Subject | Reference | Geometry | State | Shading |

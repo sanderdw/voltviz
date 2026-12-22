@@ -2,10 +2,16 @@
 
 ## [Unreleased]
 
-## [0.52.0] - 2026-12-21
+## [0.52.0] - 2026-12-22
 
-- **Code Rain** is a new visualizer where glowing code falls onto black water. Kicks send shock waves through it, snares turn a layer red, and a drop freezes the code in mid-air while the camera swings around it.
-- The rain also forms a turning solid and a crown that follows the spectrum. Choose from seven camera views, or add `&look=cyber`, `amber` or `ice` to the link for other colours.
+- Six new visualizers join the picker:
+  - **Nixie Clock**: six glowing neon tubes on a black block, with blue light under them, show the real time. In between, the tubes switch by themselves to bars, a wave, magic eyes, lightning and glowing coils, and spell the title of a new song. Pick one design, or a midnight, walnut or ivory clock, at the top right.
+  - **Backlit VU**: two glowing VU meters behind glass, left and right. The lamps dim a little when the needles hit the top.
+  - **Split Flap**: a rattling departure board that spells words, shows the spectrum and announces your track.
+  - **Ink Marbling**: kicks drop ink on water, snares comb it, and every song leaves its own marbled sheet.
+  - **Event Horizon**: the music runs through the burning disk of a black hole, kicks bend space itself, and a drop sends jets into the dark.
+  - **Code Rain**: glowing code falls onto black water. Kicks send shock waves through it, snares turn a layer red, and a drop freezes the code in mid-air while the camera swings around it. The rain also forms a turning solid and a crown that follows the spectrum.
+- Each has its own camera views and colours. Add `&look=` to the link to hold a palette.
 
 ## [0.51.0] - 2026-12-21
 

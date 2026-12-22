@@ -9,6 +9,11 @@ interface VisualizerEntry {
 // Single source of truth for all visualizers: the id union, the module map and
 // the picker labels/order are all derived from this list (newest first).
 export const visualizers = [
+  { id: 'nixieclock', name: 'Nixie Clock', module: 'NixieClock' },
+  { id: 'backlitvu', name: 'Backlit VU', module: 'BacklitVU' },
+  { id: 'splitflap', name: 'Split Flap', module: 'SplitFlap' },
+  { id: 'inkmarbling', name: 'Ink Marbling', module: 'InkMarbling' },
+  { id: 'eventhorizon', name: 'Event Horizon', module: 'EventHorizon' },
   { id: 'coderain', name: 'Code Rain', module: 'CodeRain' },
   { id: 'smokerings', name: 'Smoke Rings', module: 'SmokeRings' },
   { id: 'faultcathedral', name: 'Fault Cathedral', module: 'FaultCathedral' },

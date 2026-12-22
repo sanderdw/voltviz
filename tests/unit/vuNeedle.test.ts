@@ -33,6 +33,11 @@ describe('VU needle travel', () => {
     expect(hold(needle, silence, 1)).toBeCloseTo(0, 3);
   });
 
+  it('runs on to the stop of a longer scale', () => {
+    expect(hold(new VuNeedle(195), sine(1), 2)).toBeCloseTo(195, 6);
+    expect(hold(new VuNeedle(195), sine(0.8), 2)).toBeCloseTo(160, 2);
+  });
+
   it('moves at the selected speed independently of frame rate', () => {
     const reference = sine(0.5);
     const normal = hold(new VuNeedle(), reference, 0.3, 30);
