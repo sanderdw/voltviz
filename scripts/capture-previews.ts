@@ -13,6 +13,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { visualizers } from '../src/visualizers/registry.ts';
+import { hasEmptyTop } from './lib/hasEmptyTop.ts';
 import { hideAppUi } from './lib/hideAppUi.ts';
 
 const OUT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'images', 'previews');
@@ -148,7 +149,8 @@ const browser = await chromium.launch({
 try {
   const page = await browser.newPage({ viewport: { width: 800, height: 450 } });
 
-  const captureOnce = async (id: string): Promise<boolean> => {
+  /** Returns why the capture failed, or null when it succeeded. */
+  const captureOnce = async (id: string): Promise<string | null> => {
     await page.goto(`${BASE_URL}/?viz=${id}${CAPTURE_PARAMS[id] ?? ''}`);
     await page.getByRole('button', { name: 'Microphone' }).click();
     await hideAppUi(page);
@@ -156,19 +158,22 @@ try {
     // Guard against audio-capture flakes that bounce the app back to the landing page
     const heroVisible = await page.getByRole('heading', { name: 'Visualize Your Sound' })
       .isVisible().catch(() => false);
-    if (heroVisible) return false;
-    await page.screenshot({ path: join(OUT_DIR, `${id}.jpg`), type: 'jpeg', quality: 70 });
-    return true;
+    if (heroVisible) return 'app fell back to the landing page';
+    const jpeg = await page.screenshot({ type: 'jpeg', quality: 70 });
+    if (await hasEmptyTop(page, jpeg)) return 'visualizer left a bar at the top';
+    writeFileSync(join(OUT_DIR, `${id}.jpg`), jpeg);
+    return null;
   };
 
   const failed: string[] = [];
   for (const { id } of visualizers) {
     if (only.length && !only.includes(id)) continue;
-    if (await captureOnce(id) || await captureOnce(id)) {
-      console.log(`captured ${id}`);
-    } else {
+    const problem = await captureOnce(id) && await captureOnce(id);
+    if (problem) {
       failed.push(id);
-      console.error(`FAILED ${id}: app fell back to the landing page twice`);
+      console.error(`FAILED ${id} twice: ${problem}`);
+    } else {
+      console.log(`captured ${id}`);
     }
   }
   if (failed.length) {
