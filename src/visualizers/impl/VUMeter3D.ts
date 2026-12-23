@@ -1,5 +1,5 @@
 /**
- * Backlit VU. Two VU meters, left and right, each in a box behind glass with its own lamp.
+ * VU Meter 3D. Two VU meters, left and right, each in a box behind glass with its own lamp.
  *
  * One fullscreen pass follows a ray through the window: the glass, the black cover over the
  * movement, the needle, the printed dial, and the walls of the box, which mirror the dial. The
@@ -395,8 +395,8 @@ const SHOTS: readonly Shot[] = [
   { name: 'macro', on: 'any', eye: [0.1, -0.05, 4.6], aim: [0.26, -0.1], span: 2.55, sway: 0.3 },
 ];
 
-const BacklitVU: VisualizerFactory = async ({ container }) => {
-  const app = await startGL(container, 'backlitvu', { ...film, meter: { fs: METER_FS, textures: ['printT', 'noiseT'] } }, floats);
+const VUMeter3D: VisualizerFactory = async ({ container }) => {
+  const app = await startGL(container, 'vumeter3d', { ...film, meter: { fs: METER_FS, textures: ['printT', 'noiseT'] } }, floats);
   if (!app.ok) return app.notice;
   const { gl, canvas, prog, ubo, passes } = app;
   const U = ubo.data;
@@ -497,7 +497,7 @@ const BacklitVU: VisualizerFactory = async ({ container }) => {
   });
 };
 
-export default BacklitVU;
+export default VUMeter3D;
 
 export const options = [
   choice('look', 'Look', Object.keys(LOOKS), { standard: Object.keys(LOOKS)[0] }),

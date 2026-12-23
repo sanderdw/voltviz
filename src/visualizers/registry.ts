@@ -7,11 +7,10 @@ interface VisualizerEntry {
 
 
 // Single source of truth for all visualizers: the id union, the module map and
-// the picker labels/order are all derived from this list (newest first).
+// the picker labels/order are all derived from this list (roughly newest first).
 export const visualizers = [
-  { id: 'ferrofluid', name: 'Ferrofluid', module: 'Ferrofluid' },
   { id: 'nixieclock', name: 'Nixie Clock', module: 'NixieClock' },
-  { id: 'backlitvu', name: 'Backlit VU', module: 'BacklitVU' },
+  { id: 'vumeter3d', name: 'VU Meter 3D', module: 'VUMeter3D' },
   { id: 'splitflap', name: 'Split Flap', module: 'SplitFlap' },
   { id: 'inkmarbling', name: 'Ink Marbling', module: 'InkMarbling' },
   { id: 'eventhorizon', name: 'Event Horizon', module: 'EventHorizon' },
@@ -23,6 +22,7 @@ export const visualizers = [
   { id: 'prismbloom', name: 'Prism Bloom', module: 'PrismBloom' },
   { id: 'arcloom', name: 'Arc Loom', module: 'ArcLoom' },
   { id: 'hextide', name: 'Hex Tide', module: 'HexTide' },
+  { id: 'ferrofluid', name: 'Ferrofluid', module: 'Ferrofluid' },
   { id: 'liquidsmoke', name: 'Liquid Smoke', module: 'LiquidSmoke' },
   { id: 'murmuration', name: 'Murmuration', module: 'Murmuration' },
   { id: 'lamptheatre', name: 'Lamp Theatre', module: 'LampTheatre' },

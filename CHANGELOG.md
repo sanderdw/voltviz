@@ -8,7 +8,7 @@
 - Seven new visualizers:
   - **Ferrofluid**: glossy magnetic liquid rises in spikes to the music and falls flat on a drop.
   - **Nixie Clock**: glowing neon tubes show the time, dance to the music and spell the title of a new song.
-  - **Backlit VU**: two glowing VU meters behind glass.
+  - **VU Meter 3D**: two glowing VU meters behind glass.
   - **Split Flap**: a rattling departure board that announces your track.
   - **Ink Marbling**: kicks drop ink on water, and every song leaves its own pattern.
   - **Event Horizon**: a burning black hole that bends space on every kick.

@@ -128,11 +128,11 @@ Between two looks at the time the tubes show two other designs, each for 9 to 18
 
 Local files and Sendspin supply a title; the microphone and system audio do not. Add `&drop=1` to repeat the drop. Add `&look=walnut` or `&look=ivory` for another block than the standard `midnight`.
 
-### Backlit VU
+### VU Meter 3D
 
-<img src="../../src/images/previews/backlitvu.jpg" width="240" alt="Two VU meters with warm orange light behind glass, on a black mirror">
+<img src="../../src/images/previews/vumeter3d.jpg" width="240" alt="Two VU meters with warm orange light behind glass, on a black mirror">
 
-[**Backlit VU**](../../src/visualizers/impl/BacklitVU.ts) (`?viz=backlitvu`) shows the left and right channel on two meters in boxes behind glass. One fullscreen pass follows each ray through the glass, past the needle to the printed dial, or to a wall of the box that mirrors it. The [needle ballistics](../../src/visualizers/lib/vuNeedle.ts) are those of VU Meter, a little slower and on a scale that runs to +5. The lamps burn steadily. They share one supply, so they dip and turn redder each time the needles push up into the red. Looks: `amber`, `ice`, `mint`, `rose`.
+[**VU Meter 3D**](../../src/visualizers/impl/VUMeter3D.ts) (`?viz=vumeter3d`) shows the left and right channel on two meters in boxes behind glass. One fullscreen pass follows each ray through the glass, past the needle to the printed dial, or to a wall of the box that mirrors it. The [needle ballistics](../../src/visualizers/lib/vuNeedle.ts) are those of VU Meter, a little slower and on a scale that runs to +5. The lamps burn steadily. They share one supply, so they dip and turn redder each time the needles push up into the red. Looks: `amber`, `ice`, `mint`, `rose`.
 
 ### Geometry and state
 

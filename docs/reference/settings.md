@@ -53,7 +53,7 @@ VoltViz remembers each visualizer’s selection while you switch or shuffle duri
 | --- | --- | --- |
 | Ferrofluid | `ferrofluid` | `front`, `slant`, `low`, `macro`, `high`, `rim` |
 | Nixie Clock | `nixieclock` | `front`, `slant`, `low`, `along`, `macro`, `high`, `pair` |
-| Backlit VU | `backlitvu` | `pair`, `slant`, `low`, `left`, `right`, `macro` |
+| VU Meter 3D | `vumeter3d` | `pair`, `slant`, `low`, `left`, `right`, `macro` |
 | Split Flap | `splitflap` | `wide`, `left`, `low`, `macro`, `high`, `skim` |
 | Ink Marbling | `inkmarbling` | `sheet`, `slant`, `drift`, `close` |
 | Event Horizon | `eventhorizon` | `tilt`, `edge`, `high`, `dive`, `over`, `rim`, `far` |
