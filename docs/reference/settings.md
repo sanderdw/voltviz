@@ -10,6 +10,7 @@ The [URL state](../../src/app/useAppState.ts) stores the selected look and non-d
 |-----------|-------------|---------|
 | `viz` | Visualizer id (e.g. `tunnel`, `polysphere`, `fractalorb`) | `pinmirrors` |
 | `shot` | Name of a [camera view](#camera-view) available in the selected visualizer | Auto |
+| `look`, `palette`, `figure`, … | The visualizer's [own settings](#visualizer-settings) | Auto |
 | `sensitivity` | Audio reactivity multiplier (0.1–3.0) | `1.0` |
 | `speed` | Animation speed multiplier (0.1–3.0) | `1.0` |
 | `hueShift` | Color shift in degrees (0–360) | `0` |
@@ -25,6 +26,14 @@ The [URL state](../../src/app/useAppState.ts) stores the selected look and non-d
 | `sendspin` | Server URL to prefill the Sendspin connection dialog | none |
 | `artwork` | `0` turns off **Settings → Sendspin artwork** for all visualizers. The player still shows the cover and uploaded images still work. | on |
 
+## Visualizer settings
+
+The top of **Settings** shows what belongs to the visualizer on screen: its **Camera view**, looks, colors, figures and files of your own. A change starts the visualizer again with the usual transition. **Auto** leaves the choice to the visualizer, which usually changes it with the music.
+
+VoltViz remembers these settings for every visualizer while you switch or shuffle. The address carries those of the visualizer on screen, so a link such as `?viz=nixieclock&look=walnut&figure=coil` shares them. **Reset to Defaults** clears them. An uploaded image or logo stays in memory on this device: it is not part of the link and is gone after a reload.
+
+Each visualizer declares its settings as `options` in its [module](../../src/visualizers/impl/).
+
 ## Shuffle visualizers
 
 Open the visualizer picker and select the shuffle icon on two or more cards. Choose how often to switch, then select **Start shuffle**. If the current visualizer is outside the selection, VoltViz switches to the first one you picked. The timer starts when audio is active.
@@ -37,13 +46,12 @@ Open **Settings → Camera view** while a visualizer with multiple angles is pla
 
 VoltViz remembers each visualizer’s selection while you switch or shuffle during a session. Copy the address to share the active selection. For example, `?viz=hextide&shot=plan` holds the overhead view while the columns and colours keep changing with the music. Returning to **Auto** removes `shot` from the address. Unsupported views fall back to **Auto**.
 
-Use `look` to choose a palette for the [kinetic light installations](renderers.md#kinetic-light-installations). Smoke Rings also has a fixed view of a turbine hall at `?viz=smokerings&scene=hall`. The other installations accept `figure` to choose a formation.
-
 <details>
 <summary>Camera names for shared links</summary>
 
 | Visualizer | `viz` | `shot` values |
 | --- | --- | --- |
+| Ferrofluid | `ferrofluid` | `front`, `slant`, `low`, `macro`, `high`, `rim` |
 | Nixie Clock | `nixieclock` | `front`, `slant`, `low`, `along`, `macro`, `high`, `pair` |
 | Backlit VU | `backlitvu` | `pair`, `slant`, `low`, `left`, `right`, `macro` |
 | Split Flap | `splitflap` | `wide`, `left`, `low`, `macro`, `high`, `skim` |

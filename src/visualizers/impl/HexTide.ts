@@ -3,7 +3,7 @@
  * linking their six neighbours carries impacts across the floor. When two pistons part,
  * the exposed glass lights the gap. A strip light skates across the tilted tops.
  */
-import { Part, kinetic } from '../lib/kinetic/stage';
+import { Part, kinetic, kineticOptions } from '../lib/kinetic/stage';
 import { clamp, mix, smooth, TAU } from '../lib/kinetic/score';
 
 const COLS = 72, ROWS = 52, COUNT = COLS * ROWS;
@@ -120,6 +120,9 @@ class Membrane {
   }
 }
 
+const FIGURES = ['ripple', 'interference', 'spectrum'];
+export const options = kineticOptions(FIGURES);
+
 export default kinetic('hextide', () => {
   const part = piston(), wave = new Membrane();
   const ids = Float32Array.from({ length: COUNT }, () => Math.random());
@@ -127,7 +130,7 @@ export default kinetic('hextide', () => {
   let split = 0, rake = 0, sweep = 0, flash = 0;
   return {
     look: 'lagoon',
-    figures: ['ripple', 'interference', 'spectrum'],
+    figures: FIGURES,
     shots: [
       { name: 'stage', eye: [3.1, 6.4, 8.6], aim: [0, 1.04, 0], lens: 2.67, width: 3.92,
         portrait: { eye: [2.8, 10.5, 6.1], aim: [0, 1.08, 0.64], lens: 2.41, width: 3.36 } },

@@ -36,7 +36,7 @@ The [reference gallery](../reference/renderers.md#screen-graphics) includes impl
 | The scene looks unchanged after five minutes | One look, one palette | Looks that cut on strong beats or bars, chosen by what the music sounds like |
 | A mirror pattern with seams | The scene is drawn per wedge and pasted | Fold each output pixel's angle into one wedge and sample there (`Kaleidoscope.ts`) |
 | A HUD that looks pasted on | A DOM overlay or a second canvas on top | Draw it in Canvas 2D, upload it as a texture and mix it in the final pass (`BlobTracker.ts`) |
-| Slow on a laptop with thousands of shapes | Canvas 2D `drawImage` per shape per frame | Draw the shapes once into an atlas, render instanced quads (`HalftonePulse.tsx`) |
+| Slow on a laptop with thousands of shapes | Canvas 2D `drawImage` per shape per frame | Draw the shapes once into an atlas, render instanced quads (`HalftonePulse.ts`) |
 
 ## Verify the scene
 

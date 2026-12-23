@@ -21,6 +21,7 @@ import type { AudioFrame } from '../../audio/types';
 import type { VisualizerFactory } from '../runtime/types';
 import { avg, beatHit, beatStrength } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, type Program, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
+import { choice } from '../lib/options';
 
 // ---------------------------------------------------------------------------------------------
 // The workshop: puppets are cut from leather with Canvas 2D. Units: half the height of the cloth is
@@ -2278,3 +2279,8 @@ const LampTheatre: VisualizerFactory = async ({ container, metadata }) => {
   });
 };
 export default LampTheatre;
+
+export const options = [
+  choice('act', 'Act', ACT_NAMES),
+  choice('cast', 'Puppets', ['1', '2', '3', '4', '5'], { help: 'Auto brings in more puppets as the music fills up.' }),
+];

@@ -23,6 +23,9 @@ export interface SkinDefinition {
   pickerBadge: string;
   pickerBadgeActive: string;
   settingsPanel: string;
+  /** The block with the active visualizer's own settings, and its name. */
+  settingsSection: string;
+  settingsHeading: string;
   settingsLabel: string;
   settingsValue: string;
   settingsSlider: string;
@@ -108,6 +111,8 @@ export const skins: Record<SkinType, SkinDefinition> = {
     pickerBadge: 'flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-black/60 backdrop-blur-sm border border-white/20 text-white/50 hover:text-white hover:border-white/40 cursor-pointer transition-colors pointer-coarse:p-2',
     pickerBadgeActive: 'flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-neutral-200 border border-white/60 text-black cursor-pointer transition-colors pointer-coarse:p-2',
     settingsPanel: 'absolute top-0 right-0 bottom-0 w-full sm:w-80 overflow-y-auto overscroll-contain bg-black/80 backdrop-blur-xl border-l border-white/10 p-5 sm:p-6 transform transition-transform duration-300 z-50',
+    settingsSection: 'border-b border-white/10',
+    settingsHeading: 'text-base text-white',
     settingsLabel: 'text-sm text-white/70',
     settingsValue: 'text-sm text-neutral-400',
     settingsSlider: 'w-full accent-neutral-500',
@@ -187,6 +192,8 @@ export const skins: Record<SkinType, SkinDefinition> = {
     pickerBadge: 'flex items-center gap-0.5 px-1 py-0.5 bg-[#c0c0c0] border-2 border-t-white border-l-white border-b-[#808080] border-r-[#808080] text-[#808080] cursor-pointer active:border-t-[#808080] active:border-l-[#808080] active:border-b-white active:border-r-white pointer-coarse:p-2',
     pickerBadgeActive: 'flex items-center gap-0.5 px-1 py-0.5 bg-[#c0c0c0] border-2 border-t-[#808080] border-l-[#808080] border-b-white border-r-white text-[#000080] cursor-pointer pointer-coarse:p-2',
     settingsPanel: 'absolute top-0 right-0 bottom-0 w-full sm:w-80 overflow-y-auto overscroll-contain bg-[#c0c0c0] border-l-2 border-l-white border-t-2 border-t-white p-4 transform transition-transform duration-300 z-50',
+    settingsSection: 'border-b-2 border-[#808080]',
+    settingsHeading: 'text-base font-bold text-[#000080]',
     settingsLabel: 'text-sm text-black font-bold',
     settingsValue: 'text-sm text-[#000080]',
     settingsSlider: 'w-full accent-[#000080]',
@@ -266,6 +273,8 @@ export const skins: Record<SkinType, SkinDefinition> = {
     pickerBadge: 'flex items-center gap-0.5 px-1 py-0.5 bg-[#3a3a4a] border-2 border-t-[#6a6a7a] border-l-[#6a6a7a] border-b-[#1a1a2a] border-r-[#1a1a2a] text-[#808090] hover:text-[#d0d0d0] cursor-pointer pointer-coarse:p-2',
     pickerBadgeActive: 'flex items-center gap-0.5 px-1 py-0.5 bg-[#0a0a14] border-2 border-t-[#1a1a2a] border-l-[#1a1a2a] border-b-[#6a6a7a] border-r-[#6a6a7a] text-[#00ff00] cursor-pointer pointer-coarse:p-2',
     settingsPanel: 'absolute top-0 right-0 bottom-0 w-full sm:w-80 overflow-y-auto overscroll-contain bg-[#3a3a4a] border-l-2 border-l-[#6a6a7a] p-5 sm:p-6 transform transition-transform duration-300 z-50',
+    settingsSection: 'border-b-2 border-[#6a6a7a]',
+    settingsHeading: 'text-base font-bold text-[#00ff00] uppercase tracking-wider',
     settingsLabel: 'text-sm text-[#d0d0d0] uppercase tracking-wider',
     settingsValue: 'text-sm text-[#00ff00] font-bold',
     settingsSlider: 'w-full accent-[#00ff00]',
@@ -345,6 +354,8 @@ export const skins: Record<SkinType, SkinDefinition> = {
     pickerBadge: 'flex items-center gap-0.5 px-1 py-0.5 bg-[#0a0a0a] border border-[#00ff00]/30 text-[#00ff00]/40 hover:text-[#00ff00]/80 hover:border-[#00ff00]/60 cursor-pointer pointer-coarse:p-2',
     pickerBadgeActive: 'flex items-center gap-0.5 px-1 py-0.5 bg-[#0a0a0a] border border-[#00ff00] text-[#00ff00] shadow-[0_0_8px_rgba(0,255,0,0.4)] cursor-pointer pointer-coarse:p-2',
     settingsPanel: 'absolute top-0 right-0 bottom-0 w-full sm:w-80 overflow-y-auto overscroll-contain bg-[#0a0a0a] border-l border-[#00ff00]/20 p-5 transform transition-transform duration-300 z-50',
+    settingsSection: 'border-b border-[#00ff00]/20',
+    settingsHeading: 'text-xs font-bold text-[#00ff00] uppercase tracking-[0.2em]',
     settingsLabel: 'text-xs text-[#00ff00]/70 uppercase tracking-widest',
     settingsValue: 'text-xs text-[#00ff00] font-bold',
     settingsSlider: 'w-full accent-[#00ff00]',

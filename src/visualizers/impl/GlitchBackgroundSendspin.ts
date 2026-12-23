@@ -1,6 +1,6 @@
 import { coverImage } from '../lib/coverImage';
 import { mountCanvas2D } from '../lib/canvas2d';
-import { imageUploadOverlay } from '../lib/imageUpload';
+import { imageUpload } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 interface GlitchSlice {
@@ -10,7 +10,7 @@ interface GlitchSlice {
   filter: string;
 }
 
-const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: initialMetadata }) => {
+const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: initialMetadata, uploads }) => {
   const wrapper = document.createElement('div');
   wrapper.className = 'w-full h-full relative bg-black';
   container.appendChild(wrapper);
@@ -21,7 +21,7 @@ const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: init
   const ctx = c.ctx;
 
   let image: HTMLImageElement | null = null;
-  const cover = coverImage(initialMetadata, next => { image = next; });
+  const cover = coverImage(initialMetadata, next => { image = next; }, uploads.image);
 
   let glitchParams = {
     active: false,
@@ -234,10 +234,9 @@ const GlitchBackgroundSendspin: VisualizerFactory = ({ container, metadata: init
       wrapper.remove();
     },
     metadata: cover.metadata,
-    api: { setImage: cover.setImage },
   };
 };
 
 export default GlitchBackgroundSendspin;
 
-export const Overlay = imageUploadOverlay('Background');
+export const options = [imageUpload('Background image')];

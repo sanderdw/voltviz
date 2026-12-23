@@ -23,6 +23,7 @@ import { createFilm, filmPrograms, FilmQuality, halton, hueRotate, noisePixels }
 import { Mesh, type P2, type V3 } from '../lib/mesh';
 import { createCamera, pickDropShot } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, type Program, setSampling, startGL, type Target } from '../lib/webgl2';
+import { choice, toggle } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const MAX_RENDER_PIXELS = 1920 * 1080;
@@ -1247,3 +1248,9 @@ const PinMirrors: VisualizerFactory = async ({ container }) => {
 };
 
 export default PinMirrors;
+
+export const options = [
+  choice('figure', 'Figure', FIGURES.map(x => x.name)),
+  choice('look', 'Look', LOOKS.map(x => x.name)),
+  toggle('focus', 'Burning focus', { help: 'Keep the mirrors aimed at one bright point.' }),
+];

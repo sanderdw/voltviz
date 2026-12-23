@@ -1,28 +1,20 @@
-import { useEffect, useState } from 'react';
-import type { ChangeEvent } from 'react';
-import { Upload, Eye, EyeOff, Palette } from 'lucide-react';
 import { beatStrength, STRONG_BEAT } from '../lib/audio';
 import { mountCanvas2D } from '../lib/canvas2d';
-import type { OverlayProps, VisualizerFactory } from '../runtime/types';
-
-type YourLogoApi = {
-  /** Parses an SVG document; returns true when it produced drawable paths. */
-  loadSvg(svgString: string): boolean;
-  setUseOriginalColors(value: boolean): void;
-};
+import { toggle, upload } from '../lib/options';
+import type { VisualizerFactory } from '../runtime/types';
 
 type LogoPath = { path: number[][], color: string | null };
 
-const YourLogo: VisualizerFactory = ({ container }) => {
+const YourLogo: VisualizerFactory = ({ container, uploads }) => {
   const c = mountCanvas2D(container);
   const canvas = c.canvas;
   const ctx = c.ctx;
 
   let activeCopies = new Map<number, { dir: number, freqBin: number }>();
   let logoPaths: LogoPath[] | null = null;
-  let useOriginalColors = false;
+  const useOriginalColors = new URLSearchParams(window.location.search).get('colors') === 'original';
 
-  const parseSVG = (svgString: string): boolean => {
+  const parseSVG = (svgString: string) => {
     const parser = new DOMParser();
     const doc = parser.parseFromString(svgString, "image/svg+xml");
     const elements = Array.from(doc.querySelectorAll('path, circle, rect, polygon, polyline, line, ellipse'));
@@ -114,10 +106,9 @@ const YourLogo: VisualizerFactory = ({ container }) => {
 
       activeCopies.clear();
       logoPaths = normalizedPaths;
-      return true;
     }
-    return false;
   };
+  if (uploads.logo) parseSVG(uploads.logo);
 
   // Particles
   const particles: { x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, maxLife: number, color: string }[] = [];
@@ -127,11 +118,17 @@ const YourLogo: VisualizerFactory = ({ container }) => {
   return {
     resize: (w, h, dpr) => c.resize(w, h, dpr),
     frame({ audio, settings }) {
-      // Nothing is drawn until an SVG has been uploaded
-      const svgPaths = logoPaths;
-      if (!svgPaths) return;
       const w = canvas.width;
       const h = canvas.height;
+      const svgPaths = logoPaths;
+      if (!svgPaths) {
+        ctx.clearRect(0, 0, w, h);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+        ctx.textAlign = 'center';
+        ctx.font = `${Math.min(w * 0.045, h * 0.05)}px system-ui, sans-serif`;
+        ctx.fillText(uploads.logo ? 'No shapes found in this SVG' : 'Add your logo in Settings', w / 2, h / 2);
+        return;
+      }
       const currentSettings = settings;
       time += 0.01 * currentSettings.speed;
 
@@ -375,91 +372,12 @@ const YourLogo: VisualizerFactory = ({ container }) => {
       logoPaths = null;
       canvas.remove();
     },
-    api: {
-      loadSvg: parseSVG,
-      setUseOriginalColors: (value: boolean) => { useOriginalColors = value; },
-    },
   };
 };
 
 export default YourLogo;
 
-export function Overlay({ api }: OverlayProps) {
-  const logoApi = api as YourLogoApi | null;
-  const [hasSvg, setHasSvg] = useState(false);
-  const [useOriginalColors, setUseOriginalColors] = useState(false);
-  const [showUI, setShowUI] = useState(false); // collapsed to the eye toggle until opened
-
-  useEffect(() => {
-    logoApi?.setUseOriginalColors(useOriginalColors);
-  }, [logoApi, useOriginalColors]);
-
-  const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const svgString = event.target?.result as string;
-      if (logoApi?.loadSvg(svgString)) setHasSvg(true);
-    };
-    reader.readAsText(file);
-  };
-
-  if (!hasSvg) {
-    return (
-      <div className="absolute inset-0 flex items-center justify-center z-10 bg-black/50 backdrop-blur-sm">
-        <label className="flex flex-col items-center justify-center w-64 h-64 border-2 border-dashed border-purple-500/50 rounded-2xl cursor-pointer hover:bg-purple-500/10 transition-colors">
-          <Upload className="w-12 h-12 text-purple-400 mb-4" />
-          <span className="text-white/80 font-medium">Upload SVG File</span>
-          <span className="text-white/50 text-sm mt-2">to create custom visualizer</span>
-          <input
-            type="file"
-            accept=".svg"
-            className="hidden"
-            onChange={handleFileUpload}
-          />
-        </label>
-      </div>
-    );
-  }
-
-  return (
-    <div className="absolute bottom-6 right-6 flex items-center gap-3 z-10">
-      {showUI && (
-        <>
-          <button
-            onClick={() => setUseOriginalColors(!useOriginalColors)}
-            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-colors ${
-              useOriginalColors
-                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/50'
-                : 'bg-white/10 hover:bg-white/20 text-white border border-white/20'
-            }`}
-          >
-            <Palette className="w-4 h-4" />
-            {useOriginalColors ? 'Original Colors' : 'Neon Colors'}
-          </button>
-
-          <label className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-sm text-white cursor-pointer transition-colors">
-            <Upload className="w-4 h-4" />
-            Change SVG
-            <input
-              type="file"
-              accept=".svg"
-              className="hidden"
-              onChange={handleFileUpload}
-            />
-          </label>
-        </>
-      )}
-
-      <button
-        onClick={() => setShowUI(!showUI)}
-        className="p-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-white transition-colors"
-        title={showUI ? "Hide UI" : "Show UI"}
-      >
-        {showUI ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-      </button>
-    </div>
-  );
-}
+export const options = [
+  upload('logo', 'Logo', { accept: '.svg,image/svg+xml', as: 'text', help: 'An SVG file with your logo. It stays on this device.' }),
+  toggle('colors', 'Original colors', { value: 'original', help: 'Draw the logo in its own colors instead of neon.' }),
+];

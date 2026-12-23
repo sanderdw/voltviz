@@ -40,6 +40,7 @@ test('holds the live angle, cuts without replacing the canvas, then returns to A
 });
 
 test('a shared view belongs to one visualizer, even when two have a view with the same name', async ({ page }) => {
+  test.slow(); // three scenes in software WebGL
   await openSettings(page, 'viz=eclipserings&shot=plan');
   const camera = page.getByTestId('viz-camera');
   await expect(camera).toHaveValue('plan');

@@ -18,6 +18,7 @@ import { clamp, mix, Score, smooth } from '../lib/kinetic/score';
 import type { V3 } from '../lib/mesh';
 import { VuNeedle } from '../lib/vuNeedle';
 import { FS_IO, setSampling, startGL } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const SCALES = [1, 0.85, 0.72, 0.6, 0.5] as const;
@@ -497,3 +498,7 @@ const BacklitVU: VisualizerFactory = async ({ container }) => {
 };
 
 export default BacklitVU;
+
+export const options = [
+  choice('look', 'Look', Object.keys(LOOKS), { standard: Object.keys(LOOKS)[0] }),
+];

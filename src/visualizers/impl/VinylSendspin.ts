@@ -1,5 +1,5 @@
 import { coverImage } from '../lib/coverImage';
-import { imageUploadOverlay } from '../lib/imageUpload';
+import { imageUpload } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const FFT_SIZE = 1024;
@@ -10,7 +10,7 @@ function drawSquare(ctx: CanvasRenderingContext2D, image: HTMLImageElement, x: n
   ctx.drawImage(image, (image.width - side) / 2, (image.height - side) / 2, side, side, x, y, size, size);
 }
 
-const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata }) => {
+const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata, uploads }) => {
   const wrapper = document.createElement('div');
   wrapper.className = 'w-full h-full relative overflow-hidden bg-[#0f172a]';
   container.appendChild(wrapper);
@@ -24,7 +24,7 @@ const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata
   const offCtx = offCanvas.getContext('2d');
 
   let image: HTMLImageElement | null = null;
-  const cover = coverImage(initialMetadata, next => { image = next; });
+  const cover = coverImage(initialMetadata, next => { image = next; }, uploads.image);
 
   return {
     resize(w, h) {
@@ -255,10 +255,9 @@ const VinylSendspin: VisualizerFactory = ({ container, metadata: initialMetadata
       wrapper.remove();
     },
     metadata: cover.metadata,
-    api: { setImage: cover.setImage },
   };
 };
 
 export default VinylSendspin;
 
-export const Overlay = imageUploadOverlay('Cover');
+export const options = [imageUpload('Cover')];

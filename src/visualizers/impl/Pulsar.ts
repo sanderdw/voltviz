@@ -19,6 +19,7 @@ import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import {
   createTarget, deleteTarget, FS_IO, startGL, type Target,
 } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -858,3 +859,7 @@ const Pulsar: VisualizerFactory = async ({ container }) => {
 };
 
 export default Pulsar;
+
+export const options = [
+  choice('palette', 'Colors', PALETTES.map(x => x.name)),
+];

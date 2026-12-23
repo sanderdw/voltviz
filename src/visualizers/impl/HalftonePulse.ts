@@ -12,13 +12,11 @@
  * pen's shapes are drawn once into an atlas and rendered as instanced quads (three.js): one draw
  * for the shapes, one additive draw of their blurred copies for the glow.
  */
-import { useEffect, useState } from 'react';
-import type { ChangeEvent } from 'react';
-import { ChevronDown, ImagePlus, Eye, EyeOff, Palette, SlidersHorizontal } from 'lucide-react';
 import * as THREE from 'three';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
+import { choice, imageUpload, toggle } from '../lib/options';
 import { createRenderer, disposeObject, disposeRenderer } from '../lib/three';
-import type { OverlayProps, VisualizerFactory } from '../runtime/types';
+import type { VisualizerFactory } from '../runtime/types';
 
 const MODES = {
   flat: 'Static (Flat)',
@@ -101,12 +99,12 @@ const LOOKS: readonly (readonly [Mode, Shape])[] = [
   ['edges', 'cross'],
 ];
 
-type HalftonePulseApi = {
-  setImage(url: string): void;
-  setMode(mode: Mode | 'auto'): void;
-  setShape(shape: Shape | 'auto'): void;
-  setNeon(on: boolean): void;
-};
+export const options = [
+  choice('mode', 'Pattern', Object.entries(MODES), { help: 'Auto picks a new pattern every 8 bars.' }),
+  choice('shape', 'Shape', Object.entries(SHAPES)),
+  toggle('neon', 'Neon colors', { help: 'A turning neon gradient instead of the colors of the image.' }),
+  imageUpload('Image'),
+];
 
 const TAU = Math.PI * 2;
 const CELL = 14; // CSS px at scale 1
@@ -133,7 +131,7 @@ const F_HI = 9000;
 const IMAGE_MAX = 256;
 const CONTRAST = 25; // the pen's contrast slider, fixed
 
-const HalftonePulse: VisualizerFactory = ({ container, width, height, dpr, metadata: initialMetadata }) => {
+const HalftonePulse: VisualizerFactory = ({ container, width, height, dpr, metadata: initialMetadata, uploads }) => {
   const renderer = createRenderer(container, width, height, dpr, { antialias: false });
   renderer.setClearColor(0x07070b, 1);
   const scene = new THREE.Scene();
@@ -236,7 +234,7 @@ const HalftonePulse: VisualizerFactory = ({ container, width, height, dpr, metad
   }
 
   // --- Image source: uploaded > Sendspin artwork > generated scene ---
-  let uploadedImage: string | null = null;
+  let uploadedImage: string | null = uploads.image ?? null;
   let artworkUrl: string | null = initialMetadata?.artwork_url ?? null;
   let failedArtworkUrl: string | null = null;
   let currentSrc: string | null = null;
@@ -307,33 +305,27 @@ const HalftonePulse: VisualizerFactory = ({ container, width, height, dpr, metad
   }
 
   // --- Looks (mode × shape) and the radial wipe between them ---
-  let modeSetting: Mode | 'auto' = 'auto';
-  let shapeSetting: Shape | 'auto' = 'auto';
-  let neon = false;
+  const params = new URLSearchParams(window.location.search);
+  const heldMode = (Object.keys(MODES) as Mode[]).find(m => m === params.get('mode'));
+  const heldShape = (Object.keys(SHAPES) as Shape[]).find(x => x === params.get('shape'));
+  const neon = params.get('neon') === '1';
   let lookIndex = 0;
-  let cur: { mode: Mode; shape: Shape } = { mode: LOOKS[0][0], shape: LOOKS[0][1] };
+  let cur: { mode: Mode; shape: Shape } = { mode: heldMode ?? LOOKS[0][0], shape: heldShape ?? LOOKS[0][1] };
   let prev = cur;
   let wipe = 1; // 0 → 1 while the new look spreads out from the centre; 1 = done
   let lookBeats = 0;
   let lookTime = 0;
 
-  function applyLook() {
-    const next = {
-      mode: modeSetting === 'auto' ? LOOKS[lookIndex][0] : modeSetting,
-      shape: shapeSetting === 'auto' ? LOOKS[lookIndex][1] : shapeSetting,
-    };
+  function nextLook() {
+    lookBeats = 0;
+    lookTime = 0;
+    if (heldMode && heldShape) return;
+    lookIndex = (lookIndex + 1 + Math.floor(Math.random() * (LOOKS.length - 1))) % LOOKS.length;
+    const next = { mode: heldMode ?? LOOKS[lookIndex][0], shape: heldShape ?? LOOKS[lookIndex][1] };
     if (next.mode === cur.mode && next.shape === cur.shape) return;
     prev = cur;
     cur = next;
     wipe = 0;
-  }
-
-  function nextLook() {
-    lookBeats = 0;
-    lookTime = 0;
-    if (modeSetting !== 'auto' && shapeSetting !== 'auto') return;
-    lookIndex = (lookIndex + 1 + Math.floor(Math.random() * (LOOKS.length - 1))) % LOOKS.length;
-    applyLook();
   }
 
   // --- Audio state ---
@@ -648,23 +640,6 @@ const HalftonePulse: VisualizerFactory = ({ container, width, height, dpr, metad
       disposeRenderer(renderer);
     },
 
-    api: {
-      setImage(url: string) {
-        uploadedImage = url;
-        loadImage();
-      },
-      setMode(mode: Mode | 'auto') {
-        modeSetting = mode;
-        applyLook();
-      },
-      setShape(shape: Shape | 'auto') {
-        shapeSetting = shape;
-        applyLook();
-      },
-      setNeon(on: boolean) {
-        neon = on;
-      },
-    } satisfies HalftonePulseApi,
   };
 };
 
@@ -925,89 +900,4 @@ function drawStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, spikes:
   }
   ctx.lineTo(cx, cy - outer);
   ctx.closePath();
-}
-
-export function Overlay({ api }: OverlayProps) {
-  const vizApi = api as HalftonePulseApi | null;
-  const [image, setImage] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode | 'auto'>('auto');
-  const [shape, setShape] = useState<Shape | 'auto'>('auto');
-  const [neon, setNeon] = useState(false);
-  const [styleOpen, setStyleOpen] = useState(false);
-  const [showUI, setShowUI] = useState(false); // collapsed to the eye toggle until opened
-
-  useEffect(() => { if (image) vizApi?.setImage(image); }, [vizApi, image]);
-  useEffect(() => { vizApi?.setMode(mode); }, [vizApi, mode]);
-  useEffect(() => { vizApi?.setShape(shape); }, [vizApi, shape]);
-  useEffect(() => { vizApi?.setNeon(neon); }, [vizApi, neon]);
-
-  const handleUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => setImage(event.target?.result as string);
-    reader.readAsDataURL(file);
-  };
-
-  const pill = 'px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-sm text-white cursor-pointer transition-colors';
-  const field = 'w-full px-3 py-1.5 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-sm text-white cursor-pointer outline-none transition-colors';
-  // appearance-none + dark options: Chrome on Windows paints the native option list with the
-  // select's own (translucent white) background, which left white text on a near-white list.
-  const select = `${field} appearance-none pl-4 pr-9 focus-visible:ring-2 focus-visible:ring-purple-500`;
-  const option = 'bg-gray-900 text-white';
-  const chevron = 'pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/70';
-
-  return (
-    <div className="absolute bottom-6 right-6 flex flex-col items-end gap-3 z-20">
-      {showUI && styleOpen && (
-        <div className="w-64 max-w-[calc(100vw-3rem)] flex flex-col gap-2 p-3 bg-black/60 backdrop-blur-sm border border-white/20 rounded-2xl">
-          <div className="relative">
-            <select aria-label="Mode" value={mode} onChange={e => setMode(e.target.value as Mode | 'auto')}
-              className={select} style={{ colorScheme: 'dark' }}>
-              <option value="auto" className={option}>Mode: Auto (every 8 bars)</option>
-              {Object.entries(MODES).map(([id, label]) => <option key={id} value={id} className={option}>{label}</option>)}
-            </select>
-            <ChevronDown className={chevron} />
-          </div>
-          <div className="relative">
-            <select aria-label="Shape" value={shape} onChange={e => setShape(e.target.value as Shape | 'auto')}
-              className={select} style={{ colorScheme: 'dark' }}>
-              <option value="auto" className={option}>Shape: Auto</option>
-              {Object.entries(SHAPES).map(([id, label]) => <option key={id} value={id} className={option}>{label}</option>)}
-            </select>
-            <ChevronDown className={chevron} />
-          </div>
-          <button
-            onClick={() => setNeon(!neon)}
-            className={`flex items-center justify-center gap-2 ${field} ${neon ? 'bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-200' : ''}`}
-          >
-            <Palette className="w-4 h-4" />
-            {neon ? 'Colors: Neon' : 'Colors: Source'}
-          </button>
-        </div>
-      )}
-      <div className="flex items-center gap-3">
-        {showUI && (
-          <>
-            <button onClick={() => setStyleOpen(!styleOpen)} aria-expanded={styleOpen} className={`flex items-center gap-2 ${pill}`}>
-              <SlidersHorizontal className="w-4 h-4" />
-              Style
-            </button>
-            <label className={`flex items-center gap-2 ${pill}`}>
-              <ImagePlus className="w-4 h-4" />
-              {image ? 'Change Image' : 'Upload Image'}
-              <input type="file" accept="image/*" className="hidden" onChange={handleUpload} />
-            </label>
-          </>
-        )}
-        <button
-          onClick={() => setShowUI(!showUI)}
-          className="p-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-white transition-colors cursor-pointer"
-          title={showUI ? 'Hide UI' : 'Show UI'}
-        >
-          {showUI ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-        </button>
-      </div>
-    </div>
-  );
 }

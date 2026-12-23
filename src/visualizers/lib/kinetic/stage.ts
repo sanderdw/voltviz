@@ -1,5 +1,6 @@
 import { createFilm, filmPrograms, FilmQuality, halton, hueRotate, noisePixels } from '../film';
 import { Mesh, type V3 } from '../mesh';
+import { choice } from '../options';
 import { createCamera } from '../shots';
 import { createTarget, deleteTarget, setSampling, startGL, type Program, type Target } from '../webgl2';
 import type { VisualizerFactory } from '../../runtime/types';
@@ -16,6 +17,12 @@ const LOOKS = {
 } satisfies Record<string, [V3, V3]>;
 type Look = keyof typeof LOOKS;
 const looks = Object.keys(LOOKS) as Look[];
+
+/** The settings every installation shares: its figures, when it has more than one, and the colors. */
+export const kineticOptions = (figures: string[]) => [
+  ...(figures.length > 1 ? [choice('figure', 'Figure', figures)] : []),
+  choice('look', 'Colors', looks),
+];
 
 interface Shot {
   name: string;

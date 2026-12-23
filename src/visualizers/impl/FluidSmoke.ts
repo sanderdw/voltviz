@@ -37,6 +37,7 @@ import {
   type Program,
   type Target,
 } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -1868,3 +1869,8 @@ const FluidSmoke: VisualizerFactory = async ({ container }) => {
 };
 
 export default FluidSmoke;
+
+export const options = [
+  choice('mode', 'Scene', MODES),
+  choice('palette', 'Colors', PALETTES.map(x => x.name)),
+];

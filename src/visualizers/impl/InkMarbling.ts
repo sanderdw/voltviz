@@ -21,6 +21,7 @@ import { hueRotate } from '../lib/film';
 import { clamp, mix, Score, smooth, TAU } from '../lib/kinetic/score';
 import type { V3 } from '../lib/mesh';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 /** Strokes a pixel walks through live; older ones are in the picture. */
@@ -487,3 +488,7 @@ const InkMarbling: VisualizerFactory = async ({ container }) => {
 };
 
 export default InkMarbling;
+
+export const options = [
+  choice('look', 'Look', Object.keys(LOOKS)),
+];

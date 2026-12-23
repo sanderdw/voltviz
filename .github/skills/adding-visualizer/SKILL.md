@@ -47,7 +47,8 @@ What the best ones share, whatever the renderer:
 - **Sharp at every size**: a HiDPI canvas, or line widths measured in device pixels in a shader.
 - **On the GPU, light in HDR**: added in a half-float target and tone-mapped once at the end, with
   bloom from real energy, and a finishing pass at full resolution (curve, grain, vignette).
-- **URL parameters that hold a shot, mode or look**, for tuning and the thumbnail.
+- **URL parameters that hold a shot, mode or look**, for tuning and the thumbnail. Declare them as
+  `options` (`lib/options.ts`), so they are in the Settings panel too; never draw controls on screen.
 
 Copy look and structure from the examples in the table. The plain templates below are only a
 starting point, and many older visualizers in the picker are not at this bar.
@@ -82,18 +83,19 @@ names and picker order). The generated file compiles and runs as-is. Open
 ```ts
 import type { VisualizerFactory } from '../runtime/types';
 
-const MyViz: VisualizerFactory = ({ container, width, height, dpr, settings, metadata }) => {
+const MyViz: VisualizerFactory = ({ container, width, height, dpr, settings, metadata, uploads }) => {
   // one-time setup: create your canvas / renderer inside `container`
   return {
     resize(w, h, dpr) {},               // CSS size + DPR (capped at 2); also called right after mount
     frame({ audio, settings, dt, time, width, height, dpr, metadata }) {}, // draw one frame
     dispose() {},                       // free everything you created (GPU!), remove DOM you added
     metadata?(m) {},                    // optional: Sendspin track metadata changed
-    api?: { setImage(url: string) {} }, // optional: methods for an Overlay
   };
 };
 export default MyViz;
-export function Overlay({ api }: OverlayProps) { /* optional React UI (uploads), file becomes .tsx */ }
+// optional: settings in the panel. A change mounts the module anew, which reads them from the URL
+// (`new URLSearchParams(location.search).get('look')`) and a file from `uploads.image`.
+export const options = [choice('look', 'Look', ['neon', 'gold']), imageUpload('Image')];
 ```
 
 - The factory may be `async` (e.g. to load data); state lives in the closure.

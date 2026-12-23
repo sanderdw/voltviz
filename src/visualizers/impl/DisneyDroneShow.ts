@@ -5,6 +5,7 @@
 import { createCamera } from '../lib/shots';
 import { avg, beatHit, beatStrength, binFor, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, startGL, type GL, type Target } from '../lib/webgl2';
+import { choice, toggle } from '../lib/options';
 import type { FrameContext, VisualizerFactory } from '../runtime/types';
 
 type V = [number, number, number];
@@ -653,6 +654,7 @@ function poses() {
   return { slots, positions };
 }
 
+const PALETTE_NAMES = ['lagoon', 'ember', 'frost', 'gold', 'blue', 'pink', 'violet'];
 const palettes: V[][] = [
   [
     [0.055, 1, 0.62],
@@ -692,7 +694,7 @@ function flight(bulbs: number[], params: URLSearchParams) {
   const { slots: shape, positions } = poses();
   const data = new Float32Array(bulbs.length + shape.length * 14);
   data.set(bulbs);
-  const fixedPalette = ['lagoon', 'ember', 'frost', 'gold', 'blue', 'pink', 'violet'].indexOf(params.get('palette') ?? '');
+  const fixedPalette = PALETTE_NAMES.indexOf(params.get('palette') ?? '');
   const fixedFigure = figures.indexOf(params.get('figure') ?? '');
   const shots = ['lake', 'bank', 'canopy'];
   const camera = createCamera(shots, params.get('shot'), () => shots[shot], i => {
@@ -1097,3 +1099,9 @@ const DisneyDroneShow: VisualizerFactory = async ({ container }) => {
 };
 
 export default DisneyDroneShow;
+
+export const options = [
+  choice('figure', 'Figure', figures),
+  choice('palette', 'Colors', PALETTE_NAMES),
+  toggle('rest', 'Resting drones', { help: 'Keep the drones calm, as in a silent moment.' }),
+];

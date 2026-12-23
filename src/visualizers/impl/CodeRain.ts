@@ -19,6 +19,7 @@ import { Score, smooth, TAU } from '../lib/kinetic/score';
 import type { V3 } from '../lib/mesh';
 import { createCamera } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, uploadCanvas, type Target } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const ROWS = 30;
@@ -646,3 +647,8 @@ const CodeRain: VisualizerFactory = async ({ container }) => {
 };
 
 export default CodeRain;
+
+export const options = [
+  choice('look', 'Look', Object.keys(LOOKS), { standard: 'code' }),
+  choice('figure', 'Figure', FIGURES),
+];

@@ -6,6 +6,7 @@
  */
 import { beatHit, beatStrength, binFor, rmsLevel, softLevel, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, startGL, type Target } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const MAX_CORES = 12;
@@ -521,3 +522,8 @@ const LiquidSmoke: VisualizerFactory = async ({ container }) => {
 };
 
 export default LiquidSmoke;
+
+export const options = [
+  choice('scene', 'Scene', scenes),
+  choice('palette', 'Colors', Object.keys(palettes)),
+];

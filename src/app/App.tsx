@@ -26,7 +26,7 @@ export default function App() {
     shufflePool, setShufflePool, transitionMode, setTransitionMode, settings, setSettings, activeSkin,
     autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle,
     sendspinArtwork, setSendspinArtwork,
-    shots, shot, setShot, cameraReady, cameraViews,
+    shots, shot, setShot, visualizerReady, cameraViews, options, optionValues, setOption, resetOptions, uploads, revision,
   } = useAppState();
   const [showPicker, setShowPicker] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -94,7 +94,8 @@ export default function App() {
     <div className={skin.root} onDragOver={e => {
       if (e.dataTransfer.types.includes('Files')) e.preventDefault();
     }} onDrop={e => {
-      if (e.defaultPrevented) return;
+      // A file dropped on an upload setting belongs to that setting
+      if (e.defaultPrevented || (e.target as Element).matches('input[type=file]')) return;
       e.preventDefault();
       const file = e.dataTransfer.files[0];
       if (file && !dialog && !showPicker && !showSettings && !file.type.startsWith('image/')) void sources.openFile(file);
@@ -125,15 +126,16 @@ export default function App() {
                 <VisualizerStage
                   host={audio.host}
                   visualizer={activeVisualizer}
+                  revision={revision}
+                  uploads={uploads}
                   shots={shots}
-                  onCameraReady={(id, views) => {
-                    cameraReady(id, views);
+                  onReady={(id, views, offered) => {
+                    visualizerReady(id, views, offered);
                     player?.startPrepared();
                   }}
                   settings={settings}
                   metadata={visualizerMetadata}
                   transition={transitionMode}
-                  showControls={showControls}
                 />
               )}
             </div>
@@ -159,6 +161,11 @@ export default function App() {
             setSettings={setSettings}
             sendspinArtwork={sendspinArtwork}
             setSendspinArtwork={setSendspinArtwork}
+            visualizer={activeVisualizer}
+            options={audio ? options : []}
+            optionValues={optionValues}
+            setOption={setOption}
+            resetOptions={resetOptions}
             cameraViews={audio ? cameraViews : []}
             shot={shot}
             setShot={setShot}

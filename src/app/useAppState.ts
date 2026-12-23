@@ -6,7 +6,9 @@
 import { useEffect, useState } from 'react';
 import { DEFAULT_STYLE, isStyleId, type StyleId } from '../audio/core/styles';
 import { skins, type SkinType } from '../skins';
+import { accepts } from '../visualizers/lib/options';
 import { resolveVisualizer, type VisualizerType } from '../visualizers/registry';
+import type { Uploads, VisualizerOption } from '../visualizers/runtime/types';
 import type { VisualizerSettings } from '../types';
 import { TRANSITION_MODES, type TransitionMode } from './VisualizerStage';
 
@@ -26,6 +28,11 @@ const DEFAULT_VISUALIZER: VisualizerType = 'pinmirrors';
 const DEFAULT_SKIN: SkinType = 'modern';
 const DEFAULT_TRANSITION: TransitionMode = 'crossfade';
 const SETTING_KEYS = ['sensitivity', 'speed', 'hueShift', 'scale'] as const satisfies readonly (keyof VisualizerSettings)[];
+
+/** The camera views and settings a visualizer has. */
+interface Offer { views: readonly string[]; options: readonly VisualizerOption[] }
+const NO_OFFER: Offer = { views: [], options: [] };
+type Picked = Readonly<Record<string, string>>;
 
 const params = () => new URLSearchParams(window.location.search);
 
@@ -51,13 +58,45 @@ export function useAppState() {
     const shot = params().get('shot')?.toLowerCase();
     return shot && shot !== 'auto' ? { [activeVisualizer]: shot } : {};
   });
-  const [camera, setCamera] = useState<{ id: VisualizerType; views: readonly string[] }>();
   const shot = shots[activeVisualizer] ?? '';
   const setShot = (name: string) => setShots(prev => ({ ...prev, [activeVisualizer]: name }));
-  const cameraReady = (id: VisualizerType, views: readonly string[]) => {
+
+  // What the visualizers of this session offer, known once each has been on screen, and what was
+  // picked. Uploaded files are kept apart: they stay in memory and never reach the URL.
+  const [offers, setOffers] = useState<Partial<Record<VisualizerType, Offer>>>({});
+  const [picked, setPicked] = useState<Partial<Record<VisualizerType, Picked>>>({});
+  const [uploads, setUploads] = useState<Partial<Record<VisualizerType, Uploads>>>({});
+  const [revision, setRevision] = useState(0);
+  const offer = offers[activeVisualizer] ?? NO_OFFER;
+  const visualizerReady = (id: VisualizerType, views: readonly string[], options: readonly VisualizerOption[]) => {
     if (id !== activeVisualizer) return;
-    setCamera({ id, views });
     if (shot && !views.includes(shot)) setShot('');
+    if (!offers[id]) {
+      const p = params();
+      setPicked(prev => ({ ...prev, [id]: Object.fromEntries(options.flatMap(o => {
+        const value = p.get(o.key);
+        return value !== null && accepts(o, value) ? [[o.key, value]] : [];
+      })) }));
+    }
+    setOffers(prev => ({ ...prev, [id]: { views, options } }));
+  };
+  /** Change one of the active visualizer's own settings; null brings back what it does by itself. */
+  const setOption = (option: VisualizerOption, value: string | null) => {
+    const change = (prev: Picked = {}) => {
+      const { [option.key]: _, ...rest } = prev;
+      return value === null ? rest : { ...rest, [option.key]: value };
+    };
+    const id = activeVisualizer;
+    if (option.kind === 'upload') setUploads(prev => ({ ...prev, [id]: change(prev[id]) }));
+    else setPicked(prev => ({ ...prev, [id]: change(prev[id]) }));
+    setRevision(n => n + 1);
+  };
+  const resetOptions = () => {
+    const own = { ...picked[activeVisualizer], ...uploads[activeVisualizer] };
+    if (!Object.keys(own).length) return;
+    setPicked(prev => ({ ...prev, [activeVisualizer]: {} }));
+    setUploads(prev => ({ ...prev, [activeVisualizer]: {} }));
+    setRevision(n => n + 1);
   };
   const [shuffleEnabled, setShuffleEnabled] = useState(() => params().get('shuffle') === '1');
   const [shuffleInterval, setShuffleInterval] = useState<number>(() => {
@@ -95,6 +134,9 @@ export function useAppState() {
     const p = params();
     p.set('viz', activeVisualizer);
     setOrDelete(p, 'shot', shot, '');
+    // Two visualizers can use the same key, such as `look`: only the active one's settings stay
+    for (const known of Object.values(offers)) for (const o of known.options) p.delete(o.key);
+    for (const [key, value] of Object.entries(picked[activeVisualizer] ?? {})) p.set(key, value);
     for (const key of SETTING_KEYS) setOrDelete(p, key, settings[key], DEFAULT_SETTINGS[key]);
     setOrDelete(p, 'skin', activeSkin, DEFAULT_SKIN);
     setOrDelete(p, 'shuffle', shuffleEnabled ? '1' : '', '');
@@ -106,11 +148,13 @@ export function useAppState() {
     setOrDelete(p, 'aibeat', aiBeat ? '1' : '', '');
     setOrDelete(p, 'style', musicStyle, DEFAULT_STYLE);
     replaceQuery(p);
-  }, [activeVisualizer, shot, settings, activeSkin, shuffleEnabled, shuffleInterval, shufflePool, transitionMode, sendspinArtwork, autoGain, aiBeat, musicStyle]);
+  }, [activeVisualizer, shot, offers, picked, settings, activeSkin, shuffleEnabled, shuffleInterval, shufflePool, transitionMode, sendspinArtwork, autoGain, aiBeat, musicStyle]);
 
   return {
     activeVisualizer, setActiveVisualizer,
-    shots, shot, setShot, cameraReady, cameraViews: camera?.id === activeVisualizer ? camera.views : [],
+    shots, shot, setShot, visualizerReady, cameraViews: offer.views,
+    options: offer.options, optionValues: { ...picked[activeVisualizer], ...uploads[activeVisualizer] },
+    setOption, resetOptions, uploads, revision,
     shuffleEnabled, setShuffleEnabled,
     shuffleInterval, setShuffleInterval,
     shufflePool, setShufflePool,

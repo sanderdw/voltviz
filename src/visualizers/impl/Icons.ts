@@ -1,9 +1,8 @@
-import { createElement, useEffect, useState } from 'react';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { LucideIcon } from 'lucide-react';
 import {
-  Shuffle, Eye, EyeOff,
-  Heart, Star, Music, Zap, Flame, Crown, Diamond, Skull, Ghost,
+  Eye, Heart, Star, Music, Zap, Flame, Crown, Diamond, Skull, Ghost,
   Rocket, Atom, Brain, Bug, Camera, Cloud, Coffee, Compass, Crosshair,
   Flower2, Gamepad2, Globe, Headphones, Hexagon, Key, Leaf, Moon,
   Shield, Snowflake, Sun, Target, TreePine, Umbrella, Wind, Aperture,
@@ -11,13 +10,8 @@ import {
 } from 'lucide-react';
 import { beatStrength, STRONG_BEAT } from '../lib/audio';
 import { mountCanvas2D } from '../lib/canvas2d';
-import type { OverlayProps, VisualizerFactory } from '../runtime/types';
-
-type IconsApi = {
-  shuffle(): void;
-  getIconName(): string | null;
-  subscribe(listener: (name: string | null) => void): () => void;
-};
+import { choice } from '../lib/options';
+import type { VisualizerFactory } from '../runtime/types';
 
 const ICON_POOL: [string, LucideIcon][] = [
   ['Heart', Heart], ['Star', Star], ['Music', Music], ['Zap', Zap],
@@ -121,13 +115,9 @@ const Icons: VisualizerFactory = ({ container }) => {
   let activeCopies = new Map<number, { dir: number; freqBin: number }>();
   let currentPaths: ParsedPath[] = [];
   let lastSwitchTime = 0;
-  let currentIconName: string | null = null;
-  const listeners = new Set<(name: string | null) => void>();
 
-  const setCurrentIconName = (name: string | null) => {
-    currentIconName = name;
-    listeners.forEach(l => l(name));
-  };
+  const asked = new URLSearchParams(window.location.search).get('icon');
+  const held = ICON_POOL.find(([name]) => name.toLowerCase() === asked)?.[0];
 
   // Parse all icons on mount
   const allIconData = new Map<string, ParsedPath[]>();
@@ -140,26 +130,10 @@ const Icons: VisualizerFactory = ({ container }) => {
   {
     const names = Array.from(allIconData.keys());
     if (names.length > 0) {
-      const initial = names[Math.floor(Math.random() * names.length)];
+      const initial = held ?? names[Math.floor(Math.random() * names.length)];
       currentPaths = allIconData.get(initial) || [];
-      currentIconName = initial;
     }
   }
-
-  const shuffleIcon = () => {
-    const names = Array.from(allIconData.keys());
-    if (names.length === 0) return;
-    let next = names[Math.floor(Math.random() * names.length)];
-    if (names.length > 1) {
-      while (next === currentIconName) {
-        next = names[Math.floor(Math.random() * names.length)];
-      }
-    }
-    currentPaths = allIconData.get(next) || [];
-    activeCopies.clear();
-    setCurrentIconName(next);
-    lastSwitchTime = performance.now();
-  };
 
   const particles: { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; maxLife: number; color: string }[] = [];
 
@@ -184,7 +158,7 @@ const Icons: VisualizerFactory = ({ container }) => {
       const isBeat = beatStrength(audio) >= STRONG_BEAT;
 
       // Switch icon on strong beat (min 4s interval)
-      if (isBeat && performance.now() - lastSwitchTime > 4000) {
+      if (!held && isBeat && performance.now() - lastSwitchTime > 4000) {
         const names = Array.from(allIconData.keys());
         if (names.length > 1) {
           const next = names[Math.floor(Math.random() * names.length)];
@@ -192,7 +166,6 @@ const Icons: VisualizerFactory = ({ container }) => {
           svgPaths = currentPaths;
           activeCopies.clear();
           lastSwitchTime = performance.now();
-          setCurrentIconName(next);
         }
       }
 
@@ -389,63 +362,14 @@ const Icons: VisualizerFactory = ({ container }) => {
       ctx.shadowBlur = 0;
     },
     dispose() {
-      listeners.clear();
       particles.length = 0;
       canvas.remove();
-    },
-    api: {
-      shuffle: shuffleIcon,
-      getIconName: () => currentIconName,
-      subscribe: (listener: (name: string | null) => void) => {
-        listeners.add(listener);
-        return () => { listeners.delete(listener); };
-      },
     },
   };
 };
 
 export default Icons;
 
-export function Overlay({ api }: OverlayProps) {
-  const iconsApi = api as IconsApi | null;
-  const [currentIconName, setCurrentIconName] = useState<string | null>(null);
-  const [showUI, setShowUI] = useState(false); // collapsed to the eye toggle until opened
-
-  useEffect(() => {
-    if (!iconsApi) return;
-    setCurrentIconName(iconsApi.getIconName());
-    return iconsApi.subscribe(setCurrentIconName);
-  }, [iconsApi]);
-
-  if (!iconsApi) return null;
-
-  return (
-    <div className="absolute bottom-6 right-6 flex items-center gap-3 z-10">
-      {showUI && (
-        <>
-          {currentIconName && (
-            <span className="px-3 py-2 bg-white/10 border border-white/20 rounded-full text-sm text-white/70">
-              {currentIconName}
-            </span>
-          )}
-
-          <button
-            onClick={() => iconsApi.shuffle()}
-            className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-sm text-white cursor-pointer transition-colors"
-          >
-            <Shuffle className="w-4 h-4" />
-            Shuffle
-          </button>
-        </>
-      )}
-
-      <button
-        onClick={() => setShowUI(!showUI)}
-        className="p-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-white transition-colors"
-        title={showUI ? 'Hide UI' : 'Show UI'}
-      >
-        {showUI ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-      </button>
-    </div>
-  );
-}
+export const options = [
+  choice('icon', 'Icon', ICON_POOL.map(([name]) => [name.toLowerCase(), name]), { help: 'Auto shows another icon on strong beats.' }),
+];

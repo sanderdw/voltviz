@@ -26,6 +26,7 @@ import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type GL, type Target } from '../lib/webgl2';
 import { modeShape, plateModes, type PlateShape } from '../lib/plateModes';
+import { choice, toggle } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const MAX_RENDER_PIXELS = 1920 * 1080;
@@ -1589,3 +1590,9 @@ const Cymatics: VisualizerFactory = async ({ container, metadata: initialMetadat
 };
 
 export default Cymatics;
+
+export const options = [
+  choice('plate', 'Plate', PLATES.map(x => x.name)),
+  choice('figure', 'Figure', Array.from({ length: FIGURES }, (_, i) => [String(i), `Figure ${i + 1}`]), { help: 'Auto follows the strongest note.' }),
+  toggle('dark', 'Dark room', { help: 'Keep the room dark with only the glow of the plate.' }),
+];

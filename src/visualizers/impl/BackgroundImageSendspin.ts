@@ -1,9 +1,9 @@
 import { coverImage } from '../lib/coverImage';
 import { mountCanvas2D } from '../lib/canvas2d';
-import { imageUploadOverlay } from '../lib/imageUpload';
+import { imageUpload } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
-const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initialMetadata }) => {
+const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initialMetadata, uploads }) => {
   const wrapper = document.createElement('div');
   wrapper.className = 'w-full h-full relative overflow-hidden bg-[#0a1118]';
   container.appendChild(wrapper);
@@ -26,7 +26,7 @@ const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initi
     image.className = 'w-full h-full object-cover';
     image.alt = '';
     bgDiv.replaceChildren(image);
-  });
+  }, uploads.image);
 
   return {
     resize: (w, h, dpr) => c.resize(w, h, dpr),
@@ -97,10 +97,9 @@ const BackgroundImageSendspin: VisualizerFactory = ({ container, metadata: initi
       wrapper.remove();
     },
     metadata: cover.metadata,
-    api: { setImage: cover.setImage },
   };
 };
 
 export default BackgroundImageSendspin;
 
-export const Overlay = imageUploadOverlay('Background');
+export const options = [imageUpload('Background image')];

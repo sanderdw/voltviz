@@ -26,6 +26,7 @@
 import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, startGL, type Target } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -770,6 +771,8 @@ const DUST = 260;
 const STAMPS = 4096;
 const CRACK_SPEED = 5.5;
 
+const GLAZES = ['celadon', 'ink', 'oxblood'];
+
 const Kintsugi: VisualizerFactory = async ({ container }) => {
   const app = await startGL(container, 'kintsugi', {
     glazeA: { fs: GLAZE_A_GLSL },
@@ -881,7 +884,7 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
 
   // --- plate state -------------------------------------------------------------------------------
   const params = new URLSearchParams(window.location.search);
-  const lockedGlaze = ['celadon', 'ink', 'oxblood'].indexOf(params.get('glaze') ?? '');
+  const lockedGlaze = GLAZES.indexOf(params.get('glaze') ?? '');
   const startDamage = clamp(parseFloat(params.get('damage') ?? '0') || 0, 0, 1);
   const rnd = mulberry32(Math.floor(Math.random() * 2 ** 32));
 
@@ -1650,3 +1653,8 @@ const Kintsugi: VisualizerFactory = async ({ container }) => {
 };
 
 export default Kintsugi;
+
+export const options = [
+  choice('glaze', 'Glaze', GLAZES),
+  choice('damage', 'Mended at the start', [['0', 'Whole plate'], ['0.3', 'A few cracks'], ['0.6', 'Many cracks'], ['1', 'Full of gold']], { standard: '0' }),
+];

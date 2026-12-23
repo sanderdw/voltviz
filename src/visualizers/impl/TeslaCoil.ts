@@ -22,6 +22,7 @@ import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { BAKE_RANGE, buildHall, EARTH, EARTH_R, GLOBE, MAT, type Part, rail, ROD_RADIUS, ROD_TOP, TORUS } from '../lib/concertHall';
 import type { V3 } from '../lib/mesh';
 import { createTarget, deleteTarget, FS_IO, type Program, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const MAX_RENDER_PIXELS = 1920 * 1080;
@@ -1950,3 +1951,7 @@ const TeslaCoil: VisualizerFactory = async ({ container }) => {
 };
 
 export default TeslaCoil;
+
+export const options = [
+  choice('gas', 'Gas', GASES.map(x => x.name), { standard: GASES[0].name }),
+];

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { X, Shuffle, Gauge, BrainCircuit, ChevronDown, Image } from 'lucide-react';
+import { X, Shuffle, Gauge, BrainCircuit, ChevronDown, Image, Upload } from 'lucide-react';
 import type { AudioEngine } from '../audio/AudioEngine';
 import type { AnalyzerState } from '../audio/core/Analyzer';
 import { DEFAULT_STYLE, STYLE_IDS, STYLE_PROFILES, type StyleId } from '../audio/core/styles';
 import type { SkinDefinition } from '../skins';
 import type { VisualizerSettings } from '../types';
 import { visualizers, type VisualizerType } from '../visualizers/registry';
+import type { VisualizerOption } from '../visualizers/runtime/types';
 import { DEFAULT_SETTINGS, SHUFFLE_PRESETS } from './useAppState';
 import type { TransitionMode } from './VisualizerStage';
 
@@ -18,6 +19,12 @@ interface SettingsPanelProps {
   setSettings: (s: VisualizerSettings) => void;
   sendspinArtwork: boolean;
   setSendspinArtwork: (v: boolean) => void;
+  visualizer: VisualizerType;
+  /** The settings of this visualizer alone, and what was picked for them. */
+  options: readonly VisualizerOption[];
+  optionValues: Readonly<Record<string, string>>;
+  setOption: (option: VisualizerOption, value: string | null) => void;
+  resetOptions: () => void;
   cameraViews: readonly string[];
   shot: string;
   setShot: (name: string) => void;
@@ -45,7 +52,7 @@ interface SettingsPanelProps {
 }
 
 export default function SettingsPanel({ skin, showSettings, showControls, setShowSettings, settings, setSettings,
-  sendspinArtwork, setSendspinArtwork, cameraViews, shot, setShot, holdCurrentShot,
+  sendspinArtwork, setSendspinArtwork, visualizer, options, optionValues, setOption, resetOptions, cameraViews, shot, setShot, holdCurrentShot,
   shuffleEnabled, setShuffleEnabled, shuffleInterval, setShuffleInterval, shufflePool, transitionMode, setTransitionMode,
   autoGain, setAutoGain, aiBeat, setAiBeat, musicStyle, setMusicStyle, engine, bottomInset, visualDelayMs, setVisualDelayMs, prepared }: SettingsPanelProps) {
   const open = showSettings && showControls;
@@ -74,6 +81,47 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
       </div>
 
       <div className="space-y-8">
+        {(cameraViews.length > 1 || options.length > 0) && (
+          <section aria-labelledby="viz-own-settings" data-testid="viz-own-settings" className={`space-y-6 pb-8 ${skin.settingsSection}`}>
+            <h4 id="viz-own-settings" className={skin.settingsHeading}>{visualizers.find(v => v.id === visualizer)?.name}</h4>
+          {cameraViews.length > 1 && (
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <label htmlFor="viz-camera" className={skin.settingsLabel}>Camera view</label>
+                <button
+                  type="button"
+                  onClick={shot ? () => setShot('') : holdCurrentShot}
+                  className={`${skin.settingsValue} cursor-pointer py-1 -my-1 hover:underline`}
+                >
+                  {shot ? 'Back to Auto' : 'Hold current view'}
+                </button>
+              </div>
+              <div className="relative">
+                <select
+                  id="viz-camera"
+                  data-testid="viz-camera"
+                  aria-describedby="viz-camera-help"
+                  value={shot || 'auto'}
+                  onChange={e => setShot(e.target.value === 'auto' ? '' : e.target.value)}
+                  className={`${skin.select} w-full`}
+                >
+                  <option className={skin.selectOption} value="auto">Auto</option>
+                  {cameraViews.map(name => (
+                    <option key={name} className={skin.selectOption} value={name}>{viewLabel(name)}</option>
+                  ))}
+                </select>
+                <ChevronDown size={16} aria-hidden="true" className={`${skin.settingsLabel} pointer-events-none absolute right-3 top-1/2 -translate-y-1/2`} />
+              </div>
+              <p id="viz-camera-help" className={skin.settingsDescription}>Auto switches views with the music. Choose a view to keep it.</p>
+            </div>
+          )}
+            {options.map(option => (
+              <OptionField key={visualizer + option.key} skin={skin} option={option} value={optionValues[option.key]}
+                onChange={value => setOption(option, value)}/>
+            ))}
+          </section>
+        )}
+
         <div>
           <div className="flex items-center justify-between mb-2">
             <label htmlFor="visual-delay" className={skin.settingsLabel}>Visual timing</label>
@@ -85,38 +133,6 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
             ? 'Changing music style or enabling AI switches to live analysis.'
             : 'Live hits can only appear once detected.'}</p>
         </div>
-        {cameraViews.length > 1 && (
-          <div>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <label htmlFor="viz-camera" className={skin.settingsLabel}>Camera view</label>
-              <button
-                type="button"
-                onClick={shot ? () => setShot('') : holdCurrentShot}
-                className={`${skin.settingsValue} cursor-pointer py-1 -my-1 hover:underline`}
-              >
-                {shot ? 'Back to Auto' : 'Hold current view'}
-              </button>
-            </div>
-            <div className="relative">
-              <select
-                id="viz-camera"
-                data-testid="viz-camera"
-                aria-describedby="viz-camera-help"
-                value={shot || 'auto'}
-                onChange={e => setShot(e.target.value === 'auto' ? '' : e.target.value)}
-                className={`${skin.select} w-full`}
-              >
-                <option className={skin.selectOption} value="auto">Auto</option>
-                {cameraViews.map(name => (
-                  <option key={name} className={skin.selectOption} value={name}>{viewLabel(name)}</option>
-                ))}
-              </select>
-              <ChevronDown size={16} aria-hidden="true" className={`${skin.settingsLabel} pointer-events-none absolute right-3 top-1/2 -translate-y-1/2`} />
-            </div>
-            <p id="viz-camera-help" className={skin.settingsDescription}>Auto switches views with the music. Choose a view to keep it.</p>
-          </div>
-        )}
-
         <div>
           <div className="flex justify-between mb-2">
             <label className={skin.settingsLabel}>Sensitivity</label>
@@ -305,6 +321,7 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
           onClick={() => {
             setSettings(DEFAULT_SETTINGS);
             setShot('');
+            resetOptions();
             setSendspinArtwork(true);
             setAutoGain(false);
             setAiBeat(false);
@@ -318,6 +335,110 @@ export default function SettingsPanel({ skin, showSettings, showControls, setSho
       </div>
           </div>
   );
+}
+
+/** One setting of the active visualizer. `value` is undefined while nothing was picked. */
+function OptionField({ skin, option, value, onChange }: {
+  skin: SkinDefinition; option: VisualizerOption; value: string | undefined; onChange: (value: string | null) => void;
+}) {
+  const id = `viz-option-${option.key}`;
+  const help = option.help && <p id={`${id}-help`} className={skin.settingsDescription}>{option.help}</p>;
+  const described = option.help ? `${id}-help` : undefined;
+
+  if (option.kind === 'toggle') {
+    const on = (value === option.value) !== option.standard;
+    return (
+      <div>
+        <div className="flex justify-between mb-2 items-center gap-2">
+          <label htmlFor={id} className={skin.settingsLabel}>{option.label}</label>
+          <button
+            type="button"
+            id={id}
+            aria-pressed={on}
+            aria-describedby={described}
+            onClick={() => onChange(value === option.value ? null : option.value)}
+            className={`${skin.buttonGhost} ${on ? skin.sendspinButtonActive : ''}`}
+          >
+            {on ? 'On' : 'Off'}
+          </button>
+        </div>
+        {help}
+      </div>
+    );
+  }
+
+  if (option.kind === 'upload') {
+    const pick = async (file: File | undefined) => {
+      if (!file) return;
+      onChange(option.as === 'text' ? await file.text() : await dataUrl(file));
+    };
+    return (
+      <div>
+        <div className="flex justify-between mb-2 items-center gap-2">
+          <span className={skin.settingsLabel}>{option.label}</span>
+          <div className="flex items-center gap-2">
+            {value !== undefined && (
+              <button type="button" className={skin.buttonGhost} aria-label={`Remove ${option.label}`} onClick={() => onChange(null)}>
+                <X size={14}/>
+              </button>
+            )}
+            {/* The input fills the button, so keyboard, screen reader and dropped files all reach it. */}
+            <span className={`${skin.buttonGhost} relative focus-within:outline-2 focus-within:outline-offset-2`}>
+              <Upload size={14} aria-hidden="true"/>
+              <span aria-hidden="true">{value === undefined ? 'Choose file' : 'Change file'}</span>
+              <input
+                type="file"
+                id={id}
+                aria-label={option.label}
+                aria-describedby={described}
+                accept={option.accept}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                onChange={e => {
+                  void pick(e.target.files?.[0]);
+                  e.target.value = ''; // the same file can be chosen again
+                }}
+              />
+            </span>
+          </div>
+        </div>
+        {help}
+      </div>
+    );
+  }
+
+  // A link can hold a step between the ones on offer: show it as it is.
+  const between = value !== undefined && !option.values.some(([v]) => v === value);
+  return (
+    <div>
+      <label htmlFor={id} className={`${skin.settingsLabel} block mb-2`}>{option.label}</label>
+      <div className="relative">
+        <select
+          id={id}
+          aria-describedby={described}
+          value={value ?? option.standard ?? AUTO}
+          onChange={e => onChange(e.target.value === (option.standard ?? AUTO) ? null : e.target.value)}
+          className={`${skin.select} w-full`}
+        >
+          {option.standard === undefined && <option className={skin.selectOption} value={AUTO}>Auto</option>}
+          {between && <option className={skin.selectOption} value={value}>{value}</option>}
+          {option.values.map(([v, label]) => <option key={v} className={skin.selectOption} value={v}>{label}</option>)}
+        </select>
+        <ChevronDown size={16} aria-hidden="true" className={`${skin.settingsLabel} pointer-events-none absolute right-3 top-1/2 -translate-y-1/2`} />
+      </div>
+      {help}
+    </div>
+  );
+}
+
+const AUTO = '';
+
+function dataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 
 const viewLabels: Record<string, string> = {

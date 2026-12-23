@@ -19,6 +19,7 @@ import { hueRotate } from '../lib/film';
 import { clamp, mix, Score, smooth } from '../lib/kinetic/score';
 import type { V3 } from '../lib/mesh';
 import { FS_IO, setSampling, startGL } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { FrameContext, VisualizerFactory } from '../runtime/types';
 
 /** Modules of the board on a wide and on a tall screen. A module is 1 wide and PITCH high. */
@@ -641,3 +642,8 @@ const SplitFlap: VisualizerFactory = async ({ container }) => {
 };
 
 export default SplitFlap;
+
+export const options = [
+  choice('figure', 'Board', FIGURES),
+  choice('look', 'Look', Object.keys(LOOKS)),
+];

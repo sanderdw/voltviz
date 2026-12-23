@@ -34,10 +34,9 @@ it('loads the track already playing at mount and ignores late results after a sw
 
 it('returns to the latest track if an upload fails while the song changes', () => {
   const requests = captureImages();
-  const cover = coverImage(null, () => {});
-  cover.setImage('upload');
+  const cover = coverImage(null, () => {}, 'upload');
   cover.metadata({ artwork_url: 'next' });
-  expect(requests).toHaveLength(2);
-  requests[1].onerror?.();
-  expect(requests[2].src).toBe('next');
+  expect(requests).toHaveLength(1);
+  requests[0].onerror?.();
+  expect(requests[1].src).toBe('next');
 });

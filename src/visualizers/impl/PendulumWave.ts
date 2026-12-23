@@ -5,7 +5,7 @@
  * gimbal. On the drop all the bobs pass through centre and refocus their beams together.
  */
 import type { P2, V3 } from '../lib/mesh';
-import { Part, kinetic } from '../lib/kinetic/stage';
+import { Part, kinetic, kineticOptions } from '../lib/kinetic/stage';
 import { clamp, mix, smooth, Springs, TAU } from '../lib/kinetic/score';
 
 const COUNT = 25, HALF = (COUNT - 1) / 2;
@@ -101,6 +101,9 @@ vec3 shade(vec3 n, vec3 v) {
 }
 `;
 
+const FIGURES = ['wave', 'braid', 'echo'];
+export const options = kineticOptions(FIGURES);
+
 export default kinetic('pendulumwave', () => {
   const bobs = pendulums();
   const pos = Array.from({ length: COUNT }, (): V3 => [0, 0, 0]);
@@ -110,7 +113,7 @@ export default kinetic('pendulumwave', () => {
   let phase = 0, fold = 0, alternate = 0, first = true, sweep = -0.85, pan = 1.7;
   return {
     look: 'dusk',
-    figures: ['wave', 'braid', 'echo'],
+    figures: FIGURES,
     shots: [
       { name: 'stage', eye: [7.6, 5.6, 11.6], aim: [0.9, 1.31, 0], lens: 2.58, width: 5.55, arc: 0.13,
         portrait: { eye: [10.6, 13.2, 0.42], aim: [1.32, 1.31, 0], lens: 2.36, width: 4.5, arc: 0.055 } },

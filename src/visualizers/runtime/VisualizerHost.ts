@@ -6,7 +6,7 @@
 import type { AudioEngine } from '../../audio/AudioEngine';
 import type { TrackMetadata, VisualizerSettings } from '../../types';
 import { Probe } from './probe';
-import type { VisualizerFactory, VisualizerInstance } from './types';
+import type { Uploads, VisualizerFactory, VisualizerInstance } from './types';
 
 export interface LayerHandle {
   readonly id: string;
@@ -48,7 +48,7 @@ export class VisualizerHost {
   }
 
   mount(id: string, container: HTMLDivElement, factory: VisualizerFactory, settings: VisualizerSettings,
-    metadata: TrackMetadata | null): LayerHandle {
+    metadata: TrackMetadata | null, uploads: Uploads = {}): LayerHandle {
     const rect = container.getBoundingClientRect();
     const layer: Layer = {
       id, container, instance: null, settings, metadata,
@@ -60,7 +60,7 @@ export class VisualizerHost {
     let disposed = false;
     const ready = (async () => {
       try {
-        const inst = await factory({ container, width: layer.width, height: layer.height, dpr: layer.dpr, settings, metadata });
+        const inst = await factory({ container, width: layer.width, height: layer.height, dpr: layer.dpr, settings, metadata, uploads });
         if (disposed) {
           inst.dispose();
           return null;
@@ -147,11 +147,9 @@ export class VisualizerHost {
     this.probe?.sample(now, audio, [...this.layers].map(l => ({ id: l.id, container: l.container, fps: l.fps })));
   };
 
-  /** Read the live angle on demand, even if another layer is fading out. */
+  /** Read the live angle on demand, even if another layer (maybe of the same visualizer) is fading out. */
   currentShot(id: string): string | undefined {
-    for (const layer of this.layers) {
-      if (layer.id === id) return layer.instance?.camera?.current;
-    }
+    return [...this.layers].findLast(layer => layer.id === id)?.instance?.camera?.current;
   }
 
   /** Frame-rate per mounted layer (for diagnostics / tests). */

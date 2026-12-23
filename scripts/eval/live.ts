@@ -48,7 +48,7 @@ export const BEAT_DRIVEN = new Set(['coderain', 'smokerings', 'faultcathedral', 
   'murmuration', 'lamptheatre', 'anunakisphere', 'cybercity', 'aurumleaf', 'fractalorb', 'razor1911', 'icons', 'yourlogo',
   'fireworksshow', 'defqonmainstage', 'mossball', 'msdefrag', 'disneydroneshow', 'halftonepulse', 'lasershow', 'kaleidoscope',
   'blobtracker', 'daybreak', 'oscilloscope', 'pulsar', 'cymatics', 'teslacoil', 'kintsugi', 'pinmirrors', 'caustics',
-  'splitflap', 'inkmarbling', 'eventhorizon', 'nixieclock']);
+  'splitflap', 'inkmarbling', 'eventhorizon', 'nixieclock', 'ferrofluid']);
 /** Visualizers that show nothing until the user uploads something (the harness uploads). */
 const UPLOADS: Record<string, string> = {
   yourlogo: 'src/images/GitHub_Invertocat_White.svg',

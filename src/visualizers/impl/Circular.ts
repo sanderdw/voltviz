@@ -29,6 +29,7 @@ import { Mesh, type P2, type V3 } from '../lib/mesh';
 import {
   createTarget, deleteTarget, FS_IO, startGL, type GL, type Target,
 } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -2209,3 +2210,8 @@ const Circular: VisualizerFactory = async ({ container }) => {
 };
 
 export default Circular;
+
+export const options = [
+  choice('mode', 'Figure', MODE_ORDER),
+  choice('palette', 'Colors', PALETTE_ORDER),
+];

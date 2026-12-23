@@ -3,7 +3,6 @@
  * module (no React, no Web Audio): it receives a container to render into and, every frame,
  * the shared AudioFrame plus the current settings.
  */
-import type { ComponentType } from 'react';
 import type { AudioFrame } from '../../audio/types';
 import type { TrackMetadata, VisualizerSettings } from '../../types';
 
@@ -16,7 +15,11 @@ export interface MountContext {
   dpr: number;
   settings: VisualizerSettings;
   metadata: TrackMetadata | null;
+  /** Files picked in the Settings panel, by the key of their upload option. */
+  uploads: Uploads;
 }
+
+export type Uploads = Readonly<Record<string, string>>;
 
 export interface FrameContext {
   audio: AudioFrame;
@@ -46,20 +49,23 @@ export interface VisualizerInstance {
   /** Track metadata changed (optional; it is also passed every frame). */
   metadata?(m: TrackMetadata | null): void;
   dispose(): void;
-  /** Methods for the visualizer's optional Overlay (e.g. image upload). */
-  api?: Record<string, (...args: never[]) => unknown>;
 }
 
 export type VisualizerFactory = (ctx: MountContext) => VisualizerInstance | Promise<VisualizerInstance>;
 
-export interface OverlayProps {
-  /** The instance's `api`, once mounted. */
-  api: Record<string, (...args: never[]) => unknown> | null;
-}
+/**
+ * One setting of a visualizer in the Settings panel; build them with lib/options.ts. A changed
+ * setting mounts the visualizer anew, behind the usual transition, so a module only has to read its
+ * settings once: choices and switches from the URL, files from `uploads`.
+ */
+export type VisualizerOption = { readonly key: string; readonly label: string; readonly help?: string } & (
+  | { readonly kind: 'choice'; readonly values: readonly (readonly [value: string, label: string])[]; readonly standard?: string }
+  | { readonly kind: 'toggle'; readonly value: string; readonly standard: boolean }
+  | { readonly kind: 'upload'; readonly accept: string; readonly as: 'text' | 'url' }
+);
 
-/** Shape of a visualizer module (src/visualizers/impl/<Name>.ts[x]). */
+/** Shape of a visualizer module (src/visualizers/impl/<Name>.ts). */
 export interface VisualizerModule {
   default: VisualizerFactory;
-  /** Optional React overlay rendered above the canvas (upload buttons, labels). */
-  Overlay?: ComponentType<OverlayProps>;
+  options?: readonly VisualizerOption[];
 }

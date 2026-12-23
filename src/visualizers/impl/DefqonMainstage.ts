@@ -12,6 +12,7 @@ import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { buildStage, BLADES, BLADE_WIDTH, FLAME_X, RADIUS, SUN_Y, type Part } from '../lib/defqonmainstage-stage';
 import type { V3 } from '../lib/mesh';
 import { createTarget, deleteTarget, FS_IO, type GL, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
+import { choice, toggle } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const MAX_RENDER_PIXELS = 1920 * 1080;
@@ -2409,3 +2410,10 @@ const DefqonMainstage: VisualizerFactory = async ({ container }) => {
 };
 
 export default DefqonMainstage;
+
+export const options = [
+  choice('look', 'Lasers', LASER_LOOKS),
+  choice('palette', 'Colors', PALETTES.map(x => x.name)),
+  choice('state', 'Moment', [['calm', 'Calm'], ['build', 'Build-up'], ['drop', 'Drop']], { help: 'Auto follows the music.' }),
+  toggle('pyro', 'Always fire'),
+];

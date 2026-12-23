@@ -21,6 +21,7 @@ import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target } from '../lib/webgl2';
+import { choice, toggle } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -955,3 +956,10 @@ const CyberGridCanvas: VisualizerFactory = async ({ container }) => {
 };
 
 export default CyberGridCanvas;
+
+export const options = [
+  choice('look', 'Look', [['traffic', 'Traffic'], ['lockdown', 'Lockdown'], ['eq', 'Equalizer'], ['scope', 'Scope']]),
+  choice('palette', 'Colors', Object.keys(PALETTES), { standard: 'cyber' }),
+  toggle('back', 'Second grid', { value: '0', standard: true, help: 'A second grid of lights behind the first one.' }),
+  toggle('hold', 'Hold still', { help: 'Keep the first look and camera instead of changing with the music.' }),
+];

@@ -28,6 +28,7 @@ import { createCamera } from '../lib/shots';
 import type { AudioFrame } from '../../audio/types';
 import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type GL, type Target } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 const MAX_RENDER_PIXELS = 1920 * 1080;
@@ -1228,3 +1229,8 @@ const CosmicParticles: VisualizerFactory = async ({ container }) => {
 };
 
 export default CosmicParticles;
+
+export const options = [
+  choice('look', 'Look', LOOKS.map(x => x.name === 'true' ? ['true', 'True color'] : x.name)),
+  choice('scene', 'Scene', [['disk', 'Galaxy'], ['encounter', 'Two galaxies meet']]),
+];

@@ -25,6 +25,7 @@ import type { AudioFrame } from '../../audio/types';
 import type { VisualizerFactory } from '../runtime/types';
 import { avg, beatHit, beatStrength } from '../lib/audio';
 import { createTarget, deleteTarget, FS_IO, type GL, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
+import { choice } from '../lib/options';
 
 const TAU = Math.PI * 2;
 type V3 = [number, number, number];
@@ -1216,3 +1217,8 @@ const Murmuration: VisualizerFactory = async ({ container, metadata }) => {
   });
 };
 export default Murmuration;
+
+export const options = [
+  choice('sky', 'Sky', LOOK_NAMES),
+  choice('form', 'Flock', FORM_NAMES),
+];

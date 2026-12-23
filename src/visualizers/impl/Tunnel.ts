@@ -24,6 +24,7 @@ import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { circle, type Frame, Mesh, type P2, type V3 } from '../lib/mesh';
 import { createTarget, deleteTarget, FS_IO, type Program, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -2418,3 +2419,9 @@ const Tunnel: VisualizerFactory = async ({ container }) => {
 };
 
 export default Tunnel;
+
+export const options = [
+  choice('look', 'Look', LOOKS.map(x => x.name)),
+  choice('pattern', 'Lights', PATTERNS),
+  choice('bend', 'Bends', [['0', 'Straight'], ['0.5', 'Gentle'], ['0.9', 'Normal']], { standard: '0.9' }),
+];

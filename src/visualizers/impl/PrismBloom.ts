@@ -4,7 +4,7 @@
  * onto black glass. On a drop the bud closes, stores the light and unfolds from the outside in.
  */
 import type { Frame, V3 } from '../lib/mesh';
-import { Part, kinetic } from '../lib/kinetic/stage';
+import { Part, kinetic, kineticOptions } from '../lib/kinetic/stage';
 import { clamp, mix, smooth, Springs, TAU } from '../lib/kinetic/score';
 
 const crowns = [18, 14, 10];
@@ -123,6 +123,9 @@ vec3 shade(vec3 n, vec3 v) {
 }
 `;
 
+const FIGURES = ['lotus', 'spiral', 'crown'];
+export const options = kineticOptions(FIGURES);
+
 export default kinetic('prismbloom', () => {
   const blade = makePetal(), seed = new Part(80);
   seed.mesh.sphere([0, 0, 0], 1, 12, 1);
@@ -130,7 +133,7 @@ export default kinetic('prismbloom', () => {
   let spin = 0, wind = 0, first = true, waveAt = 2, power = 0;
   return {
     look: 'neon',
-    figures: ['lotus', 'spiral', 'crown'],
+    figures: FIGURES,
     shots: [
       { name: 'stage', eye: [3.4, 5.2, 9.4], aim: [0, 1.25, 0], lens: 2.95, width: 3.9,
         portrait: { eye: [3.3, 7.24, 8.6], aim: [0, 1.08, 0], lens: 2.41, width: 4.13 } },

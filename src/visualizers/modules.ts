@@ -4,11 +4,11 @@
  */
 import type { VisualizerModule } from './runtime/types';
 
-const modules = import.meta.glob<VisualizerModule>('./impl/*.{ts,tsx}');
+const modules = import.meta.glob<VisualizerModule>('./impl/*.ts');
 
 /** Load the renderer module of a registry entry. */
 export function loadVisualizer(entry: { module: string }): Promise<VisualizerModule> {
-  const load = modules[`./impl/${entry.module}.ts`] ?? modules[`./impl/${entry.module}.tsx`];
+  const load = modules[`./impl/${entry.module}.ts`];
   if (!load) return Promise.reject(new Error(`missing visualizer module ./impl/${entry.module}`));
   return load();
 }

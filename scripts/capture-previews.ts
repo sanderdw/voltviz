@@ -28,6 +28,7 @@ const LONG_WARMUP_MS: Record<string, number> = { sheetmusic: 6500, fireworksshow
 // minimal sensitivity keeps the capture recognizable.
 const CAPTURE_PARAMS: Record<string, string> = {
   nixieclock: '&shot=slant&figure=clock&time=123456&look=midnight&scale=1.1',
+  ferrofluid: '&shot=front&figure=crown&look=ink&scale=1.25',
   backlitvu: '&shot=pair&look=amber&sensitivity=1.8&speed=0.15',
   splitflap: '&shot=left&figure=rings&look=neon',
   inkmarbling: '&shot=sheet&look=ebru',

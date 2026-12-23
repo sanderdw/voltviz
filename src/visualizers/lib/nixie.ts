@@ -5,7 +5,8 @@
  * glow stay the same and every design costs about as much as the time of day.
  */
 import type { AudioFrame } from '../../audio/types';
-import { clamp, mix, type Score } from './kinetic/score';
+import { BandLevels } from './bandLevels';
+import { clamp, type Score } from './kinetic/score';
 import type { V3 } from './mesh';
 import { FS_IO } from './webgl2';
 
@@ -17,10 +18,9 @@ export const isDesign = (name: string | null): name is Design => (DESIGNS as rea
 /** Fillings of a tube: the light of the metal, of its sheath and of the vapour. */
 export const GASES: readonly (readonly [V3, V3, V3])[] = [
   [[1, 0.31, 0.065], [1, 0.135, 0.013], [0.20, 0.16, 1]],  // neon with a drop of mercury
-  [[0.45, 1, 0.50], [0.04, 0.95, 0.26], [0.10, 0.90, 0.70]], // the green phosphor of a magic eye
   [[0.80, 0.62, 1], [0.40, 0.14, 1], [0.20, 0.30, 1]],     // argon
 ];
-const GAS: Partial<Record<Design, number>> = { eye: 1, plasma: 2 };
+const GAS: Partial<Record<Design, number>> = { plasma: 1 };
 export const gasOf = (mode: number) => GAS[DESIGNS[mode]] ?? 0;
 
 /** Designs that need the whole row in the picture. */
@@ -128,28 +128,6 @@ export const DATA_W = 256, DATA_H = 6;
 const enum Row { Wave, Bars, Peaks, Eyes, Bolts, Pulses }
 const PULSE_COUNT = 6;
 
-/** Levels of a number of bands, each between its own recent low and high: loud music would stay at the top. */
-class Levels {
-  readonly value: Float32Array;
-  private readonly low: Float32Array;
-  private readonly high: Float32Array;
-  constructor(size: number, private readonly fall: number) {
-    this.value = new Float32Array(size);
-    this.low = new Float32Array(size).fill(1);
-    this.high = new Float32Array(size);
-  }
-  update(s: Score, n: number, dt: number) {
-    const up = Math.exp(-dt / 5), down = Math.exp(-dt / 3), fall = Math.exp(-dt / this.fall);
-    for (let i = 0; i < n; i++) {
-      let v = 0;
-      for (let k = 0; k < 4; k++) v = Math.max(v, s.at(0.015 + (i + k / 4) / n * 0.85));
-      const high = this.high[i] = Math.max(v, mix(v, this.high[i], up)), low = this.low[i] = Math.min(v, mix(v, this.low[i], down));
-      const swing = clamp((v - low) / Math.max(high - low, 0.12));
-      this.value[i] = Math.max(0.62 * swing ** 1.5 * Math.min(1, high * 1.4) + 0.36 * v ** 2.2, this.value[i] * fall);
-    }
-  }
-}
-
 /** Fills the data texture and the clocks of the designs. */
 export class Shapes {
   readonly data = new Float32Array(DATA_W * DATA_H);
@@ -163,9 +141,9 @@ export class Shapes {
   private lead = 0;
   /** Seconds since a kick. */
   private quiet = 0;
-  private readonly bars = new Levels(24, 0.10);
-  private readonly tubes = new Levels(6, 0.16);
-  private readonly bolts = new Levels(18, 0.10);
+  private readonly bars = new BandLevels(24, 0.10);
+  private readonly tubes = new BandLevels(6, 0.16);
+  private readonly bolts = new BandLevels(18, 0.10);
   private readonly pulses = Array.from({ length: PULSE_COUNT }, () => ({ age: 9, power: 0 }));
   private readonly raw = new Float32Array(DATA_W);
 
@@ -296,7 +274,7 @@ void main() {
     for (float y = -1.7; y < 2.0; y += 1.7) metal = min(metal, seg(q, vec2(-1.12, y), vec2(1.12, y)));
   } else if (mode == 3) { // eye: the shadow closes with the level
     float r = length(q), a = abs(atan(q.x, -q.y)), open = mix(1.75, 0.02, data(ci, ${Row.Eyes}));
-    burn(max(max(r - 0.98, 0.33 - r), r * sin(clamp(open - a, -1.57, 1.57))), (0.15 + 0.17 * smoothstep(0.98, 0.35, r)) * (0.80 + 0.40 * vnoise(vec2(atan(q.x, q.y) * 16.0, 3.0))));
+    burn(max(max(r - 0.98, 0.33 - r), r * sin(clamp(open - a, -1.57, 1.57))), (0.22 + 0.34 * smoothstep(0.98, 0.30, r)) * (0.80 + 0.40 * vnoise(vec2(atan(q.x, q.y) * 16.0, 3.0))));
     metal = min(abs(r - 1.05), max(r - 0.27, 0.0));
   } else if (mode == 4) { // plasma: three bolts between two balls
     float v = (q.y + 1.72) / 3.44;

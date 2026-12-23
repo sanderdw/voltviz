@@ -5,10 +5,10 @@ import type { TrackMetadata } from '../../types';
  * Cover for display-only renderers. Like the Sendspin bar, these can show remote images
  * without CORS permission. Pixel-reading renderers need anonymous CORS instead.
  */
-export function coverImage(initial: TrackMetadata | null, show: (image: HTMLImageElement) => void) {
+export function coverImage(initial: TrackMetadata | null, show: (image: HTMLImageElement) => void, own?: string) {
   let artwork = initial?.artwork_url?.trim() || null;
   let artworkFailed = false;
-  let upload: string | null = null;
+  let upload: string | null = own ?? null;
   let requested: string | null = null;
   let pending: HTMLImageElement | null = null;
 
@@ -45,10 +45,6 @@ export function coverImage(initial: TrackMetadata | null, show: (image: HTMLImag
       if (next === artwork) return;
       artwork = next;
       artworkFailed = false;
-      load();
-    },
-    setImage(url: string) {
-      upload = url;
       load();
     },
     dispose: cancel,

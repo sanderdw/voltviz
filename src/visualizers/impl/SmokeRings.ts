@@ -3,7 +3,8 @@
  * &scene=hall keeps the sunlit turbine hall available as an alternate setting.
  */
 import type { VisualizerFactory } from '../runtime/types';
-import { kinetic } from '../lib/kinetic/stage';
+import { toggle } from '../lib/options';
+import { kinetic, kineticOptions } from '../lib/kinetic/stage';
 import { PROJECT } from '../lib/kinetic/light';
 import { mix, TAU } from '../lib/kinetic/score';
 import { norm, sub, type V3 } from '../lib/mesh';
@@ -170,3 +171,8 @@ const SmokeRings: VisualizerFactory = async ctx => {
   return stage(ctx);
 };
 export default SmokeRings;
+
+export const options = [
+  toggle('scene', 'Turbine hall', { value: 'hall', help: 'A sunlit hall instead of the dark stage. Colors apply to the stage.' }),
+  ...kineticOptions([]),
+];

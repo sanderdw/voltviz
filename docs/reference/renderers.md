@@ -12,7 +12,7 @@ Paths in these tables are relative to [src/visualizers](../../src/visualizers/).
 | <img src="../../src/images/previews/blobtracker.jpg" width="220" alt="Blob Tracker"> | **Blob Tracker** (`?viz=blobtracker`)<br>[`impl/BlobTracker.ts`](../../src/visualizers/impl/BlobTracker.ts), raw WebGL2 | The scene places measurements and text on planes at different depths and composites a Canvas 2D overlay as a texture. |
 | <img src="../../src/images/previews/lasershow.jpg" width="220" alt="Laser Show"> | **Laser Show** (`?viz=lasershow`)<br>[`impl/LaserShow.ts`](../../src/visualizers/impl/LaserShow.ts), three.js, one shader | A single shader measures beam width in device pixels and layers a white core, colored glow and haze. |
 | <img src="../../src/images/previews/kaleidoscope.jpg" width="220" alt="Kaleidoscope"> | **Kaleidoscope** (`?viz=kaleidoscope`)<br>[`impl/Kaleidoscope.ts`](../../src/visualizers/impl/Kaleidoscope.ts), three.js, three passes | Mirror folds meet without seams. Edges retain their pixel width and two bloom scales use different colors. |
-| <img src="../../src/images/previews/halftonepulse.jpg" width="220" alt="Halftone Pulse"> | **Halftone Pulse** (`?viz=halftonepulse`)<br>[`impl/HalftonePulse.tsx`](../../src/visualizers/impl/HalftonePulse.tsx), three.js, instanced | Instanced shapes share a texture atlas. The artwork supplies color and the composition changes every eight bars. |
+| <img src="../../src/images/previews/halftonepulse.jpg" width="220" alt="Halftone Pulse"> | **Halftone Pulse** (`?viz=halftonepulse`)<br>[`impl/HalftonePulse.ts`](../../src/visualizers/impl/HalftonePulse.ts), three.js, instanced | Instanced shapes share a texture atlas. The artwork supplies color and the composition changes every eight bars. |
 
 ### Canvas 2D
 
@@ -96,27 +96,37 @@ These scenes use the camera, quality ladder and film passes in [`lib/cinema.ts`]
 
 [**Event Horizon**](../../src/visualizers/impl/EventHorizon.ts) (`?viz=eventhorizon`) follows light around a black hole. The bent paths are calculated once into a lookup texture, so a pixel finds each crossing with the disk in a few reads. The disk is a record of the last second and a half: the spectrum enters at the inner edge and runs outwards. Kicks send gravitational waves through the picture. Looks: `gargantua`, `quasar`, `magnetar`, `absinthe`.
 
+### Ferrofluid
+
+<img src="../../src/images/previews/ferrofluid.jpg" width="240" alt="A mound of glossy black spikes in a brass dish, in front of a wall of walnut slats with a lit wave in it">
+
+[**Ferrofluid**](../../src/visualizers/impl/Ferrofluid.ts) (`?viz=ferrofluid`) is a black magnetic liquid in a brass dish. [`lib/ferrofluid.ts`](../../src/visualizers/lib/ferrofluid.ts) moves 96 spikes on springs, each drawn out by its own part of the spectrum. They are added to a small map of heights, and the logarithm of the sum melts them together. One pass follows each ray to that surface, to the next spike it mirrors and into the room. The [frame](../../src/visualizers/lib/refine.ts) around it is that of Nixie Clock: a small picture, refined over time.
+
+Kicks make the spikes jump, snares run outward through them and over the liquid, and hats pull at the edge. On a drop the magnet lets go. The liquid lies flat in the dark for a second, then shoots up and throws drops. The wave in the [wall](../../src/visualizers/lib/slatwall.ts) behind it follows 32 bands, bass in the middle.
+
+`figure` holds a formation (`crown`, `spiral`, `ring`, `star`, `tide`) and `look` the liquid (`ink`, the standard, `mercury`, `gold`, `petrol`). Add `&drop=1` to repeat the drop.
+
 ### Nixie Clock
 
-<img src="../../src/images/previews/nixieclock.jpg" width="240" alt="Six glowing nixie tubes on a black block with blue light under them, mirrored in a dark table">
+<img src="../../src/images/previews/nixieclock.jpg" width="240" alt="Six glowing nixie tubes on a black block, in front of a dark wall of walnut slats with upright strips of light">
 
-[**Nixie Clock**](../../src/visualizers/impl/NixieClock.tsx) (`?viz=nixieclock`) shows the time of day, with 12 or 24 hours as the browser's language prefers. One pass follows each ray through the glass, the honeycomb anode, ten stacked numerals and the discs that hold them, and once more from the table. The temporal pass in [`lib/film.ts`](../../src/visualizers/lib/film.ts) refines a smaller picture to the full size. Tall screens show hours and minutes.
+[**Nixie Clock**](../../src/visualizers/impl/NixieClock.ts) (`?viz=nixieclock`) shows the time of day, with 12 or 24 hours as the browser's language prefers. One pass follows each ray through the glass, the honeycomb anode, ten stacked numerals and the discs that hold them, and once more from the table. The temporal pass in [`lib/film.ts`](../../src/visualizers/lib/film.ts) refines a smaller picture to the full size. Tall screens show hours and minutes.
 
-Each tube burns on its own band of the spectrum. Kicks surge through all tubes, and snares light the mercury vapour blue.
+Each tube burns on its own band of the spectrum. Kicks surge through all tubes, and snares light the mercury vapour blue. Behind the clock, out of focus, stands a [wall of walnut slats](../../src/visualizers/lib/slatwall.ts). Five upright strips of light in it follow five parts of the spectrum and go out for a second on a drop.
 
-Between two looks at the time the tubes show two other designs, each for 9 to 18 seconds. A drop brings a loud one at once. [`lib/nixie.ts`](../../src/visualizers/lib/nixie.ts) draws them once per frame as distances into a picture with a cell per tube, and the clock's shader reads that like a numeral. Hold one with the menu at the top right or with `figure`:
+Between two looks at the time the tubes show two other designs, each for 9 to 18 seconds. A drop brings a loud one at once. [`lib/nixie.ts`](../../src/visualizers/lib/nixie.ts) draws them once per frame as distances into a picture with a cell per tube, and the clock's shader reads that like a numeral. Hold one with `figure`:
 
 | `figure` | The tubes show |
 | --- | --- |
 | `clock` | The time. `time=123456` holds these digits |
 | `bars` | 24 bands of the spectrum with falling peaks |
 | `scope` | The waveform, through all tubes |
-| `eye` | Green magic eyes that close with their band |
+| `eye` | Magic eyes that close with their band |
 | `plasma` | Lightning between two electrodes |
 | `letters` | Title and artist, also as soon as a new song starts. Without them, or in a script the segments cannot show, the tempo |
 | `coil` | Stacked rings; every kick runs up through them |
 
-Local files and Sendspin supply a title; the microphone and system audio do not. Add `&drop=1` to repeat the drop. The buttons beside the menu choose the look (`midnight`, the standard, `walnut` or `ivory`) and keep it in the link as `look`.
+Local files and Sendspin supply a title; the microphone and system audio do not. Add `&drop=1` to repeat the drop. Add `&look=walnut` or `&look=ivory` for another block than the standard `midnight`.
 
 ### Backlit VU
 

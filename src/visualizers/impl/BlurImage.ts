@@ -1,9 +1,9 @@
 import { coverImage } from '../lib/coverImage';
-import { imageUploadOverlay } from '../lib/imageUpload';
+import { imageUpload } from '../lib/options';
 import { mountCanvas2D } from '../lib/canvas2d';
 import type { VisualizerFactory } from '../runtime/types';
 
-const BlurImage: VisualizerFactory = ({ container, metadata: initialMetadata }) => {
+const BlurImage: VisualizerFactory = ({ container, metadata: initialMetadata, uploads }) => {
   const wrapper = document.createElement('div');
   wrapper.className = 'w-full h-full relative bg-black';
   container.appendChild(wrapper);
@@ -20,7 +20,7 @@ const BlurImage: VisualizerFactory = ({ container, metadata: initialMetadata }) 
   const offCtx2 = offCanvas2.getContext('2d')!;
 
   let image: HTMLImageElement | null = null;
-  const cover = coverImage(initialMetadata, next => { image = next; });
+  const cover = coverImage(initialMetadata, next => { image = next; }, uploads.image);
 
   let time = 0;
   let smoothedIntensity = 0;
@@ -138,10 +138,9 @@ const BlurImage: VisualizerFactory = ({ container, metadata: initialMetadata }) 
       wrapper.remove();
     },
     metadata: cover.metadata,
-    api: { setImage: cover.setImage },
   };
 };
 
 export default BlurImage;
 
-export const Overlay = imageUploadOverlay('Background');
+export const options = [imageUpload('Background image')];

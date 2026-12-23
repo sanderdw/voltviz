@@ -12,6 +12,9 @@
  * eyes, lightning, the name of the song and more. The tubes go dark one after another and come back
  * with the next one. A drop brings a loud design, a new song its title.
  *
+ * Behind the clock stands a wall of walnut slats (lib/slatwall.ts) with five strips of light in it,
+ * each on its own part of the spectrum. It stays out of focus: the tubes are what one looks at.
+ *
  * Music: every tube burns on the current of its own band, bass at the left. A kick is a surge on
  * the supply, a snare lights the mercury vapour blue and flashes the colons, hats make a tube
  * flicker. When the time returns, the tubes run through all their numerals first.
@@ -19,20 +22,17 @@
  * figure=clock|bars|scope|eye|plasma|letters|coil (stay on one design),
  * time=123456 (hold these digits), drop=1 (a drop every eight seconds).
  */
-import { ChevronDown } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { createCuts, noiseTexture, sceneBlock, setCamera } from '../lib/cinema';
-import { createFilm, filmPrograms, FilmQuality, halton, hueRotate } from '../lib/film';
+import { createCuts, noiseTexture, sceneBlock } from '../lib/cinema';
+import { hueRotate } from '../lib/film';
 import { mix, Score, smooth } from '../lib/kinetic/score';
 import type { V3 } from '../lib/mesh';
-import { announcement, CELL, DATA_H, DATA_W, DESIGN_READ, designShader, DESIGNS, GASES, gasOf, isDesign, isRead, lineOf, needsRow, Program, segments, Shapes, type Design } from '../lib/nixie';
-import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target } from '../lib/webgl2';
-import type { OverlayProps, VisualizerFactory } from '../runtime/types';
-
-/** Size of the output, and of the picture in it that the temporal pass refines. The output stays large: the fine lines need it. */
-const QUALITY = [[1, 1], [1, 0.75], [1, 0.54], [1, 0.46], [0.84, 0.48], [0.75, 0.46]] as const;
-/** Without a graphics card every ray counts: seconds per frame at the sizes above. */
-const SOFTWARE = [0.4, 0.4] as const;
+import { announcement, CELL, DATA_H, DATA_W, DESIGN_READ, designShader, GASES, gasOf, DESIGNS, isDesign, isRead, lineOf, needsRow, Program, segments, Shapes } from '../lib/nixie';
+import { createRefiner, REFINE_FIELDS, refinePrograms, type StillShot } from '../lib/refine';
+import { slatWall, WALL_FIELDS, WallLight } from '../lib/slatwall';
+import { WALNUT_FS, walnutTexture } from '../lib/walnut';
+import { createTarget, deleteTarget, FS_IO, setSampling, startGL } from '../lib/webgl2';
+import { choice } from '../lib/options';
+import type { VisualizerFactory } from '../runtime/types';
 
 // --- the clock, in centimetres. The top of the wood is y = 0 and the tubes stand in a row at z = 0.
 const DIGIT_Y = 3.55, WIRE = 0.027;
@@ -100,43 +100,11 @@ function numeralFields(): Float32Array {
   return out;
 }
 
-// --- the wood -------------------------------------------------------------------------------------
-
-/** Walnut, 28 by 14 cm, drawn once: the root of its colour, and how much the lacquer shines. */
-const WOOD_FS = FS_IO + /* glsl */ `
-float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-float vnoise(vec2 p) {
-  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
-}
-float fbm(vec2 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + 17.1; a *= 0.5; } return s; }
-void main() {
-  vec2 p = vUv * vec2(28.0, 14.0);
-  // the board is cut through the rings of the tree at a low angle: long arches and tight lines
-  float lean = fbm(p * vec2(0.045, 0.13) + 3.0), wobble = fbm(p * vec2(0.22, 1.1) + 21.0);
-  float rings = p.y * 1.5 + 9.0 * lean + 0.55 * wobble, ring = fract(rings), year = hash(vec2(floor(rings), 5.0));
-  float late = smoothstep(0.15, 0.93, ring) * smoothstep(1.0, 0.95, ring);
-  // fibres: very long, very thin, never quite straight
-  float y = p.y + 0.12 * wobble;
-  float fibre = 0.55 * vnoise(vec2(p.x * 0.55, y * 52.0)) + 0.3 * vnoise(vec2(p.x * 1.3 + 9.0, y * 105.0)) + 0.15 * vnoise(vec2(p.x * 3.1, y * 190.0));
-  float broad = fbm(vec2(p.x * 0.07, y * 0.55) + 40.0);
-  vec3 c = mix(vec3(0.120, 0.050, 0.022), vec3(0.270, 0.132, 0.062), smoothstep(0.25, 0.72, broad * 0.75 + 0.25 * year));
-  c = mix(c, vec3(0.036, 0.015, 0.008), (0.35 + 0.45 * year) * late);
-  c *= 0.40 + 1.20 * fibre;
-  // chatoyance: soft bands across the grain where the fibres lean
-  c *= 0.86 + 0.28 * fbm(p * vec2(0.8, 0.16) + 9.0);
-  // open pores: hair-thin dashes along the fibres
-  float pore = smoothstep(0.74, 0.86, vnoise(vec2(p.x * 2.6 + 50.0 * hash(vec2(floor(y * 70.0), 1.0)), y * 70.0)));
-  c *= 1.0 - 0.72 * pore * (1.0 - 0.6 * late);
-  fragColor = vec4(sqrt(c), (0.70 + 0.30 * fibre) * (1.0 - 0.5 * pore));
-}
-`;
-
 // --- the picture ----------------------------------------------------------------------------------
 
 const { glsl, offset, floats, film } = sceneBlock({
-  rres: 1, old: 1, oldR: 1, oldU: 1, oldF: 1, // the size of the picture and the last camera, for the temporal pass
-  clock: 1,  // number of tubes, half width of the wood, light of the room, light of the far lamps
+  ...REFINE_FIELDS,
+  clock: 1,  // number of tubes, half width of the wood, light of the room, free
   tube: MAX, // x, a colon?, the numeral, the one before it
   lamp: MAX, // light of both numerals, mercury vapour, the lamp below the tube
   state: MAX, // design, how far its metal is there, filling, cell in the picture of designs
@@ -144,6 +112,7 @@ const { glsl, offset, floats, film } = sceneBlock({
   cells: 6,  // for every design tube: x, design, segments of the letter, free
   play: 1,   // clock of the lightning, number of tubes, free, free
   led: 1,    // colour of the lamp below a tube, free
+  ...WALL_FIELDS,
   wood: 2,   // tint of the block and how much of its grain shows; the same for the table
 });
 const f = (x: number) => x.toFixed(4);
@@ -194,32 +163,12 @@ vec3 room(vec3 r, float soft) {
   vec3 c = vec3(0.60, 0.80, 1.0) * window * (0.8 + 0.5 * q.y) * 1.9 + vec3(1.0, 0.60, 0.30) * lamp * 0.95;
   c += mix(vec3(0.0042, 0.0032, 0.0030), vec3(0.030, 0.029, 0.032), sat(0.35 + 0.75 * r.y));
   c += vec3(0.105, 0.072, 0.046) * pow(sat(dot(r, vec3(0.42, 0.86, 0.29))), 7.0) + vec3(0.040, 0.050, 0.064) * pow(sat(dot(r, vec3(-0.58, 0.80, 0.12))), 10.0);
-  return c * u.clock.z;
+  // the strips in the wall behind the clock
+  float back = smoothstep(-0.25, -0.70, r.z), e1 = abs(r.y - 0.17) - 0.012, e2 = abs(r.y - 0.03) - 0.012;
+  return c * u.clock.z + u.strip.rgb * u.strip.w * back * (smoothstep(soft + 0.02, 0.0, e1) + smoothstep(soft + 0.02, 0.0, e2)) * 0.45 * sat(1.0 - soft * 5.0) * 0.3;
 }
 
-/** Lamps out of focus on the far side of the room, 80 cm behind the clock: x, y, size, phase. */
-const vec4 LAMPS[14] = vec4[14](
-  vec4(-74.0, 14.0, 3.4, 0.0), vec4(-58.0, 31.0, 2.6, 1.7), vec4(-46.0, 9.0, 2.2, 3.4), vec4(-37.0, 22.0, 3.8, 5.1), vec4(-27.0, 38.0, 2.4, 6.8), vec4(-15.0, 17.0, 2.9, 8.5), vec4(-6.0, 28.0, 3.5, 10.2),
-  vec4(8.0, 12.0, 2.3, 11.9), vec4(19.0, 33.0, 2.8, 13.6), vec4(27.0, 20.0, 3.9, 15.3), vec4(38.0, 41.0, 2.5, 17.0), vec4(49.0, 15.0, 3.3, 18.7), vec4(60.0, 29.0, 2.7, 20.4), vec4(76.0, 10.0, 3.1, 22.1));
-const vec3 TONES[14] = vec3[14](
-  vec3(0.0450, 0.0162, 0.0036), vec3(0.0300, 0.0150, 0.0060), vec3(0.0700, 0.0210, 0.0035), vec3(0.0350, 0.0147, 0.0042), vec3(0.0084, 0.0168, 0.0238), vec3(0.0600, 0.0204, 0.0042), vec3(0.0300, 0.0150, 0.0066),
-  vec3(0.0500, 0.0190, 0.0050), vec3(0.0380, 0.0120, 0.0024), vec3(0.0500, 0.0225, 0.0080), vec3(0.0300, 0.0102, 0.0024), vec3(0.0098, 0.0193, 0.0280), vec3(0.0500, 0.0240, 0.0100), vec3(0.0500, 0.0160, 0.0030));
-vec3 beyond(vec3 o, vec3 d) {
-  float t = (-80.0 - o.z) / min(d.z, -1e-3);
-  vec2 p = o.xy + d.xy * t, w = (p - vec2(26.0, 20.0)) * vec2(0.016, 0.022);
-  // a wall with the glow of a lamp on it
-  vec3 c = (vec3(0.0030, 0.0028, 0.0032) + vec3(0.030, 0.0125, 0.0050) * exp(-dot(w, w))) * u.clock.z;
-  for (int i = 0; i < 14; i++) {
-    vec4 l = LAMPS[i];
-    vec2 q = p - l.xy;
-    float r2 = dot(q, q);
-    if (r2 > sq(l.z + 0.6)) continue;
-    float r = sqrt(r2);
-    c += TONES[i] * smoothstep(l.z + 0.4, l.z - 0.4, r) * (0.70 + 0.30 * smoothstep(0.5 * l.z, l.z, r)) * u.clock.w * (0.85 + 0.25 * sin(u.res.w * 0.7 + l.w));
-  }
-  return c;
-}
-
+${slatWall('strips')}
 // --- the light of the tubes on everything around them ---------------------------------------------
 
 vec3 warm(vec3 p, vec3 n) {
@@ -277,7 +226,7 @@ vec2 solid(vec3 o, vec3 d, out int which) {
   which = 0;
   if (d.y < -1e-4) {
     float t = (TABLE - o.y) / d.y;
-    if (t > 1e-3 && o.z + d.z * t > -60.0) hit = vec2(t, 4.0);
+    if (t > 1e-3 && o.z + d.z * t > SLATZ) hit = vec2(t, 4.0);
   }
   vec3 inv = 1.0 / d, mid = vec3(0.0, -0.5 * BH, 0.0), h = vec3(u.clock.y, 0.5 * BH, BD);
   vec3 a = (mid - o) * inv, b = abs(inv) * h, near = a - b, far = a + b;
@@ -397,9 +346,10 @@ vec4 table(vec3 p, vec3 v, float px, float t) {
   float open = mix(0.05, 1.0, sat(gap / 4.5)) * (gap < 0.0 ? 0.2 : 1.0);
   // the block stands between the tubes and the wood right in front of it
   float seen = smoothstep(BD + 0.6, BD + 5.0, max(abs(p.z), (abs(p.x) - u.clock.y) + BD));
-  vec3 light = vec3(0.80, 0.78, 0.80) * 0.17 * u.clock.z * open + warm(p, vec3(0.0, 1.0, 0.0)) * 2.4 * seen;
+  vec3 light = vec3(0.80, 0.78, 0.80) * 0.17 * u.clock.z * open + warm(p, vec3(0.0, 1.0, 0.0)) * 2.4 * seen
+    + u.strip.rgb * strip(p.x) * 0.20 * exp((SLATZ - p.z) / 7.0);
   float fresnel = 0.05 + 0.80 * pow(1.0 - sat(-v.y), 4.0);
-  return vec4(body * light * exp(-0.0006 * p.z * p.z), fresnel * (0.55 + 0.45 * shine));
+  return vec4(body * light * exp(-0.0003 * p.z * p.z), fresnel * (0.55 + 0.45 * shine));
 }
 
 // --- the tubes -------------------------------------------------------------------------------------
@@ -766,7 +716,7 @@ void main() {
       if (u.tube[i].x < min(span.x, span.y) - R || u.tube[i].x > max(span.x, span.y) + R) continue;
       col += glass(o, d, i, hit.x, foot, fine, seen, at);
     }
-    if (depth > NONE * 0.5) depth = min(at, hit.y > 0.5 && hit.y < 3.5 ? hit.x : NONE);
+    if (depth > NONE * 0.5) depth = min(at, hit.y > 3.5 ? NONE : hit.y > 0.5 ? hit.x : wallAt(o, d));
     vec3 p = o + d * hit.x;
     float px = unit * hit.x;
     if (hit.y > 3.5) {
@@ -786,7 +736,7 @@ void main() {
       continue;
     }
     if (hit.y > 0.5) col += seen * shade(hit, which, p, d, px);
-    else if (seen > 0.0) col += seen * beyond(o, d);
+    else if (seen > 0.0) col += seen * beyond(o, d, unit * wallAt(o, d));
     sum += weight * col;
     break;
   }
@@ -802,21 +752,10 @@ const LOOKS: Record<string, Look> = {
   ivory: { led: [1, 0.3, 0.08], under: 0, wood: [1.1, 1.03, 0.92], grain: 0.12, table: [0.30, 0.22, 0.16], room: 1.25 },
 };
 
-interface Shot {
-  name: string;
-  eye: V3; aim: V3;
-  /** Width that stays in the picture. */
-  span: number;
-  /** The point that is sharp; the aim when omitted. */
-  focus?: V3;
-  aperture?: number; roll?: number; sway?: number;
-  /** Eye, aim and width for the four tubes on a tall screen. */
-  tall?: { eye: V3; aim: V3; span: number };
-}
-const SHOTS: readonly Shot[] = [
-  { name: 'front', eye: [0, 6.6, 44], aim: [0, 1.5, 0], span: 30.5, aperture: 0.02, sway: 1.6, tall: { eye: [0, 6.6, 40], aim: [0, 1.2, 0], span: 19 } },
-  { name: 'slant', eye: [-23, 7.6, 29], aim: [-0.8, 2.2, 0], span: 28.5, focus: [-5, 3.4, 0.6], aperture: 0.05, roll: -0.01, sway: 1.4, tall: { eye: [-15, 7.6, 25], aim: [-0.3, 2.2, 0], span: 18.6 } },
-  { name: 'low', eye: [11, -1.0, 34], aim: [0.6, 2.4, 0], span: 28, focus: [2, 3.4, 0.6], aperture: 0.03, sway: 1.2, tall: { eye: [8, -1, 26], aim: [0.2, 2.4, 0], span: 18.6 } },
+const SHOTS: readonly StillShot[] = [
+  { name: 'front', eye: [0, 6.6, 44], aim: [0, 1.5, 0], span: 30.5, aperture: 0.055, sway: 1.6, tall: { eye: [0, 6.6, 40], aim: [0, 1.2, 0], span: 19 } },
+  { name: 'slant', eye: [-23, 7.6, 29], aim: [-0.8, 2.2, 0], span: 28.5, focus: [-5, 3.4, 0.6], aperture: 0.06, roll: -0.01, sway: 1.4, tall: { eye: [-15, 7.6, 25], aim: [-0.3, 2.2, 0], span: 18.6 } },
+  { name: 'low', eye: [11, -1.0, 34], aim: [0.6, 2.4, 0], span: 28, focus: [2, 3.4, 0.6], aperture: 0.055, sway: 1.2, tall: { eye: [8, -1, 26], aim: [0.2, 2.4, 0], span: 18.6 } },
   { name: 'along', eye: [25, 5.2, 15.5], aim: [6.2, 3.0, 0], span: 13.5, focus: [10.4, 3.5, 0.6], aperture: 0.06, sway: 0.7, tall: { eye: [18, 5.2, 14], aim: [3.4, 3.0, 0], span: 10 } },
   { name: 'macro', eye: [-3.5, 4.3, 19], aim: [0, 3.35, 0], span: 9.8, focus: [0, 3.5, 0.5], aperture: 0.05, sway: 0.8, tall: { eye: [-2.5, 4.3, 19], aim: [2.58, 3.3, 0], span: 5.2 } },
   { name: 'high', eye: [9, 19, 30], aim: [0, 1.6, 0], span: 30, focus: [1, 3.4, 0.6], aperture: 0.045, roll: 0.012, sway: 1.5, tall: { eye: [6, 15, 24], aim: [0, 1.6, 0], span: 18 } },
@@ -860,58 +799,7 @@ class Cathodes {
   }
 }
 
-type ClockApi = { setLook(name: string): void; hold(design: Design | null): void };
 const LOOK_NAMES = Object.keys(LOOKS);
-
-const query = (name: string) => new URLSearchParams(window.location.search).get(name);
-/** The choice stays in the address. */
-function remember(name: string, value: string | null) {
-  const url = new URL(window.location.href);
-  if (value) url.searchParams.set(name, value); else url.searchParams.delete(name);
-  window.history.replaceState(null, '', url);
-}
-
-/** What the tubes show, and the material of the clock. */
-export function Overlay({ api }: OverlayProps) {
-  const [look, setLook] = useState(() => { const name = query('look') ?? ''; return LOOK_NAMES.includes(name) ? name : LOOK_NAMES[0]; });
-  const [design, setDesign] = useState<Design | null>(() => { const name = query('figure'); return isDesign(name) ? name : null; });
-  const clock = api as ClockApi | null;
-  useEffect(() => { clock?.setLook(look); }, [clock, look]);
-  useEffect(() => { clock?.hold(design); }, [clock, design]);
-  const option = 'bg-gray-900 text-white';
-  return (
-    // at the top: the player covers the bottom
-    <div className="absolute top-4 right-4 left-4 z-20 flex flex-wrap justify-end gap-2 pointer-events-none">
-      <div className="relative pointer-events-auto">
-        <select
-          aria-label="What the tubes show"
-          value={design ?? ''}
-          onChange={e => { const next = isDesign(e.target.value) ? e.target.value : null; setDesign(next); remember('figure', next); }}
-          style={{ colorScheme: 'dark' }}
-          className="h-full min-h-11 appearance-none pl-4 pr-9 bg-black/50 backdrop-blur-sm border border-white/20 rounded-full text-sm text-white capitalize cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-white/60"
-        >
-          <option value="" className={option}>Tubes: Auto</option>
-          {DESIGNS.map(name => <option key={name} value={name} className={option}>{name[0].toUpperCase() + name.slice(1)}</option>)}
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/70" />
-      </div>
-      <div role="group" aria-label="Look of the clock" className="pointer-events-auto flex gap-1 p-1 bg-black/50 backdrop-blur-sm border border-white/20 rounded-full">
-        {LOOK_NAMES.map(name => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={look === name}
-            onClick={() => { setLook(name); remember('look', name); }}
-            className={`px-4 py-2 rounded-full text-sm capitalize cursor-pointer transition-colors ${look === name ? 'bg-white/25 text-white' : 'text-white/70 hover:bg-white/10 hover:text-white'}`}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 /** What stands in one tube; it goes dark before the next design comes. */
 class Filling {
   mode = 0;
@@ -926,10 +814,11 @@ class Filling {
 }
 
 const NixieClock: VisualizerFactory = async ({ container }) => {
+  const params = new URLSearchParams(window.location.search);
   const app = await startGL(container, 'nixieclock', {
     ...film,
-    taa: filmPrograms(`const float NEAR = 1.0, FAR = 200.0;\n${glsl}`).taa,
-    wood: { fs: WOOD_FS },
+    ...refinePrograms(glsl),
+    wood: { fs: WALNUT_FS },
     clock: { fs: CLOCK_FS, textures: ['fieldT', 'woodT', 'noiseT', 'designT'] },
     design: { fs: designShader(glsl), textures: ['dataT'] },
   }, floats);
@@ -943,21 +832,7 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, CELL_W * 10, CELL_H, 0, gl.RED, gl.FLOAT, numeralFields());
   setSampling(gl, 'linear');
 
-  // the wood is drawn once and then read with mipmaps
-  const woodT = gl.createTexture()!, woodF = gl.createFramebuffer()!;
-  gl.bindTexture(gl.TEXTURE_2D, woodT);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 2048, 1024, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, woodF);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, woodT, 0);
-  passes.draw({ tex: woodT, fbo: woodF, w: 2048, h: 1024 }, prog.wood);
-  gl.deleteFramebuffer(woodF);
-  gl.bindTexture(gl.TEXTURE_2D, woodT);
-  gl.generateMipmap(gl.TEXTURE_2D);
-  setSampling(gl, 'trilinear');
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
-  const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-  if (aniso) gl.texParameteri(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+  const woodT = walnutTexture(gl, passes, prog.wood);
 
   // --- the designs
   const designs = createTarget(gl, 6 * CELL.w, CELL.h, 'rgba16f');
@@ -966,33 +841,12 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, DATA_W, DATA_H, 0, gl.RED, gl.FLOAT, shapes.data);
   setSampling(gl, 'linear');
 
-  // --- targets
-  const quality = new FilmQuality(QUALITY.length);
-  const info = gl.getExtension('WEBGL_debug_renderer_info');
-  const software = /swiftshader|llvmpipe|basic render/i.test(String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)));
-  let size: [number, number, number] = [1, 1, 1];
-  let lens: ReturnType<typeof createFilm> | undefined;
-  let main!: Target, history: Target[] = [];
-  let frame = 0, valid = false;
-  function release() {
-    lens?.dispose();
-    for (const t of [main, ...history]) if (t) deleteTarget(gl, t);
-  }
-  function build() {
-    release();
-    const [output, render] = software ? SOFTWARE : QUALITY[quality.index], [width, height, dpr] = size;
-    const s = Math.min(dpr, Math.sqrt(1920 * 1080 / Math.max(1, width * height))) * output;
-    const w = canvas.width = Math.max(2, Math.round(width * s)), h = canvas.height = Math.max(2, Math.round(height * s));
-    main = createTarget(gl, Math.ceil(w * render), Math.ceil(h * render), 'rgba16f');
-    history = [0, 1].map(() => createTarget(gl, w, h, 'rgba16f'));
-    lens = createFilm(gl, passes, prog, w, h);
-    valid = false;
-  }
+  const refiner = createRefiner(gl, canvas, passes, prog, U, offset);
 
   // --- the show
-  const params = new URLSearchParams(window.location.search);
+  const wall = new WallLight('strips');
   const cuts = createCuts(SHOTS, params, { beats: 32, seconds: 18, drop: ['front', 'slant', 'macro'] });
-  let look = LOOKS[params.get('look') ?? ''] ?? LOOKS[LOOK_NAMES[0]];
+  const look = LOOKS[params.get('look') ?? ''] ?? LOOKS[LOOK_NAMES[0]];
   const figure = params.get('figure'), repeatDrop = params.get('drop') === '1';
   const program = new Program(), fillings = Array.from({ length: 6 }, () => new Filling());
   program.held = isDesign(figure) ? figure : null;
@@ -1001,7 +855,7 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
   const score = new Score();
   const cathodes = Array.from({ length: 6 }, () => new Cathodes());
   const current = new Float32Array(6), flicker = new Float32Array(6);
-  let sweep = Math.random() * 100, vapour = 0, minute = -1, shown: Shot | null = null;
+  let vapour = 0, minute = -1, shown: StillShot | null = null;
   /** All tubes run through their numerals and stop one after another. */
   const run = (seconds: number, apart: number) => cathodes.forEach((c, i) => { c.run = seconds + i * apart; });
   run(0.7, 0.16);
@@ -1010,17 +864,13 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
 
   return app.instance({
     camera: cuts.views,
-    api: {
-      setLook(name: string) { look = LOOKS[name] ?? look; },
-      hold(design: Design | null) { program.held = design; },
-    },
-    resize(w, h, dpr) { size = [w, h, dpr]; build(); },
+    resize: refiner.resize,
 
     frame({ audio, settings, metadata, dt, time }) {
       const s = score;
-      if (time > 1.5 && quality.update(dt)) build();
+      refiner.adapt(dt, time);
       s.update(audio, dt, settings.sensitivity, settings.speed, repeatDrop);
-      const aspect = canvas.width / canvas.height, tall = aspect < 0.95, clock = tall ? TALL : WIDE;
+      const clock = refiner.tall ? TALL : WIDE;
       const row = clock.tubes.filter(t => !t.colon), count = row.length;
 
       // --- what the tubes show
@@ -1054,7 +904,7 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
       const shot = narrow ? SHOTS[0] : cuts.shot, cut = shot !== shown;
       shown = shot;
       vapour = Math.max(s.snap * 1.6, vapour * after(0.2));
-      const surge = 0.95 * s.kick + 0.35 * s.pulse;
+      const surge = 1.15 * s.kick + 0.35 * s.pulse;
 
       // --- the tubes that fit on the screen
       const line = lineOf(text, count, shapes.steps);
@@ -1086,33 +936,17 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
         set('lamp', light * k * on(c.digit), c.last === c.digit ? 0 : light * (1 - k) * on(c.last), 0.12 + vapour, under, i);
         at++;
       });
-      set('clock', clock.tubes.length, clock.half, look.room, 0.75 + 0.5 * s.high + 0.7 * s.pulse);
-
-      // --- the camera
-      sweep += s.step * (0.17 + 0.1 * s.level);
-      const view = tall && shot.tall ? shot.tall : shot, sway = shot.sway ?? 0;
-      const eye: V3 = [view.eye[0] + sway * Math.sin(sweep), view.eye[1] + 0.3 * sway * Math.sin(sweep * 0.71 + 1), view.eye[2]];
-      eye[1] = Math.max(eye[1], -1.6);
-      const aim = view.aim, far = Math.hypot(eye[0] - aim[0], eye[1] - aim[1], eye[2] - aim[2]);
-      const zoom = settings.scale < 1 ? settings.scale : 1 + (settings.scale - 1) * 0.6;
-      const focal = 2 * far * Math.min(aspect / view.span, 1 / Math.min(view.span * 0.62, 13)) * zoom;
-      U.copyWithin(offset.old, offset.cam, offset.cam + 16);
-      setCamera(U, offset, { eye, aim, focal, roll: (shot.roll ?? 0) + 0.004 * Math.sin(sweep * 0.6) });
-      const sharp = tall ? aim : shot.focus ?? aim, F = offset.camF;
-      const focus = (sharp[0] - eye[0]) * U[F] + (sharp[1] - eye[1]) * U[F + 1] + (sharp[2] - eye[2]) * U[F + 2];
-
-      // --- colours and film
-      const tone = (c: V3) => hueRotate(c, settings.hueShift), j = frame % 16 + 1;
-      set('res', canvas.width, canvas.height, aspect, time % 1000);
-      set('rres', main.w, main.h, 1 / main.w, 1 / main.h);
-      set('jit', (2 * halton(j, 2) - 1) / main.w, (2 * halton(j, 3) - 1) / main.h, valid && !cut ? 1 : 0, time % 61);
+      // --- the camera, colours and film
+      refiner.shoot(shot, cut, { step: s.step * (0.17 + 0.1 * s.level), time, scale: settings.scale, tallest: 13, lowest: -1.6 });
+      const tone = (c: V3) => hueRotate(c, settings.hueShift);
       set('colA', 1, 1, 1, 1.5);
       set('colB', 1, 1, 1, 0.045);
-      set('lens', focus, shot.aperture ?? 0, 0.012, 0.03);
       set('fx', 0, 0, 1, 0);
       GASES.flat().forEach((c, i) => U.set([...tone(c), 1], offset.neon + i * 4));
       set('play', shapes.churn, count, 0, 0);
       U.set([...tone(look.led), 1], offset.led);
+      wall.update(s, dt, U, offset, { room: look.room, tint: look.table.map(x => x * 6) as V3, tone });
+      set('clock', clock.tubes.length, clock.half, look.room, 0);
       U.set([...look.wood, look.grain], offset.wood);
       U.set([...look.table, 0.8], offset.wood + 4);
       ubo.upload();
@@ -1121,16 +955,11 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
         gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, DATA_W, DATA_H, gl.RED, gl.FLOAT, shapes.data);
         passes.draw(designs, prog.design, [dataT]);
       }
-      passes.draw(main, prog.clock, [fieldT, woodT, noise, designs.tex]);
-      const image = history[frame & 1];
-      passes.draw(image, prog.taa, [main.tex, history[1 - (frame & 1)].tex]);
-      lens!.render(image, !!shot.aperture);
-      frame++;
-      valid = true;
+      refiner.draw(prog.clock, [fieldT, woodT, noise, designs.tex]);
     },
 
     dispose() {
-      release();
+      refiner.dispose();
       deleteTarget(gl, designs);
       gl.deleteTexture(dataT);
       gl.deleteTexture(fieldT);
@@ -1141,3 +970,8 @@ const NixieClock: VisualizerFactory = async ({ container }) => {
 };
 
 export default NixieClock;
+
+export const options = [
+  choice('look', 'Look', LOOK_NAMES, { standard: LOOK_NAMES[0] }),
+  choice('figure', 'Tubes', DESIGNS, { help: 'Auto shows the time and changes to the other designs with the music.' }),
+];

@@ -1,15 +1,11 @@
-import { useEffect, useState } from 'react';
-import type { ChangeEvent } from 'react';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { AfterimagePass } from 'three/examples/jsm/postprocessing/AfterimagePass.js';
-import { ImagePlus, Eye, EyeOff } from 'lucide-react';
 import dummyCover from '../../../images/dummycover.jpg';
+import { imageUpload } from '../lib/options';
 import { createRenderer, disposeRenderer } from '../lib/three';
-import type { OverlayProps, VisualizerFactory } from '../runtime/types';
-
-type ParticlesStreamApi = { setImage(url: string): void };
+import type { VisualizerFactory } from '../runtime/types';
 
 // Hardcoded constants (formerly the lil-gui `params` from the source demo).
 const BLUR_AMOUNT = 0.86;        // AfterimagePass damp
@@ -25,7 +21,7 @@ const PARTICLE_BRIGHTNESS = 1.0;
 const FADE_START_DISTANCE = -902;
 const BASS_SPEED_BOOST = 4.0;    // K: how strongly bass accelerates the fly-through
 
-const ParticlesStream: VisualizerFactory = ({ container, width, height, dpr, metadata }) => {
+const ParticlesStream: VisualizerFactory = ({ container, width, height, dpr, metadata, uploads }) => {
   // --- Three.js setup ---
   const scene = new THREE.Scene();
   let viewW = width || 1;
@@ -308,7 +304,7 @@ const ParticlesStream: VisualizerFactory = ({ container, width, height, dpr, met
   }
 
   // --- Image source: uploaded > Sendspin artwork > bundled dummy cover ---
-  let uploadedImage: string | null = null;
+  let uploadedImage: string | null = uploads.image ?? null;
   let artworkUrl: string | null = metadata?.artwork_url ?? null;
   let failedArtworkUrl: string | null = null;
   let currentSrc: string | null = null;
@@ -469,49 +465,9 @@ const ParticlesStream: VisualizerFactory = ({ container, width, height, dpr, met
       composer.dispose();
       disposeRenderer(renderer);
     },
-    api: {
-      setImage(url: string) {
-        uploadedImage = url;
-        loadImage();
-      },
-    },
   };
 };
 
 export default ParticlesStream;
 
-export function Overlay({ api }: OverlayProps) {
-  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
-  const [showUI, setShowUI] = useState(false); // collapsed to the eye toggle until opened
-
-  useEffect(() => {
-    if (uploadedImage) (api as ParticlesStreamApi | null)?.setImage(uploadedImage);
-  }, [api, uploadedImage]);
-
-  const handleUpload = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => setUploadedImage(event.target?.result as string);
-    reader.readAsDataURL(file);
-  };
-
-  return (
-    <div className="absolute bottom-6 right-6 flex items-center gap-3 z-20">
-      {showUI && (
-        <label className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-sm text-white cursor-pointer transition-colors">
-          <ImagePlus className="w-4 h-4" />
-          {uploadedImage ? 'Change Image' : 'Upload Image'}
-          <input type="file" accept="image/*" className="hidden" onChange={handleUpload} />
-        </label>
-      )}
-      <button
-        onClick={() => setShowUI(!showUI)}
-        className="p-2 bg-white/10 hover:bg-white/20 border border-white/20 rounded-full text-white transition-colors cursor-pointer"
-        title={showUI ? 'Hide UI' : 'Show UI'}
-      >
-        {showUI ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-      </button>
-    </div>
-  );
-}
+export const options = [imageUpload('Image')];

@@ -27,6 +27,7 @@ import {
   startGL,
   type Target,
 } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -2705,3 +2706,9 @@ const CyberCity: VisualizerFactory = async ({ container }) => {
 };
 
 export default CyberCity;
+
+export const options = [
+  choice('look', 'Look', LOOKS.map(x => x.name)),
+  choice('rain', 'Rain', [['0', 'Dry'], ['0.5', 'Light'], ['1', 'Normal'], ['2', 'Heavy']], { standard: '1' }),
+  choice('scan', 'Scan line', [['0', 'Street'], ['0.5', 'Halfway up'], ['1', 'Rooftops']], { help: 'Auto sweeps the scan up the buildings. A height keeps it there.' }),
+];

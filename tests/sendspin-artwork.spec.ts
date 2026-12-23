@@ -36,7 +36,6 @@ for (const id of ['blurimage', 'backgroundimagesendspin', 'vinylsendspin', 'glit
       metadata: { title: k, artwork_url: `http://ma.local:8095/imageproxy/${k.repeat(64)}?size=512` },
     }), key);
 
-    await page.getByRole('button', { name: 'Show UI' }).click();
     await page.waitForFunction(() => '__voltvizSendspin' in window);
     await page.evaluate(() => (window as any).__voltvizSendspin.inject({ ma: {} }));
     await track('a');
@@ -58,13 +57,17 @@ for (const id of ['blurimage', 'backgroundimagesendspin', 'vinylsendspin', 'glit
       await expect.poll(drawn).toContain('dummycover.jpg');
     }
 
-    await page.locator('input[type=file]').setInputFiles({
+    // The picture is chosen in the Settings panel, and shown by a fresh copy of the visualizer
+    const drawnNow = () => page.locator(`[data-viz="${id}"]`).last().evaluate(el => el.querySelector('img')?.src ?? (window as any).lastDrawn ?? '');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByTestId('viz-own-settings').locator('input[type=file]').setInputFiles({
       name: 'green.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(cover('green')),
     });
-    await expect.poll(drawn).toContain('data:image/svg+xml');
+    await expect.poll(drawnNow).toContain('data:image/svg+xml');
+    await expect(page.getByTestId('viz-layer')).toHaveCount(1);
     await track('c');
     await expect(page.getByTestId('sendspin-track')).toContainText('c');
-    expect(await drawn()).toContain('data:image/svg+xml');
+    expect(await drawnNow()).toContain('data:image/svg+xml');
   });
 }
 

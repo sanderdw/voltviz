@@ -22,6 +22,7 @@ import { beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import {
   createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target, uploadCanvas,
 } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 // ---------------------------------------------------------------------------------------------
@@ -1060,3 +1061,10 @@ const Oscilloscope: VisualizerFactory = async ({ container }) => {
 };
 
 export default Oscilloscope;
+
+export const options = [
+  choice('mode', 'Display', [['yt', 'Waveform'], ['xy', 'Left against right'], ['vector', 'Shapes'], ['dots', 'Dots'], ['sparks', 'Sparks'], ['polar', 'Circle']]),
+  choice('variant', 'Signal', [['bass', 'Waveform: bass'], ['full', 'Waveform: everything'], ['dual', 'Waveform: bass and everything'], ['stereo', 'Waveform: left and right'], ['ms', 'Left against right: upright'], ['phase', 'Left against right: phase']], { help: 'Applies to the Waveform and Left against right displays.' }),
+  choice('shape', 'Shape', shapes().map(x => x.name), { help: 'Applies to the Shapes display.' }),
+  choice('phosphor', 'Phosphor', PHOSPHORS.map(x => [x.name, x.name.toUpperCase()])),
+];

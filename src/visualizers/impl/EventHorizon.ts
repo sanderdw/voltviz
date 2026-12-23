@@ -22,6 +22,7 @@ import { hueRotate } from '../lib/film';
 import { Score, smooth, TAU } from '../lib/kinetic/score';
 import type { V3 } from '../lib/mesh';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 /** The path texture: launch angle × travelled angle, up to one and a half turns. */
@@ -488,3 +489,7 @@ const EventHorizon: VisualizerFactory = async ({ container }) => {
 };
 
 export default EventHorizon;
+
+export const options = [
+  choice('look', 'Look', Object.keys(LOOKS)),
+];

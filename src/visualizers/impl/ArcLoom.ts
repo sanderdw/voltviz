@@ -4,7 +4,7 @@
  * snares twist the waist and a drop draws all the threads through a single bright knot.
  */
 import type { V3 } from '../lib/mesh';
-import { Part, kinetic } from '../lib/kinetic/stage';
+import { Part, kinetic, kineticOptions } from '../lib/kinetic/stage';
 import { clamp, mix, smooth, TAU } from '../lib/kinetic/score';
 
 const THREADS = 96, STEPS = 80, GROUP = THREADS / 3;
@@ -49,6 +49,9 @@ function fray() {
   return noise;
 }
 
+const FIGURES = ['braid', 'fan', 'trace'];
+export const options = kineticOptions(FIGURES);
+
 export default kinetic('arcloom', () => {
   const comb = makeComb(), fuzz = fray();
   // All 96 threads pass through the same cross-sections. Sample the sound and the changing
@@ -63,7 +66,7 @@ export default kinetic('arcloom', () => {
   const sparks: { p: V3; v: V3; life: number; t: number }[] = [];
   return {
     look: 'aurora',
-    figures: ['braid', 'fan', 'trace'],
+    figures: FIGURES,
     shots: [
       { name: 'stage', eye: [3.4, 4.2, 11.6], aim: [0.26, 2.08, 0], lens: 2.94, width: 5.44,
         portrait: { eye: [6.8, 11.8, 0.58], aim: [0.98, 2.4, 0], lens: 1.78, width: 3.1, arc: 0.1 } },

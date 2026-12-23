@@ -23,6 +23,7 @@ import type { AudioFrame } from '../../audio/types';
 import { avg, beatHit, beatStrength, STRONG_BEAT } from '../lib/audio';
 import { createCamera, pickDropShot } from '../lib/shots';
 import { createTarget, deleteTarget, FS_IO, setSampling, startGL, type Target, type TargetFormat } from '../lib/webgl2';
+import { choice } from '../lib/options';
 import type { VisualizerFactory } from '../runtime/types';
 
 type V3 = [number, number, number];
@@ -1082,3 +1083,8 @@ const Caustics: VisualizerFactory = async ({ container }) => {
 };
 
 export default Caustics;
+
+export const options = [
+  choice('figure', 'Figure', FIGURES.map(x => x.name)),
+  choice('look', 'Look', LOOKS.map(x => x.name)),
+];

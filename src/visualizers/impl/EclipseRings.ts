@@ -5,7 +5,7 @@
  * Their projected positions on each ring drive the running lights and their reflected images.
  */
 import type { V3 } from '../lib/mesh';
-import { Part, kinetic } from '../lib/kinetic/stage';
+import { Part, kinetic, kineticOptions } from '../lib/kinetic/stage';
 import { clamp, mix, smooth, Springs, TAU } from '../lib/kinetic/score';
 
 const RINGS = 5, LINKS = 112;
@@ -104,6 +104,9 @@ vec3 shade(vec3 n, vec3 v) {
 }
 `;
 
+const FIGURES = ['orbit', 'fan', 'saturn'];
+export const options = kineticOptions(FIGURES);
+
 export default kinetic('eclipserings', () => {
   const ring = hoops(), globe = new Part(1);
   globe.mesh.sphere([0, 0, 0], 1, 84, 3);
@@ -111,7 +114,7 @@ export default kinetic('eclipserings', () => {
   let first = true, stack = 0, fan = 0, roll = 0, orbit = 2.05, sweep = -0.28;
   return {
     look: 'gold',
-    figures: ['orbit', 'fan', 'saturn'],
+    figures: FIGURES,
     shots: [
       { name: 'stage', eye: [1.82, 4.65, 12.26], aim: [0, 3.05, 0], lens: 2.87, width: 3.72, arc: 0.21 },
       { name: 'rim', eye: [-4.6, 2.42, 4.21], aim: [0, 3.47, 0], lens: 3.23, width: 1.77, aperture: 0.016 },

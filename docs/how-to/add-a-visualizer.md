@@ -20,7 +20,8 @@ Start the dev server and open [the example ID](http://localhost:3000/?viz=orbits
 
 - Keep per-instance state inside the factory closure. The [runtime contract](../../src/visualizers/runtime/types.ts) supports synchronous and asynchronous setup. Add the canvas inside the provided container.
 - Implement `resize`, `frame` and `dispose`. The host supplies CSS dimensions, pixel ratio, current settings, metadata and the shared audio frame. It owns resize events, the animation loop and the audio context.
-- Use the optional metadata callback for track changes. For uploads, expose methods through `api` and export an overlay from a TSX module.
+- Use the optional metadata callback for track changes.
+- Export `options` for the settings people can change, built with [`lib/options.ts`](../../src/visualizers/lib/options.ts). They appear at the top of the Settings panel. A change mounts the module anew: read choices and switches from the URL and files from `uploads` in the mount context. Draw no controls over the picture.
 - Apply sensitivity once to amplitudes, speed to the rate of motion, scale to the main element and hue shift to the palette. Keep existing FFT size and smoothing when preserving a visualizer's look.
 - Release custom textures, framebuffers, listeners and DOM nodes in `dispose`. Switch away and back to verify a second instance starts cleanly.
 

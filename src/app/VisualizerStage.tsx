@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ComponentType } from 'react';
 import { visualizers, type VisualizerType } from '../visualizers/registry';
 import { loadVisualizer } from '../visualizers/modules';
 import type { TrackMetadata, VisualizerSettings } from '../types';
 import type { VisualizerHost, LayerHandle } from '../visualizers/runtime/VisualizerHost';
-import type { CameraControl, OverlayProps, VisualizerModule } from '../visualizers/runtime/types';
+import type { CameraControl, Uploads, VisualizerModule, VisualizerOption } from '../visualizers/runtime/types';
 
 // New layers warm up invisibly for WARMUP_MS (first frames, shader compile)
 // before the FADE_MS opacity transition starts. FADE_MS must match duration-700.
@@ -24,37 +23,34 @@ interface LayerProps {
   host: VisualizerHost;
   settings: VisualizerSettings;
   metadata: TrackMetadata | null;
-  /** False while the app UI is hidden: the overlay's controls are hidden with it. */
-  showControls: boolean;
+  uploads: Uploads | undefined;
   shot: string | null;
-  onReady: (views: readonly string[]) => void;
+  onReady: (views: readonly string[], options: readonly VisualizerOption[]) => void;
   /** The module failed to load or start: nothing to show. */
   onFailed: () => void;
 }
 
-/** One visualizer layer: loads the module, mounts it through the host, renders its overlay. */
-function VisualizerLayer({ id, host, settings, metadata, shot, showControls, onReady, onFailed }: LayerProps) {
+/** One visualizer layer: loads the module and mounts it through the host. */
+function VisualizerLayer({ id, host, settings, metadata, uploads, shot, onReady, onFailed }: LayerProps) {
   const ref = useRef<HTMLDivElement>(null);
   const handleRef = useRef<LayerHandle | null>(null);
   const settingsRef = useRef(settings);
   const metadataRef = useRef(metadata);
+  const uploadsRef = useRef(uploads);
   const onReadyRef = useRef(onReady);
   const onFailedRef = useRef(onFailed);
   settingsRef.current = settings;
   metadataRef.current = metadata;
   onReadyRef.current = onReady;
   onFailedRef.current = onFailed;
-  const [api, setApi] = useState<OverlayProps['api']>(null);
   const [camera, setCamera] = useState<CameraControl>();
-  const [Overlay, setOverlay] = useState<ComponentType<OverlayProps> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let handle: LayerHandle | null = null;
     loaders[id]().then(mod => {
       if (cancelled || !ref.current) return;
-      if (mod.Overlay) setOverlay(() => mod.Overlay!);
-      handle = host.mount(id, ref.current, mod.default, settingsRef.current, metadataRef.current);
+      handle = host.mount(id, ref.current, mod.default, settingsRef.current, metadataRef.current, uploadsRef.current);
       handleRef.current = handle;
       handle.ready.then(inst => {
         if (cancelled) return;
@@ -62,9 +58,8 @@ function VisualizerLayer({ id, host, settings, metadata, shot, showControls, onR
           onFailedRef.current();
           return;
         }
-        setApi(inst.api ?? null);
         setCamera(inst.camera);
-        onReadyRef.current(inst.camera?.views ?? []);
+        onReadyRef.current(inst.camera?.views ?? [], mod.options ?? []);
       });
     }).catch(err => {
       if (cancelled) return;
@@ -82,17 +77,12 @@ function VisualizerLayer({ id, host, settings, metadata, shot, showControls, onR
   useEffect(() => { handleRef.current?.setMetadata(metadata); }, [metadata]);
   useEffect(() => { camera?.select(shot); }, [camera, shot]);
 
-  return (
-    <>
-      <div ref={ref} className="absolute inset-0 overflow-hidden" data-testid="viz-canvas-root" />
-      {/* Kept mounted while hidden, so an uploaded image or chosen style survives */}
-      {Overlay && <div className={showControls ? 'contents' : 'hidden'}><Overlay api={api} /></div>}
-    </>
-  );
+  return <div ref={ref} className="absolute inset-0 overflow-hidden" data-testid="viz-canvas-root" />;
 }
 
 interface Layer {
   id: VisualizerType;
+  revision: number;
   key: number;
   visible: boolean;
 }
@@ -100,35 +90,37 @@ interface Layer {
 interface VisualizerStageProps {
   host: VisualizerHost;
   visualizer: VisualizerType;
+  /** Changes with the visualizer's own settings, which it reads when it mounts. */
+  revision: number;
+  uploads: Partial<Record<VisualizerType, Uploads>>;
   shots: Partial<Record<VisualizerType, string>>;
-  onCameraReady: (id: VisualizerType, views: readonly string[]) => void;
+  onReady: (id: VisualizerType, views: readonly string[], options: readonly VisualizerOption[]) => void;
   settings: VisualizerSettings;
   /** The track that is playing, when the audio source knows it. */
   metadata: TrackMetadata | null;
   transition: TransitionMode;
-  showControls: boolean;
 }
 
-export default function VisualizerStage({ host, visualizer, shots, onCameraReady, settings, metadata, transition, showControls }: VisualizerStageProps) {
+export default function VisualizerStage({ host, visualizer, revision, uploads, shots, onReady, settings, metadata, transition }: VisualizerStageProps) {
   const keyCounter = useRef(0);
   const timeoutsRef = useRef<number[]>([]);
   const transitionRef = useRef(transition);
   transitionRef.current = transition;
-  const [layers, setLayers] = useState<Layer[]>([{ id: visualizer, key: 0, visible: true }]);
+  const [layers, setLayers] = useState<Layer[]>([{ id: visualizer, revision, key: 0, visible: true }]);
 
   useEffect(() => () => timeoutsRef.current.forEach(t => window.clearTimeout(t)), []);
 
   useEffect(() => {
     setLayers(prev => {
-      if (prev[prev.length - 1].id === visualizer) return prev;
+      const last = prev[prev.length - 1];
+      if (last.id === visualizer && last.revision === revision) return prev;
       keyCounter.current += 1;
-      if (transitionRef.current === 'instant') {
-        return [{ id: visualizer, key: keyCounter.current, visible: true }];
-      }
-      // Cap at 2 layers: on rapid switches the still-fading middle layer is dropped
-      return [...prev.slice(-1), { id: visualizer, key: keyCounter.current, visible: false }];
+      const next = { id: visualizer, revision, key: keyCounter.current };
+      if (transitionRef.current === 'instant') return [{ ...next, visible: true }];
+      // Cap at 2 layers: on rapid switches keep the newest one that can be seen
+      return [prev.findLast(l => l.visible) ?? last, { ...next, visible: false }];
     });
-  }, [visualizer]);
+  }, [visualizer, revision]);
 
   const beginFade = (key: number) => {
     timeoutsRef.current.push(window.setTimeout(() => {
@@ -170,9 +162,9 @@ export default function VisualizerStage({ host, visualizer, shots, onCameraReady
             shot={shots[l.id] || null}
             settings={settings}
             metadata={metadata}
-            showControls={showControls}
-            onReady={views => {
-              onCameraReady(l.id, views);
+            uploads={uploads[l.id]}
+            onReady={(views, options) => {
+              onReady(l.id, views, options);
               if (!l.visible) beginFade(l.key);
             }}
             onFailed={() => dropFailed(l.key)}
