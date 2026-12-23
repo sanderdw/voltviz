@@ -4,7 +4,7 @@
 
 ## [0.52.0] - 2026-12-23
 
-- **Settings** now holds every option of the current visualizer, such as looks, colors and your own image or logo. The buttons on top of the picture are gone.
+- Choose the look, colors and figures of many visualizers in **Settings**. Uploading your own image or logo has moved there too.
 - Seven new visualizers:
   - **Ferrofluid**: glossy magnetic liquid rises in spikes to the music and falls flat on a drop.
   - **Nixie Clock**: glowing neon tubes show the time, dance to the music and spell the title of a new song.
