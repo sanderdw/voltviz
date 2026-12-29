@@ -13,7 +13,7 @@ FROM builder AS studio
 RUN npm run build:studio && test -s dist/studio/index.html
 
 # The add-on inherits this target. No Studio files enter any of its image layers.
-FROM nginx:1.31.10-alpine AS visualizer
+FROM nginx:1.31.11-alpine AS visualizer
 
 COPY nginx/default.conf /etc/nginx/conf.d/default.conf
 RUN mkdir -p /etc/nginx/site.d
