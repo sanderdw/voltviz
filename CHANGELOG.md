@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- **Oscilloscope** no longer gets black blocks that stay on the screen.
+
 ## [0.52.1] - 2026-12-23
 
 - The previews of **Split Flap**, **Ink Marbling** and **Event Horizon** no longer have a gray bar at the top.

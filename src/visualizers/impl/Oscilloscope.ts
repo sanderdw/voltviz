@@ -104,10 +104,15 @@ const PHOSPHOR_GLSL = FS_IO + UBLOCK + /* glsl */ `
 uniform sampler2D beam;
 uniform sampler2D prev;
 
+// An infinite or NaN value would never fade: it would feed back into every later frame, and the
+// bloom would spread it into a black block. NaN fails the comparison and becomes dark.
+float finite(float v) { return v >= 0.0 ? min(v, 4096.0) : 0.0; }
+
 void main() {
   ivec2 ip = ivec2(gl_FragCoord.xy);
-  float b = texelFetch(beam, ip, 0).r;
+  float b = finite(texelFetch(beam, ip, 0).r);
   vec2 p = texelFetch(prev, ip, 0).rg;
+  p = vec2(finite(p.x), finite(p.y));
   float f = p.x * u.ph.x + b * (1.0 - u.ph.x);
   float s = min(p.y * u.ph.y + b * (1.0 - u.ph.y), 60.0);
   fragColor = vec4(f, s, 0.0, 1.0);
